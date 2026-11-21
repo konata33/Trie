@@ -1,35 +1,55 @@
 <div align="center">
-  <img src="apps/mygo/resources/icon.png" width="96" height="96" alt="Trie icon">
+  <img src="apps/mygo/resources/icon.png" width="96" height="96" alt="Trie app icon">
   <h1>Trie</h1>
-  <p><b>The next-generation RSS reader for design.</b></p>
-  <p>Hand-picked feeds. Work shown in full. Any page, captured in one click.</p>
+  <p><b>An RSS reader for design, made for the Mac.</b></p>
+  <p>
+    <img alt="Platform: macOS on Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-222?style=flat-square&logo=apple&logoColor=white">
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-222?style=flat-square"></a>
+    <img alt="Built with Go 1.27.3 or later" src="https://img.shields.io/badge/Go-1.27.3%2B-222?style=flat-square&logo=go&logoColor=white">
+  </p>
+  <p><a href="#features">Features</a> · <a href="#install">Install</a> · <a href="#privacy">Privacy</a> · <a href="#contributing">Contributing</a></p>
   <p>English · <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
-![Trie's Favourites page: kept design work from Fonts In Use, Awwwards and Behance, with followed writers and sites in the sidebar](docs/images/favorites-en.jpg)
+Trie is an open-source RSS reader for the Mac, built for design. It ships with hand-picked design blogs and galleries, shows articles and work in full, and turns any web page into material an agent can build from.
 
-Trie is an open-source RSS reader for the Mac that comes already filled: more than fifty hand-picked indie blogs, design writers and design galleries, all readable before you subscribe. Articles open as clean, structured text. Design work opens with its screen recording, screenshots and colour palette. When something is worth borrowing, Trie captures the page as it is, in a folder your coding agent can work from.
+![Trie's Home page: today's gallery pick across the top, with articles left halfway below](docs/images/home-en.jpg)
 
-## Why Trie
+## Features
 
-- **Feeds worth reading, already picked.** Indie blogs, design writing, newsletters and galleries in English and Chinese, plus the writers Hacker News, Lobsters, UX Collective and Latent Space point to.
-- **Design, not summaries.** A gallery entry opens as the work itself: its recording, every page it shot, its palette and its credits.
-- **Capture.** One click captures a page in the background: every screen, all of its text, its images and fonts, in one folder kept in Favourites. Copy its brief and paste it into Claude Code or Codex to rebuild the page. Trie never calls an AI itself.
+### Curated sources
 
-## Inside
+50+ design blogs, writers and galleries in English and Chinese, each tested to open in full.
 
-- **Home**: today's design pick, the top stories from the aggregators, what you were halfway through, and new posts from the people you follow.
-- **Explore**: every source Trie has picked, open to read without subscribing.
-- **Author pages**: one page per writer or site. Follow them to see their new posts on Home.
-- **Reader**: headings, code, tables, images and footnotes kept intact, and your place remembered.
-- **Favourites**: one click to keep, with undo. The pages you captured are here too.
-- **Clips**: keep a paragraph with a note on why, and copy it as Markdown with its source.
+![Explore: gallery picks and five design categories](docs/images/explore-en.jpg)
 
-![The reader: an article by Anthony Fu with a section heading, highlighted code and inline code](docs/images/reader-en.jpg)
+### Home
+
+Today's gallery pick, articles left halfway, top stories from Hacker News and other aggregators, and new posts from followed writers, on one page.
+
+![Further down Home: articles left halfway, top stories and new posts](docs/images/home-lists-en.jpg)
+
+### Favorites
+
+Work sorted by type and articles by writer, on one map of everything you keep.
+
+![Favorites: work in blocks by type, articles grouped by writer](docs/images/favorites-en.jpg)
+
+### Reader
+
+Just the text, with code, tables and images intact. Adjustable size and width, with your place remembered.
+
+![The reader: an article with a section heading and highlighted code](docs/images/reader-en.jpg)
+
+### Capture
+
+Save any page in full: screenshots, text, images and fonts, with a brief an agent can work from. Trie never calls an AI itself.
+
+![Captures: six web pages saved in full](docs/images/capture-en.jpg)
 
 ## Install
 
-Trie builds from source for now. You need an Apple Silicon Mac and Go 1.27.3 or later.
+Trie is currently built from source and requires an Apple Silicon Mac with Go 1.27.3 or later.
 
 ```sh
 git clone https://github.com/konata33/Trie.git
@@ -37,19 +57,23 @@ cd Trie/apps/mygo
 go tool mygo build -skip-dmg
 ```
 
-Drag `apps/mygo/build/darwin-arm64/Trie.app` into Applications.
+The app is built to `apps/mygo/build/darwin-arm64/Trie.app`. Move it to Applications.
 
-## Your data
+## Privacy
 
-- Everything stays on your Mac, in `~/Library/Application Support/Trie`.
-- No account, and no usage data collected.
-- Trie goes online only to fetch articles, images and page captures, and only from public addresses.
-- Explore first pulls a digest from Trie's own site (konata33.github.io/Trie), refreshed every three hours, and reads the sites directly when it cannot. The digest is made by Trie itself, in a scheduled job in this repository.
+- All data stays on your Mac, in `~/Library/Application Support/Trie`. No account, no analytics.
+- Network access is limited to feeds, articles, images and captures, and to public addresses only.
+- Explore loads a digest from Trie's website, refreshed every three hours, and falls back to the sites themselves.
+- The reader renders extracted text only and never runs page scripts. Captures and site previews load pages in a hidden window.
+
+## Project status
+
+Trie is in early development (0.1). Signed builds and Intel Macs are not yet supported. See the [changelog](CHANGELOG.md) (in Chinese).
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md) for running, checking and packaging. Before changing the interface, read [docs/DESIGN.md](docs/DESIGN.md) and the page in [docs/PAGES.md](docs/PAGES.md); how articles are extracted and shown is in [docs/READER_ENGINE.md](docs/READER_ENGINE.md). Coding agents follow [AGENTS.md](AGENTS.md). The project docs are in Chinese.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow. Design rules live in [docs/DESIGN.md](docs/DESIGN.md) and [docs/PAGES.md](docs/PAGES.md), the reader engine in [docs/READER_ENGINE.md](docs/READER_ENGINE.md), and agent guidelines in [AGENTS.md](AGENTS.md). Project docs are in Chinese.
 
 ## License
 
-The code is released under the [MIT](LICENSE) licence. Site icons, site names and article excerpts in `apps/mygo/resources/explore` belong to their sites, are used only to identify sources inside the app, and are not covered by the MIT licence.
+The code is released under the [MIT License](LICENSE). Site icons, names and article excerpts in `apps/mygo/resources/explore` belong to their sites, are used only to identify sources in the app, and are not covered by the MIT License.

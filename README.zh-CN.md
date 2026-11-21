@@ -1,35 +1,55 @@
 <div align="center">
-  <img src="apps/mygo/resources/icon.png" width="96" height="96" alt="Trie 图标">
+  <img src="apps/mygo/resources/icon.png" width="96" height="96" alt="Trie 应用图标">
   <h1>Trie</h1>
-  <p><b>新一代 RSS 设计阅读器</b></p>
-  <p>源已挑好，作品看全，一键拓本。</p>
+  <p><b>为设计而做的 Mac RSS 阅读器</b></p>
+  <p>
+    <img alt="平台：Apple Silicon 的 macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-222?style=flat-square&logo=apple&logoColor=white">
+    <a href="LICENSE"><img alt="许可：MIT" src="https://img.shields.io/badge/license-MIT-222?style=flat-square"></a>
+    <img alt="用 Go 1.27.3 或更高版本构建" src="https://img.shields.io/badge/Go-1.27.3%2B-222?style=flat-square&logo=go&logoColor=white">
+  </p>
+  <p><a href="#特性">特性</a> · <a href="#安装">安装</a> · <a href="#隐私">隐私</a> · <a href="#参与开发">参与开发</a></p>
   <p><a href="README.md">English</a> · 简体中文</p>
 </div>
 
-![Trie 的收藏页：收下的 Fonts In Use、Awwwards、Behance 作品，侧栏是订阅的作者和网站](docs/images/favorites-zh.jpg)
+Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的设计博客与作品画廊，完整呈现文章和作品，并能把任意网页拓成 agent 可直接使用的资料。
 
-Trie 是 Mac 上的开源 RSS 阅读器，装好就是满的：五十多个挑过的独立博客、设计作者和设计画廊，订阅之前就能读。文章打开是干净的结构化正文；设计作品打开带着录屏、截图和配色。看到值得借鉴的，Trie 把这一页原样拓成一个文件夹，你的 coding agent 照着就能做。
+![Trie 首页：今日画廊精选铺满页面上方，下方是读到一半的文章](docs/images/home-zh.jpg)
 
-## 为什么用 Trie
+## 特性
 
-- **源已挑好**：中英文独立博客、设计写作、通讯和画廊，还有 Hacker News、Lobsters、UX Collective、Latent Space 推荐的作者。
-- **作品看全**：画廊里的一件作品，打开就是作品本身：录屏、每页截图、配色和署名，不是一段摘要。
-- **一键拓本**：在后台把一页原样拓下来，每屏截图、全部文字、原图和字体放进一个文件夹，存在收藏里。复制它的说明，贴给 Claude Code 或 Codex 就能照着还原。Trie 自己不调用 AI。
+### 精选来源
 
-## 里面有什么
+50 余个中英文设计博客、作者与作品画廊，均经实测可读全文。
 
-- **首页**：今天的设计、聚合站排得最高的几篇、读到一半的文章、订阅作者的新文章。
-- **探索**：Trie 挑好的全部来源，不订阅也能读。
-- **作者页**：一位作者或一个网站一页，订阅后新文章出现在首页。
-- **阅读器**：标题、代码、表格、图片和脚注都保留，记住读到哪里。
-- **收藏**：一下收好，可以撤销。拓下的页面也在这里。
-- **摘录**：摘下一段，写上为什么摘它，连同出处复制成 Markdown。
+![探索页：画廊精选与五个设计分类](docs/images/explore-zh.jpg)
 
-![阅读器：阮一峰的科技爱好者周刊，带小标题、正文和配图](docs/images/reader-zh.jpg)
+### 首页
+
+今日画廊精选、读到一半的文章、Hacker News 等聚合站的热门，以及订阅作者的更新，汇于一页。
+
+![首页下方：读到一半的文章、聚合站热门与订阅更新](docs/images/home-lists-zh.jpg)
+
+### 收藏
+
+作品按类型、文章按作者自动归类，一张地图总览全部收藏。
+
+![收藏页：作品按类型分块，文章按作者归集](docs/images/favorites-zh.jpg)
+
+### 阅读器
+
+只保留正文，代码、表格与图片原样呈现；字号、栏宽可调，自动记住阅读位置。
+
+![阅读器：带小标题、正文与配图的中文文章](docs/images/reader-zh.jpg)
+
+### 拓本
+
+一键完整存档网页：逐屏截图、全文、图片与字体，附 agent 可直接使用的说明。Trie 本身不调用 AI。
+
+![拓本：六个完整存档的网页](docs/images/capture-zh.jpg)
 
 ## 安装
 
-目前从源码构建，需要 Apple Silicon 的 Mac 和 Go 1.27.3 或更高版本。
+目前仅支持源码构建，需要 Apple Silicon Mac 与 Go 1.27.3 及以上版本。
 
 ```sh
 git clone https://github.com/konata33/Trie.git
@@ -37,19 +57,23 @@ cd Trie/apps/mygo
 go tool mygo build -skip-dmg
 ```
 
-把 `apps/mygo/build/darwin-arm64/Trie.app` 拖进「应用程序」。
+构建产物位于 `apps/mygo/build/darwin-arm64/Trie.app`，移入「应用程序」即可。
 
-## 数据
+## 隐私
 
-- 数据都在本机：`~/Library/Application Support/Trie`。
-- 没有账号，不收集使用数据。
-- 只在取回文章、图片和网页截图时联网，只访问公网地址。
-- 探索页的内容先从 Trie 的网站（konata33.github.io/Trie）取一份每 3 小时更新的汇总，取不到时直接读各个网站。这份汇总由仓库里的定时任务用 Trie 自己生成。
+- 数据仅存于本机（`~/Library/Application Support/Trie`），无需账号，不收集使用数据。
+- 仅在获取订阅源、文章、图片与拓本时联网，且只访问公网地址。
+- 探索页优先读取 Trie 官网每 3 小时更新的汇总，不可用时直接访问各站点。
+- 阅读器只渲染提取后的正文，不执行网页脚本；拓本与网站截图在隐藏窗口中加载网页。
+
+## 开发状态
+
+Trie 处于早期阶段（0.1），暂无签名安装包，暂不支持 Intel Mac。更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 参与开发
 
-先读 [CONTRIBUTING.md](CONTRIBUTING.md)，里面有运行、检查和打包的步骤。改界面之前读 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/PAGES.md](docs/PAGES.md) 里对应的页；正文的提取和显示规则在 [docs/READER_ENGINE.md](docs/READER_ENGINE.md)。coding agent 的约定在 [AGENTS.md](AGENTS.md)。
+开发流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。设计规范见 [docs/DESIGN.md](docs/DESIGN.md) 与 [docs/PAGES.md](docs/PAGES.md)，正文提取与显示见 [docs/READER_ENGINE.md](docs/READER_ENGINE.md)，agent 协作约定见 [AGENTS.md](AGENTS.md)。
 
 ## 许可
 
-代码以 [MIT](LICENSE) 许可发布。`apps/mygo/resources/explore` 里的站点图标、站点名称和文章摘要归各自的网站所有，只用来在应用里标明来源，不在 MIT 许可范围内。
+代码以 [MIT 许可](LICENSE) 发布。`apps/mygo/resources/explore` 中的站点图标、名称与文章摘要归各站点所有，仅用于在应用内标明来源，不适用 MIT 许可。
