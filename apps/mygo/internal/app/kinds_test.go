@@ -221,6 +221,23 @@ func TestFavoritesMap(t *testing.T) {
 	}
 }
 
+// A writer kept from once, on a sheet however narrow, shows how the
+// article opens under its title rather than leaving the sheet empty.
+func TestNarrowSheetOpens(t *testing.T) {
+	a := &App{icons: map[string]*siteIcon{}}
+	opens := "Every Devframe starts with defineDevframe."
+	art := &library.Article{ArticleSnapshot: library.ArticleSnapshot{ID: "https://writer.example/a", Title: "A title"},
+		Preview: &library.ArticlePreview{Excerpt: &opens}}
+	b := mapBlock{key: articles, n: 1, writers: []*favGroup{{src: &library.Source{DisplayName: "Writer"}, list: []*library.Article{art}}}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Size(180, 600).Children(func() { a.mapWriters(c, b, ui.Rect{W: 180, H: 600}, false, true) })
+	}, 180, 600)
+	settle(tt)
+	if !tt.HasText(opens) {
+		t.Fatal("a sheet 180 wide shows no opening under its title")
+	}
+}
+
 // The map's arithmetic: the blocks share the screen by what they hold, gap
 // apart, none under half an even share; tiles cover a block; rows fill the
 // width.

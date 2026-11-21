@@ -592,7 +592,7 @@ func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool)
 				// Under a writer kept from once or twice, how their newest opens, as many lines as the sheet
 				// holds over the rest: their face's line, the title's two and the other title's. Only then is the
 				// article read for it (sheetOpening), not for every writer on the map.
-				if lines := int((s.H - top - 16 - 24 - under - 2*lead*1.4 - 10 - float32(len(g.list)-1)*32) / 24); len(g.list) <= 2 && s.W >= 240 && lines > 0 {
+				if lines := int((s.H - top - 16 - 24 - under - 2*lead*1.4 - 10 - float32(len(g.list)-1)*32) / 24); len(g.list) <= 2 && lines > 0 {
 					if paras := a.sheetOpening(art); len(paras) > 0 {
 						t := strings.Join(paras, "\n")
 						family, scale := reader.PassageFace(t)
