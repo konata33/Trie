@@ -43,7 +43,7 @@ Just the text, with code, tables and images intact. Adjustable size and width, w
 
 ### Capture
 
-Save any page in full: screenshots, text, images and fonts, with a brief an agent can work from. Trie never calls an AI itself.
+Save the work or article you are looking at: its text, original images, films and palette, or a featured site in full with its fonts, with a brief an agent can work from. Trie never calls an AI itself.
 
 ![Captures: six web pages saved in full](docs/images/capture-en.jpg)
 
