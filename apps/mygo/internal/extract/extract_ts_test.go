@@ -484,6 +484,73 @@ func TestPicturesBesideWords(t *testing.T) {
 	must(t, !strings.Contains(r.HTML, "next-") && !strings.Contains(r.HTML, "logo"), "%s", r.HTML)
 }
 
+// A short post among many pictures, its credits closing it (a foundry's showcase of its fonts in use), keeps its
+// pictures, lazy ones whose address is in data-load-src too; a tooltip inside a link is no part of the words, and does
+// not leave the post read as a run of links; one beside a word, a glossary's, is.
+func TestShortPostAmongPictures(t *testing.T) {
+	section := func(inner string) string {
+		return `<div class="c-section"><div class="o-container">` + inner + `</div></div>`
+	}
+	shot := func(i int) string {
+		return section(fmt.Sprintf(`<figure class="o-image"><img data-load-src="https://cdn.example/files/use-%d.jpg?v=1"></figure>`, i))
+	}
+	text := section(`<div class="o-wysiwyg"><p>For this identity, I wanted to mix iconic glamour with the energy of contemporary nightlife: ` +
+		`deep burgundy gradients, a shiny metallic emblem, flash photography and editorial layouts with expressive type.</p></div>`)
+	credits := section(`<div class="o-wysiwyg"><p>This feature is part of our ongoing effort to spotlight smaller creators who use our fonts ` +
+		`in their design work. Tag us for a chance to be featured on our website!</p><p>All images © of their respective owners. Content taken from the studio.</p></div>`)
+	page := `<html><head><title>GROTTO</title></head><body><article><div class="main-article__content"><div class="u-wrapper">` + text + shot(1) + shot(2) +
+		shot(3) + shot(4) + shot(5) + credits + `</div></div></article><div class="more"><a href="/next"><img src="https://cdn.example/next.jpg" width="800">Next</a></div></body></html>`
+	r := ExtractPage(page, tsBase, true)
+	for i := 1; i <= 5; i++ {
+		must(t, slices.Contains(r.Images, fmt.Sprintf("https://cdn.example/files/use-%d.jpg?v=1", i)), "use-%d is not kept: %v", i, r.Images)
+	}
+	must(t, !strings.Contains(r.HTML, "next.jpg"), "%s", r.HTML)
+	note := `<p>The <a href="https://review.example/issue-1/">first issue</a> of <a href="" class="tooltip">Tamizdat Review <span class="tooltip-wrapper">` +
+		`<span class="tooltip-content">` + strings.Repeat("A note the publisher must show under the pointer, by law. ", 4) + `</span></span></a>, a journal, came out. ` + tsProse + `</p>` +
+		`<p>I think the Pareto principle<span role="tooltip">The 80/20 rule: most outputs come from a few inputs.</span> applies. ` + tsProse + `</p>`
+	r = ExtractPage(`<html><head><title>Retiler in use</title></head><body><section class="journal"><div class="content"><div>`+note+
+		`<img src="https://cdn.example/cover.jpg" width="1600" height="1000"><p>`+tsProse+`</p></div></div></section></body></html>`, tsBase, true)
+	must(t, r.Status == "ready" && strings.Contains(r.HTML, "Tamizdat Review") && !strings.Contains(r.HTML, "by law") && strings.Contains(r.HTML, "80/20 rule"), "%s %s", r.Status, r.HTML)
+}
+
+// A grid of pictures each captioned by one link to its author's page elsewhere is the post's pictures and their
+// credits, not a list of links: the posters stay, under their authors' names, still links; a caption linking within
+// the site (the next posts' cards) is no credit.
+func TestCreditsUnderPictures(t *testing.T) {
+	var grid strings.Builder
+	for i := range 24 {
+		fmt.Fprintf(&grid, `<div class="grid-item"><img src="https://cdn.example/posters/%d.png"><p class="caption"><a href="https://www.instagram.com/author%d/" target="_blank">Author Number %d</a></p></div>`, i, i, i)
+	}
+	page := `<html><head><title>Type posters 05</title></head><body><header><a href="/">Home</a></header><div id="app"><section class="journal"><div class="content"><div>` +
+		`<p>In April, we launched a series of open calls. Every month, we share a trial version of one of our typefaces and invite people to make a poster with it.</p>` +
+		`<p>This article features the results of the fourth open call. Its typeface was <a href="/en/collection/crimp">Crimp</a>, and the theme was journey.</p>` +
+		`<div class="grid">` + grid.String() + `</div></div></div></section></div></body></html>`
+	r := ExtractPage(page, tsBase, true)
+	must(t, r.Status == "ready" && len(r.Images) == 24, "%s %d pictures", r.Status, len(r.Images))
+	must(t, strings.Contains(r.HTML, `<a href="https://www.instagram.com/author7/">Author Number 7</a>`) && !strings.Contains(r.HTML, creditKey), "%s", r.HTML)
+	own := ExtractPage(`<html><body><article><p>`+tsProse+`</p><div class="card"><img src="https://cdn.example/next.jpg"><p><a href="/next-post">The next post</a></p></div></article></body></html>`, tsBase, true)
+	must(t, !strings.Contains(own.HTML, creditKey), "%s", own.HTML)
+	// A link going where the picture above it links is the picture's button, not a credit.
+	doc := domFor(`<html><body><p><a href="https://studio.example/"><img src="https://cdn.example/cover.jpg"></a></p><p><a href="https://studio.example/">Visit</a></p>` +
+		`<p><img src="https://cdn.example/poster.jpg"></p><p><a href="https://www.instagram.com/someone/">Someone</a></p></body></html>`)
+	creditLinks(doc, tsBase)
+	must(t, len(queryAll(doc, "a[href]")) == 2 && len(queryAll(doc, "["+creditKey+"]")) == 1 && attr(queryAll(doc, "["+creditKey+"]")[0], creditKey) == "https://www.instagram.com/someone/",
+		"%d links, %d credits", len(queryAll(doc, "a[href]")), len(queryAll(doc, "["+creditKey+"]")))
+}
+
+// A short post whose few words are all its page has (an open call's posters under one line, each named by its
+// author's link) is read whole; a sentence that is not all its page has to read is a fragment, and a page with less
+// than a sentence has no body (TestSemanticEvidenceAndTinyPages).
+func TestPostOfPictures(t *testing.T) {
+	var posters strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&posters, `<img src="https://cdn.example/posters/%d.jpg" width="1200" height="1700"><a href="https://author.example/%d">Author %d</a>`, i, i, i)
+	}
+	r := ExtractPage(`<html><head><title>Type posters 05</title></head><body><section class="journal"><div class="content"><div><p>The results of our fourth open call.</p>`+
+		posters.String()+`</div></div></section></body></html>`, tsBase, true)
+	must(t, r.Status == "ready" && len(r.Images) == 12, "%s %d", r.Status, len(r.Images))
+}
+
 // A page names its own picture even when it gives no body, as a gallery's page drawn by scripts does.
 func TestLeadPicture(t *testing.T) {
 	r := ExtractPage(`<html><head><meta property="og:type" content="article"><meta property="og:image" content="/shots/a.webp"></head><body><div id="app"></div></body></html>`, tsBase, true)

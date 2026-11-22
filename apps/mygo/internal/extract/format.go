@@ -94,7 +94,7 @@ func cleaner(images *[]string, sourceOnly bool) *policy {
 	}
 	return &policy{
 		tags: readerTags,
-		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height"}, "code": {"class"}, "pre": {"class"},
+		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey}, "code": {"class"}, "pre": {"class"},
 			"div": {"class"}, "p": {"class"}, "blockquote": {"class"}, "th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan"}, "ol": {"start"}},
 		classes: map[string][]string{"code": nil, "pre": nil, "div": formatterClasses, "p": {"reader-callout-title", "reader-dek"},
 			"blockquote": {"reader-callout", "reader-note", "reader-tip", "reader-important", "reader-warning", "reader-caution"}},
@@ -109,7 +109,7 @@ func cleaner(images *[]string, sourceOnly bool) *policy {
 					}
 				}
 				// Keep cached photo bytes out of the HTML parser's attribute buffers. An image without a cached copy keeps no source.
-				var out attrs
+				out, _ := filmAttr(a, "", "")
 				if src := cachedImage(a.get("src")); src != "" {
 					out = append(out, html.Attribute{Key: "src", Val: "reader-image:" + strconv.Itoa(len(*images))})
 					*images = append(*images, src)
@@ -199,9 +199,9 @@ func el(tag string, props []hprop, children ...*hnode) *hnode {
 func htext(s string) *hnode { return &hnode{typ: "text", value: s} }
 
 var (
-	attributeProperty = map[string]string{"class": "className", "colspan": "colSpan", "rowspan": "rowSpan", "tabindex": "tabIndex"}
+	attributeProperty = map[string]string{"class": "className", "colspan": "colSpan", "rowspan": "rowSpan", "tabindex": "tabIndex", filmKey: "dataReaderFilm"}
 	numberProperty    = set("width height colSpan rowSpan start tabIndex")
-	propertyAttribute = map[string]string{"className": "class", "colSpan": "colspan", "rowSpan": "rowspan", "tabIndex": "tabindex", "ariaLabel": "aria-label", "dataReaderCode": "data-reader-code"}
+	propertyAttribute = map[string]string{"className": "class", "colSpan": "colspan", "rowSpan": "rowspan", "tabIndex": "tabindex", "ariaLabel": "aria-label", "dataReaderCode": "data-reader-code", "dataReaderFilm": filmKey}
 )
 
 // parseHast is rehype-parse with fragment: true (parse5 in a template context) through hast-util-from-parse5.

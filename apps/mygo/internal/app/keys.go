@@ -76,8 +76,13 @@ func (a *App) shortcuts(c *ui.Context) {
 	case "author":
 		a.listKeys(c, a.page.id)
 	case "kind":
+		// Esc shows all the galleries again before it leaves.
 		if c.Shortcut(0, ui.KeyEscape) {
-			a.back(c)
+			if kw := a.wall(a.page.id); kw.only != "" {
+				a.pickGallery(c, kw, "")
+			} else {
+				a.back(c)
+			}
 		}
 	case "favorites":
 		a.favKeys(c)

@@ -1245,7 +1245,8 @@ func (a *App) deleteClip(id string) {
 // --- The stage (引文上台).
 
 // The stage sets a passage stageScale times as large as the opening spread
-// would, on a sheet of the cards' own paper. The window behind it stays in
+// would (a long one, which the spread sets at the reading size, as it is), on
+// a sheet of the cards' own paper. The window behind it stays in
 // view but steps back: out of focus by stageBlur, black at stageDark over it,
 // so that its words read as light, not as text; the card the words came from
 // gets stageLift of that back while the pointer rests in the dark: the way
@@ -1264,6 +1265,10 @@ const (
 	// window's edges.
 	sheetPadL, sheetPadR, sheetPadY = 72, 56, 48
 	sheetEdge                       = 48
+	// The sheet is at most sheetMaxH tall, and leaves sheetMargin of the window above it and below its dial: a longer
+	// passage scrolls on it, no less than readMin of it in view, fading over readFade at an edge with more past it.
+	sheetMaxH, sheetMargin = 640, 64
+	readMin, readFade      = 96, 32
 	// The dial under it: its gap from the sheet, its size, the step between two ticks (two where the person changes),
 	// and the room under it for the name of a tick pointed at.
 	dialGap, dialW, dialH, tickStep = 16, 280, 32, 7
@@ -1319,6 +1324,11 @@ type clipStage struct {
 	turnAt time.Time
 	roll   ui.ScrollState // the stage scrolling a sheet taller than the window
 	sheet  ui.Rect        // the sheet as last drawn, which becomes the article's page
+	// A passage longer than the sheet holds scrolls on it (read), within the sheet's most height (most) less what
+	// stands on it around the passage (rest), as last laid out.
+	read        ui.ScrollState
+	most, fits  float32
+	rest, readH float32
 }
 
 // onStage is the stage while it shows passage id, for the live page.
@@ -1425,6 +1435,7 @@ func (a *App) showClip(id string) {
 		if s.roll.Y > 0 {
 			s.roll.ScrollTo(0, 0, map[bool]ui.Animation{true: {}, false: ui.Smooth}[a.kbd]) // a passage reads from its start
 		}
+		s.read.Y = 0 // under the one going, which fades where it stands
 		cs.turns++
 		cs.turned = true
 		delete(cs.washes, "card") // what was copied stays with its own passage
@@ -1568,7 +1579,10 @@ func (a *App) clipsStage(c *ui.Context, p page) {
 					} else {
 						s.tall = fits
 					}
-					keep := min(s.tall, max(0, h-48-room))
+					// No taller than its most, nor than leaves the window's margin above it and below its dial.
+					s.most = max(readMin+2*sheetPadY, min(sheetMaxH, h-room-2*sheetMargin))
+					s.fits = fits
+					keep := min(s.tall, s.most)
 					if a.kbd || a.still(c) || !placed {
 						keep = col.Jump("keep", keep)
 					} else {
@@ -1852,6 +1866,23 @@ func (a *App) stageWords(c *ui.Context, p page, s *clipStage, cl *library.Clip, 
 		next := cs.order[at+1].ID
 		c.OnShortcut(0, ui.KeyRight, func() { a.kbd = true; a.showClip(next) })
 	}
+	// A passage scrolling on the sheet reads on from the keys as a page does: a line with ↑ ↓, a screen less a line with
+	// Page Up, Page Down and Space (Shift for back), as it was last laid out.
+	if r := s.read; s.open && r.MaxY > 0 && s.readH > 0 {
+		by := func(d float32) func() {
+			return func() {
+				a.kbd = true
+				s.read.ScrollTo(0, max(0, min(s.read.MaxY, s.read.Y+d)), map[bool]ui.Animation{true: {}, false: ui.Smooth}[a.still(c)])
+			}
+		}
+		page := max(40, s.readH-40)
+		c.OnShortcut(0, ui.KeyDown, by(40))
+		c.OnShortcut(0, ui.KeyUp, by(-40))
+		c.OnShortcut(0, ui.KeyPageDown, by(page))
+		c.OnShortcut(0, ui.KeySpace, by(page))
+		c.OnShortcut(0, ui.KeyPageUp, by(-page))
+		c.OnShortcut(ui.Shift, ui.KeySpace, by(-page))
+	}
 	// The person crosses over with the words only when the stage turns to someone else.
 	ic, who := a.iconOfClip(cl), personOf(cl)
 	if cs.who != who {
@@ -1890,7 +1921,11 @@ func (a *App) stageWords(c *ui.Context, p page, s *clipStage, cl *library.Clip, 
 	st := a.stageStep(cl)
 	sz := stepSize[st]
 	fam, k := reader.PassageFace(cl.Text)
-	size, line := sz[0]*k*stageScale, sz[1]*stageScale
+	sc := float32(stageScale)
+	if leadStep(cl.Text, true) == stepS {
+		st, sc = stepS, 1 // a long passage stands at the reading size, however large the page sets it
+	}
+	size, line := sz[0]*k*sc, sz[1]*sc
 	// The mark lights as the words land, or stays lit if the pointer had lit it in the list; going back, it
 	// dims as the list's will be.
 	lit := s.open && (q >= motion.StageLand || s.lit)
@@ -1912,64 +1947,82 @@ func (a *App) stageWords(c *ui.Context, p page, s *clipStage, cl *library.Clip, 
 					// The list's words cross into the stage's under them as they lift off, while the two nearly coincide.
 					a.listWords(c, f.look, size/f.look.size, f.quote.W, s.open && s.lit).Opacity(listIn)
 				}
-				stand := ui.Column(c.Key("stand")).MinWidth(0)
-				if travelling && stageIn < 1 {
-					stand.Opacity(stageIn)
+				// A passage longer than the sheet holds scrolls on it, all else on the sheet standing still: as wide as the
+				// sheet, so that the mark hanging at its left and the scroll bar at its right are on it, and fading at an
+				// edge with more past it, as much as there is up to readFade.
+				most := max(readMin, s.most-s.rest)
+				view := ui.Scroll(c.Key("read")).TrackScroll(&s.read).Width(wq+sheetPadL+sheetPadR).Margin(0, -sheetPadR, 0, -sheetPadL).
+					Padding(0, sheetPadR, 0, sheetPadL).MaxHeight(most).Scrollbars(q >= 1 && own > 0.99) // no bar on the way
+				vh := view.LayoutBounds().H
+				if vh > 0 && s.fits > 0 {
+					s.rest = s.fits - vh
 				}
-				stand.Children(func() {
-					// The pictures the passage ran across stand where they were among its words, the card's own: they
-					// come in with what only the card has.
-					pics := a.clipPictures(cl, nil)
-					_, wh := c.Size()
-					shown, i, pic := 0, 0, false
-					under := "" // the caption of the picture just shown, which the words after it may be
-					for _, part := range passageParts(cl.Text, cl.Pictures) {
-						gap := float32(0)
-						if shown > 0 {
-							gap = 16 * stageScale
-						}
-						if part.unit != "" {
-							pc, ok := pics[part.unit]
-							if !ok || pc.Img == nil || pc.W <= 0 || pc.H <= 0 {
+				s.readH = vh
+				if r := s.read; r.MaxY > 0 && vh > 0 {
+					t, b, e := min(1, r.Y/readFade), min(1, (r.MaxY-r.Y)/readFade), readFade/vh
+					view.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: theme.Text.Alpha(1 - t), At: 0},
+						{Color: theme.Text, At: e}, {Color: theme.Text, At: 1 - e}, {Color: theme.Text.Alpha(1 - b), At: 1}}})
+				}
+				view.Children(func() {
+					stand := ui.Column(c.Key("stand")).MinWidth(0)
+					if travelling && stageIn < 1 {
+						stand.Opacity(stageIn)
+					}
+					stand.Children(func() {
+						// The pictures the passage ran across stand where they were among its words, the card's own: they
+						// come in with what only the card has, no taller than the passage's room on the sheet.
+						pics := a.clipPictures(cl, nil)
+						_, wh := c.Size()
+						shown, i, pic := 0, 0, false
+						under := "" // the caption of the picture just shown, which the words after it may be
+						for _, part := range passageParts(cl.Text, cl.Pictures) {
+							gap := float32(0)
+							if shown > 0 {
+								gap = 16 * sc
+							}
+							if part.unit != "" {
+								pc, ok := pics[part.unit]
+								if !ok || pc.Img == nil || pc.W <= 0 || pc.H <= 0 {
+									continue
+								}
+								if pic {
+									gap = 8 // pictures one after another make a group
+								}
+								e := cardPicture(c, "pic:"+part.unit, pc, wq, min(cardTall*wh, most)).Margin(gap, 0, 0, 0)
+								e.Transition(a.tr(c, ui.ElementTransition{Duration: motion.SwapIn, Ease: motion.Ease, Enter: &ui.Motion{}}))
+								mine(e, 1)
+								shown, pic, under = shown+1, true, strings.Join(strings.Fields(pc.Caption), " ")
 								continue
 							}
-							if pic {
-								gap = 8 // pictures one after another make a group
+							l := part.words
+							if under != "" && strings.Contains(under, strings.Join(strings.Fields(l), " ")) {
+								// Its picture's caption, set as the reader sets one: small and quiet, close under it.
+								capSize := theme.Body * k * sc
+								washed(c, fmt.Sprint("cap:", shown), wash, func() ui.Element {
+									return ui.Text(c, l).Font(fam).FontSize(capSize).LineHeight(1.5).TextColor(theme.Muted).Pretty()
+								}).FillWidth().Margin(8*sc, 0, 0, 0)
+								shown, pic, under = shown+1, false, ""
+								continue
 							}
-							e := cardPicture(c, "pic:"+part.unit, pc, wq, cardTall*wh).Margin(gap, 0, 0, 0)
-							e.Transition(a.tr(c, ui.ElementTransition{Duration: motion.SwapIn, Ease: motion.Ease, Enter: &ui.Motion{}}))
-							mine(e, 1)
-							shown, pic, under = shown+1, true, strings.Join(strings.Fields(pc.Caption), " ")
-							continue
+							under = ""
+							lead := i == 0
+							shown, i, pic = shown+1, i+1, false
+							ui.Box(c.Key(i)).Margin(gap, 0, 0, 0).Children(func() {
+								if lead {
+									a.icon(c, "clips", stepMark[st]*sc, lit).Absolute().Top(8 * sc).Left(markLeft(st) * sc).TextColor(theme.Text2)
+								}
+								// Later paragraphs hang a Western opening quote the same way.
+								first, _ := utf8.DecodeRuneInString(l)
+								if !lead && strings.ContainsRune("“‘\"'", first) {
+									ui.Text(c, string(first)).Absolute().Top(0).Left(-textWidthIn(string(first), fam, size)).Font(fam).FontSize(size).LineHeight(line / size).TextColor(theme.Text)
+									l = l[utf8.RuneLen(first):]
+								}
+								washed(c, "p", wash, func() ui.Element {
+									return ui.Text(c, l).Font(fam).FontSize(size).LineHeight(line / size).LetterSpacing(track(st) * sc).TextColor(theme.Text).Pretty()
+								}).FillWidth()
+							})
 						}
-						l := part.words
-						if under != "" && strings.Contains(under, strings.Join(strings.Fields(l), " ")) {
-							// Its picture's caption, set as the reader sets one: small and quiet, close under it.
-							capSize := theme.Body * k * stageScale
-							washed(c, fmt.Sprint("cap:", shown), wash, func() ui.Element {
-								return ui.Text(c, l).Font(fam).FontSize(capSize).LineHeight(1.5).TextColor(theme.Muted).Pretty()
-							}).FillWidth().Margin(8*stageScale, 0, 0, 0)
-							shown, pic, under = shown+1, false, ""
-							continue
-						}
-						under = ""
-						lead := i == 0
-						shown, i, pic = shown+1, i+1, false
-						ui.Box(c.Key(i)).Margin(gap, 0, 0, 0).Children(func() {
-							if lead {
-								a.icon(c, "clips", stepMark[st]*stageScale, lit).Absolute().Top(8 * stageScale).Left(markLeft(st) * stageScale).TextColor(theme.Text2)
-							}
-							// Later paragraphs hang a Western opening quote the same way.
-							first, _ := utf8.DecodeRuneInString(l)
-							if !lead && strings.ContainsRune("“‘\"'", first) {
-								ui.Text(c, string(first)).Absolute().Top(0).Left(-textWidthIn(string(first), fam, size)).Font(fam).FontSize(size).LineHeight(line / size).TextColor(theme.Text)
-								l = l[utf8.RuneLen(first):]
-							}
-							washed(c, "p", wash, func() ui.Element {
-								return ui.Text(c, l).Font(fam).FontSize(size).LineHeight(line / size).LetterSpacing(track(st) * stageScale).TextColor(theme.Text).Pretty()
-							}).FillWidth()
-						})
-					}
+					})
 				})
 			})
 			// The article, as a reference reads: 《title》. The title is the way back to it: it opens the article at this

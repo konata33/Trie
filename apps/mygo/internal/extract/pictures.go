@@ -56,10 +56,22 @@ func markOf(n *html.Node) int {
 	return i
 }
 
+// address is where img's picture is: src, or a lazy picture's data-* where src has none or an inline placeholder.
+func address(img *html.Node) string {
+	src := attr(img, "src")
+	if src == "" || strings.HasPrefix(src, "data:") {
+		return cmpOr(attr(img, "data-src"), attr(img, "data-load-src"), attr(img, "data-original"), src)
+	}
+	return src
+}
+
 // picture reports whether img is a picture of the post: not a drawing, a logo, an avatar or an icon, nor marked small.
 func picture(img *html.Node) bool {
-	src := cmpOr(attr(img, "src"), attr(img, "data-src"), attr(img, "data-original"))
+	src := address(img)
 	srcset := cmpOr(attr(img, "srcset"), attr(img, "data-srcset"))
+	if attr(img, filmKey) != "" {
+		return true // a film, which a poster may stand for
+	}
 	if src == "" && srcset == "" || strings.HasPrefix(src, "data:") && srcset == "" {
 		return false
 	}
@@ -114,20 +126,22 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 		return content
 	}
 	has := func(img *html.Node) bool { _, ok := kept[markOf(img)]; return ok }
-	// The first box with more pictures may add a quarter more words (a caption, a credit); a box beyond it must add
-	// next to none, so the next posts' cards around an article stay out.
+	// The first box with more pictures may add a quarter more words, and a line for each picture; a box beyond it must
+	// add next to none, so the next posts' cards around an article stay out.
 	words := web.JSLen(collapse(textContent(box)))
 	most, wider, widerWords := 0, (*html.Node)(nil), 0
 	for p := parentElement(area); p != nil && p.Data != "body" && p.Data != "html" && contains(limit, p); p = parentElement(p) {
 		n := web.JSLen(collapse(textContent(p)))
-		if n > words*5/4+100 || wider != nil && n > widerWords+40 {
-			break
-		}
 		missing := 0
 		for _, img := range pictures(p) {
 			if !has(img) {
 				missing++
 			}
+		}
+		// It may add a line for each picture it adds too (a credit, a caption): a short post among many pictures, as a
+		// foundry's showcase, comes with its credits.
+		if n > words*5/4+100+40*missing || wider != nil && n > widerWords+40 {
+			break
 		}
 		if missing > most {
 			most, wider, widerWords = missing, p, n
@@ -138,7 +152,7 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 	}
 	seen := map[string]bool{}
 	for _, img := range queryAll(box, "img") {
-		seen[cmpOr(attr(img, "src"), attr(img, "data-src"))] = true
+		seen[address(img)] = true
 	}
 	// Where a picture goes: after the last block before it that it is not inside.
 	var blocks []*html.Node
@@ -155,7 +169,7 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 	var places []placed
 	leading := 0
 	for _, img := range pictures(wider) {
-		src := cmpOr(attr(img, "src"), attr(img, "data-src"))
+		src := address(img)
 		if has(img) || seen[src] {
 			continue
 		}

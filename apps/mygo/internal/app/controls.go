@@ -235,11 +235,16 @@ func (a *App) iconBtn(c *ui.Context, key any, o iconOpt) ui.Element {
 // tip is the app's tooltip: a label, not a panel, below the
 // element, or beside it in the sidebar; the first waits 550 ms.
 func (a *App) tip(c *ui.Context, e ui.Element, text string, beside bool) {
+	a.tipAt(c, e, e, text, beside)
+}
+
+// tipAt is tip for e, set by at: a sidebar row's parts tell theirs at the row's end.
+func (a *App) tipAt(c *ui.Context, e, at ui.Element, text string, beside bool) {
 	ui.TooltipBase(c, e, func(t ui.Element) {
 		if beside {
-			t.AttachTo(e, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, 6)
+			t.AttachTo(at, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, 6)
 		} else {
-			t.AttachTo(e, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0)
+			t.AttachTo(at, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0)
 		}
 		t.AttachedOrigin().AttachEdgeMargin(8).Transition(a.tr(c, motion.Tip())).IgnoreInput(true).
 			MaxWidth(300).Padding(4, 8).Radius(6).Background(theme.Elevated).FontSize(theme.Label).LineHeight(16.0/12).TextColor(theme.Text2).

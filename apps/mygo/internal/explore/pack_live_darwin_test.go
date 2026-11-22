@@ -35,7 +35,7 @@ func TestLivePack(t *testing.T) {
 		var heard []float64
 		var came time.Time // the page in: the time after is the pack's own
 		first := false
-		p, err := TakePack(ctx, page, dir, func(done float64, img image.Image) {
+		p, err := TakePack(ctx, page, dir, "", func(done float64, img image.Image) {
 			heard = append(heard, done)
 			first = first || img != nil
 			if done >= 0.05 && came.IsZero() {

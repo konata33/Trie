@@ -45,9 +45,9 @@ func (r *refreshState) ask(id string) {
 }
 
 // failure is why an author's feed has not been read for over a day
-// (staleAfter), if so. A refresh failing now and then, the network gone for
-// a while, marks nothing: only a feed that keeps failing does (as Folo
-// flags a feed after a day of errors).
+// (staleAfter), as the library keeps it, if so. A refresh failing now and
+// then, the network gone for a while, marks nothing: only a feed that keeps
+// failing does (as Folo flags a feed after a day of errors).
 func (a *App) failure(au *author) string {
 	id := au.src.ID
 	if a.refresh.pending[id] || !stale(au.src, time.Now()) {
@@ -55,12 +55,12 @@ func (a *App) failure(au *author) string {
 	}
 	if f, ok := a.refresh.failed[id]; ok {
 		if f == "" {
-			return locales.RefreshNoResponse()
+			return subscription.FailedKept
 		}
-		return storedText(f)
+		return f
 	}
 	if !a.refresh.busy && au.src.LastError != nil && *au.src.LastError != "" {
-		return storedText(*au.src.LastError)
+		return *au.src.LastError
 	}
 	return ""
 }
@@ -78,15 +78,17 @@ func stale(src *library.Source, now time.Time) bool {
 	return !ok || now.UnixMilli()-at > staleAfter.Milliseconds()
 }
 
-// failing counts the authors whose feeds have not been read for over a day.
-func (a *App) failing() int {
-	n := 0
-	for _, au := range a.authors {
-		if a.failure(au) != "" {
-			n++
-		}
+// failingSince is a failing name's tooltip, one line: why its feed fails
+// (failure), when that is known, and since the day it last refreshed.
+func failingSince(src *library.Source, failure string) string {
+	why := locales.SidebarRefreshFailed()
+	if _, known := storedTexts[failure]; known && failure != subscription.FailedKept {
+		why = storedText(failure)
 	}
-	return n
+	if day := dateText(src.LastFetchedAt); day != "" {
+		return locales.SidebarFailingSince(why, day)
+	}
+	return why
 }
 
 // refreshFeeds reads every subscribed feed again, or only sourceID's; a

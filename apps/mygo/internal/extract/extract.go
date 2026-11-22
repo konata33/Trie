@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"encoding/base64"
 	"net/netip"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 
 	readeck "codeberg.org/readeck/go-readability/v2"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // Extraction: a fetched page (or a feed's body) read into the reader's cleaned HTML.
@@ -50,6 +52,17 @@ var (
 )
 
 func ptr[T any](v T) *T { return &v }
+
+// pictureSources are the attributes a picture's address is looked for in, its srcsets first, in order. A picture
+// marked lazy (a class with "lazy", as Readability's _fixLazyImages takes it) keeps its address in data-* and a
+// placeholder in src (Design Week's no_thumb.png). One with no address in src (none, or an empty inline picture) may keep
+// it in data-load-src (Pangram Pangram's).
+func pictureSources(class string) (sets, keys []string) {
+	if strings.Contains(strings.ToLower(class), "lazy") {
+		return []string{"data-srcset", "srcset"}, []string{"data-src", "data-load-src", "data-original", "src"}
+	}
+	return []string{"srcset", "data-srcset"}, []string{"src", "data-src", "data-load-src", "data-original"}
+}
 
 func empty(message string) Extracted {
 	return Extracted{Status: "unavailable", HTML: "", Links: []string{}, Images: []string{}, FeedURLs: []string{}, Message: &message}
@@ -222,7 +235,7 @@ func sanitizer(base string, imageData map[string]string) *policy {
 	}
 	return &policy{
 		tags: readerTags,
-		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height"}, "code": {"class"}, "pre": {"class"},
+		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey}, "code": {"class"}, "pre": {"class"},
 			"th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan"}, "ol": {"start"}},
 		classes:      map[string][]string{"code": nil, "pre": nil},
 		classPattern: map[string]*regexp.Regexp{"code": languageClass, "pre": languageClass},
@@ -250,8 +263,9 @@ func sanitizer(base string, imageData map[string]string) *policy {
 				}
 				src := embeddedImage(a.get("src"))
 				if src == "" {
-					source := fromSrcset(cmpOr(a.get("srcset"), a.get("data-srcset")), base)
-					for _, key := range []string{"src", "data-src", "data-original"} {
+					sets, keys := pictureSources(a.get("class"))
+					source := fromSrcset(cmpOr(a.get(sets[0]), a.get(sets[1])), base)
+					for _, key := range keys {
 						if source == "" {
 							source = publicURL(a.get(key), base)
 						}
@@ -262,11 +276,13 @@ func sanitizer(base string, imageData map[string]string) *policy {
 						src = data
 					}
 				}
-				if src == "" && imageData == nil {
+				// A film without a poster keeps its place: the reader shows its first frame there.
+				film, src := filmAttr(a, base, src)
+				if src == "" && imageData == nil && film == nil {
 					return "span", nil, ptr(a.get("alt"))
 				}
 				// An image that could not be saved stays in place without a source; the reader shows it as failed there.
-				var out attrs
+				out := film
 				if src != "" {
 					out = append(out, html.Attribute{Key: "src", Val: src})
 				}
@@ -632,6 +648,8 @@ func quotesPair(call string) bool {
 var (
 	hiddenStyle  = regexp.MustCompile(`(?i)display` + sp + `*:` + sp + `*none|visibility` + sp + `*:` + sp + `*hidden|content-visibility` + sp + `*:` + sp + `*hidden`)
 	hiddenMarker = regexp.MustCompile(`(?i)^(?:comments?(?:-(?:list|section|container|area))?|related-posts|share-buttons)$`)
+	// tooltipMarker is the class of what a page shows under the pointer (a tooltip's content).
+	tooltipMarker = regexp.MustCompile(`(?i)^tooltip-(?:content|wrapper|text|inner)$`)
 	// narrowOnly is a class a page shows on narrow screens alone, beside its own copy for wide ones (Bootstrap's
 	// d-md-none and visible-xs, Tailwind's md:hidden, Foundation's show-for-small-only, mobile-only).
 	narrowOnly     = regexp.MustCompile(`(?i)^(?:(?:mobile|phone)[-_]?only|only[-_]?(?:mobile|phone)|(?:show|visible)[-_](?:on[-_])?(?:mobile|phone|xs)|(?:hide|hidden)[-_](?:on[-_])?desktop|is-hidden-desktop|d-(?:sm|md|lg)-none|visible-xs|show-for-small-only|(?:sm|md|lg):hidden)$`)
@@ -668,6 +686,13 @@ func removeHidden(doc *html.Node) {
 	for _, n := range queryAll(doc, "*") {
 		marker := attr(n, "id") + " " + className(n)
 		if hiddenStyle.MatchString(attr(n, "style")) || slices.ContainsFunc(jsSpaces.Split(marker, -1), hiddenMarker.MatchString) || narrow(n) {
+			remove(n)
+		}
+	}
+	// A tooltip inside a link (Type Today's legal note on a name) is not the link's words; read as them, it makes a
+	// paragraph a run of links that Readability drops. One beside a word (a glossary's) is kept.
+	for _, n := range queryAll(doc, "a *") {
+		if contains(doc, n) && (attr(n, "role") == "tooltip" || slices.ContainsFunc(jsSpaces.Split(className(n), -1), tooltipMarker.MatchString)) {
 			remove(n)
 		}
 	}
@@ -801,11 +826,7 @@ func finish(page, base, status string, feeds []string, message *string, allowSho
 		}
 	}
 	imageArticle := len(pictures) > 0 && query(fragment, "figcaption, h1, h2") != nil && textLength >= 10
-	prose := cloneNode(fragment)
-	for _, n := range queryAll(prose, "a, h1, h2, h3, h4, h5, h6") {
-		remove(n)
-	}
-	proseLength := web.JSLen(collapse(textContent(prose)))
+	proseLength := proseOf(fragment)
 	short := !allowShort && (textLength < 120 || proseLength < 120) && !imageArticle && !rulesOff["short"]
 	if status != "restricted" && (short || textLength == 0 && len(pictures) == 0) {
 		e := empty(unreadable)
@@ -908,6 +929,59 @@ func withoutFurniture(root *html.Node, pageURL string) {
 	}
 }
 
+// creditKey keeps the address of a credit under a picture while Readability reads the page (creditLinks).
+const creditKey = "data-trie-credit"
+
+// creditLinks turns a picture's credit, a caption that is one link to another site (an open call's posters, each
+// under its author's name), into words keeping the link's address: Readability reads a grid of such captions as a
+// list of links and drops the pictures with it. withCredits makes them links again.
+func creditLinks(doc *html.Node, base string) {
+	page, err := web.ParseURL(base, nil)
+	if err != nil {
+		return
+	}
+	for _, a := range queryAll(doc, "a[href]") {
+		caption := parentElement(a)
+		text := collapse(textContent(a))
+		if caption == nil || text == "" || web.JSLen(text) > 60 || collapse(textContent(caption)) != text {
+			continue
+		}
+		// Under a picture: a figure's caption, or the block right after a picture (an image, or a box holding one
+		// image and no words).
+		before := nearElement(caption, -1)
+		under := caption.Data == "figcaption" || before != nil && (before.Data == "img" ||
+			len(queryAll(before, "img")) == 1 && collapse(textContent(before)) == "")
+		to, err := web.ParseURL(attr(a, "href"), page)
+		if !under || err != nil || strings.TrimPrefix(to.Hostname(), "www.") == strings.TrimPrefix(page.Hostname(), "www.") {
+			continue
+		}
+		// One going where the picture itself links (Codrops' "Visit" under a demo's cover) is its button, not a credit.
+		if before != nil && slices.ContainsFunc(append(queryAll(before, "a[href]"), before), func(l *html.Node) bool {
+			u, err := web.ParseURL(attr(l, "href"), page)
+			return l.Data == "a" && err == nil && u.Href() == to.Href()
+		}) {
+			continue
+		}
+		a.Data, a.DataAtom = "span", atom.Span
+		a.Attr = slices.DeleteFunc(a.Attr, func(x html.Attribute) bool { return x.Key == "href" })
+		setAttr(a, creditKey, to.Href())
+	}
+}
+
+// withCredits is content with the credits creditLinks kept as words made links again.
+func withCredits(content string) string {
+	if !strings.Contains(content, creditKey) {
+		return content
+	}
+	box := parseInto(content, "div")
+	for _, n := range queryAll(box, "["+creditKey+"]") {
+		n.Data, n.DataAtom = "a", atom.A
+		setAttr(n, "href", attr(n, creditKey))
+		n.Attr = slices.DeleteFunc(n.Attr, func(a html.Attribute) bool { return a.Key == creditKey })
+	}
+	return innerHTML(box)
+}
+
 func previousElement(n *html.Node) *html.Node {
 	for p := n.PrevSibling; p != nil; p = p.PrevSibling {
 		if p.Type == html.ElementNode {
@@ -1005,6 +1079,37 @@ var (
 	loginAsk = regexp.MustCompile(`(?i)(?:sign in|log in|subscribe|登录|订阅).{0,40}(?:read|continue|阅读|继续)`)
 )
 
+// workPage is a gallery's entry read into a work, its addresses resolved against base. A work with no words of its
+// own is still a page: its pictures and facts.
+func workPage(g *gallery, base string, feeds []string) Extracted {
+	if feeds == nil {
+		feeds = []string{}
+	}
+	p := Extracted{Status: "ready", Links: []string{}, Images: []string{}, FeedURLs: feeds}
+	if g.html != "" {
+		if p = finish(g.html, base, "ready", feeds, nil, true); p.Status != "ready" {
+			return p
+		}
+	}
+	w := g.work
+	u := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		if s := publicURL(*v, base); s != "" {
+			return &s
+		}
+		return nil
+	}
+	w.Site, w.Poster, w.Video = u(w.Site), u(w.Poster), u(w.Video)
+	for i := range w.Sections {
+		w.Sections[i].Image = u(w.Sections[i].Image)
+	}
+	w.FromPage = true
+	p.Work = &w
+	return p
+}
+
 // ExtractPage reads the article of a fetched page. trustedArticle is a page a feed links
 // to as an article, which may be read without semantic article markup.
 func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
@@ -1017,6 +1122,12 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 			result = empty(unreadable)
 		}
 	}()
+	if g := galleryData(page, base); g != nil && !rulesOff["gallery"] {
+		return workPage(g, base, nil)
+	}
+	if a := cmp.Or(dataArticle(page, base), grilliArticle(page, base)); a != "" {
+		page = a
+	}
 	doc := domFor(page)
 	if doc == nil {
 		return empty(unreadable)
@@ -1049,26 +1160,7 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 		}
 	}
 	if gallery := galleryPage(doc, base); gallery != nil && !rulesOff["gallery"] {
-		p := finish(gallery.html, base, "ready", feeds, nil, true)
-		if p.Status != "ready" {
-			return p
-		}
-		w := gallery.work
-		u := func(v *string) *string {
-			if v == nil {
-				return nil
-			}
-			if s := publicURL(*v, base); s != "" {
-				return &s
-			}
-			return nil
-		}
-		w.Site, w.Poster, w.Video = u(w.Site), u(w.Poster), u(w.Video)
-		for i := range w.Sections {
-			w.Sections[i].Image = u(w.Sections[i].Image)
-		}
-		p.Work = &w
-		return p
+		return workPage(gallery, base, feeds)
 	}
 	if !rulesOff["react"] {
 		resolveReactSegments(doc)
@@ -1081,6 +1173,7 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 	if !rulesOff["hidden"] {
 		removeHidden(doc)
 	}
+	placeFilms(doc, base)
 	var widgets []*html.Node
 	for _, n := range queryAll(doc, `[id], [class], [role="dialog"]`) {
 		if paywall.MatchString(attr(n, "id")+" "+className(n)) || attr(n, "role") == "dialog" && loginAsk.MatchString(textContent(n)) {
@@ -1120,6 +1213,9 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 		e.FeedURLs = feeds
 		return e
 	}
+	if !rulesOff["credits"] {
+		creditLinks(doc, base)
+	}
 	// Restrict fallback to one semantic article container, never the arbitrary page body.
 	limit := body(doc)
 	if root != nil {
@@ -1143,6 +1239,7 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 	if content != "" && marked != nil {
 		content = withPictures(content, marked, limit)
 	}
+	content = withCredits(content)
 	// The title as the page names it, with and without the site's name after a separator ("Person of Interest – Wilson
 	// Tovar"); not the page's <h1>, which may say more than the feed's title the reader shows.
 	var titles []string
@@ -1154,7 +1251,24 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 	if !rulesOff["header"] {
 		content = withoutRepeatedHeader(content, titles, base)
 	}
-	return finish(content, base, "ready", feeds, nil, false)
+	r := finish(content, base, "ready", feeds, nil, false)
+	// Few words read are a fragment, the rest of the body missed, where the page has much more to read; where it has
+	// hardly more (a short post, an open call's posters under one line), they are the whole post.
+	if r.Status == "unavailable" && limit != nil && !rulesOff["short"] {
+		if read := proseOf(parseInto(content, "div")); read >= 20 && proseOf(limit) < 3*read+300 {
+			return finish(content, base, "ready", feeds, nil, true)
+		}
+	}
+	return r
+}
+
+// proseOf is how long the running text under n is: its words without its links and headings.
+func proseOf(n *html.Node) int {
+	prose := cloneNode(n)
+	for _, x := range queryAll(prose, "a, h1, h2, h3, h4, h5, h6") {
+		remove(x)
+	}
+	return web.JSLen(collapse(textContent(prose)))
 }
 
 // articleRoot is the page's one <article>, or with none its one <main>, when it holds the page's text.
@@ -1257,6 +1371,7 @@ func ExtractFeedBody(page, base, kind string) Extracted {
 		return ExtractPage(`<html><head><meta property="og:type" content="article"></head><body>`+page+`</body></html>`, u, false)
 	}
 	removeHidden(doc)
+	placeFilms(doc, u)
 	b := body(doc)
 	withoutFurniture(b, u)
 	headingsFromLooseLines(b)

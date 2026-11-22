@@ -37,6 +37,10 @@ type picture struct {
 	// clear is whether the ring of pixels round its edge is all but see-through (clearEdges): a badge, a logo, a chart
 	// on no ground, which a corner and an edge would frame as a canvas that is not there.
 	clear bool
+	// film is the address of the film it stands for (its poster, or nothing until it plays: film.go); guessed is
+	// its size taken as 16:9, with neither the article's nor a poster's.
+	film    string
+	guessed bool
 }
 
 //go:embed picture.svg
@@ -52,7 +56,10 @@ var dataImage = regexp.MustCompile(`^(?i)data:image/(png|jpeg|gif|webp|avif|svg\
 var errRemote = errors.New("the picture was not saved with the article")
 
 func (b *builder) picture(n *node, unit string) *block {
-	p := &picture{src: n.prop("src"), alt: n.prop("alt"), w: float32(n.num("width")), h: float32(n.num("height"))}
+	p := &picture{src: n.prop("src"), alt: n.prop("alt"), w: float32(n.num("width")), h: float32(n.num("height")), film: n.prop("dataReaderFilm")}
+	if p.film != "" && p.src == "" && (p.w <= 0 || p.h <= 0) {
+		p.w, p.h, p.guessed = filmW, filmH, true
+	}
 	if u := n.prop("dataReaderUnit"); u != "" {
 		unit = u
 	}

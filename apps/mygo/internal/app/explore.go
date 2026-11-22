@@ -319,8 +319,16 @@ func (ex *exploreState) derive() {
 	}
 	slices.SortStableFunc(ex.works, func(x, y exWork) int { return cmpDesc(exTime(x.publishedAt), exTime(y.publishedAt)) })
 	ex.kinds, ex.kindOf = map[string][]exWork{}, map[string][]string{}
+	// A site several galleries featured, under the same name, stands on a kind's wall once: the newest feature.
+	onWall := map[string]bool{}
 	for _, w := range ex.works {
 		for _, k := range w.entry.Works[w.index].Kinds {
+			if name := strings.ToLower(strings.TrimSpace(w.title)); name != "" {
+				if onWall[k+"\x00"+name] {
+					continue
+				}
+				onWall[k+"\x00"+name] = true
+			}
 			ex.kinds[k] = append(ex.kinds[k], w)
 		}
 		if ks := w.entry.Works[w.index].Kinds; len(ks) > 0 {

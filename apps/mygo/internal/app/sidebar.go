@@ -336,9 +336,6 @@ func (a *App) authorRow(c *ui.Context, au *author, on bool, p *partingRow) (ui.R
 		}
 		b := ui.ButtonBase(c.Key("open")).Label(au.src.DisplayName).Grow(1).Shrink(1).MinWidth(0).MinHeight(30).Padding(5, 4, 5, 10).Gap(10).
 			AlignItems(ui.Start).FocusRing(false)
-		if au.latest != "" {
-			b.Description(locales.SidebarLatest(au.latest))
-		}
 		if on {
 			b.Current(ui.CurrentPage)
 		}
@@ -357,10 +354,21 @@ func (a *App) authorRow(c *ui.Context, au *author, on bool, p *partingRow) (ui.R
 			row.FocusRing(true).FocusRingOffset(-2)
 		}
 		pending, failure := a.refresh.pending[id], a.failure(au)
-		if pending || failure != "" {
+		if pending {
 			b.Opacity(b.AnimateTo("dim", 0.45, a.ease(motion.RowDim)))
 		} else {
 			b.Opacity(b.AnimateTo("dim", 1, a.ease(motion.RowDim)))
+		}
+		// A feed failing for over a day: its name turns danger, and pointing at it, or reaching it by the keys, says
+		// since when and why, as Folo tells it.
+		since := ""
+		if failure != "" {
+			since = failingSince(au.src, failure)
+			b.Description(since)
+			a.tipAt(c, b, row, since, true)
+		}
+		if au.latest != "" {
+			b.Description(locales.SidebarLatest(au.latest))
 		}
 		lit := on || hover || b.FocusVisible()
 		b.Children(func() {
@@ -382,26 +390,33 @@ func (a *App) authorRow(c *ui.Context, au *author, on bool, p *partingRow) (ui.R
 			if lit {
 				color = theme.Text
 			}
+			if failure != "" {
+				color = theme.Danger
+			}
 			fg := b.AnimateColor("fg", color, a.ease(motion.NameLight))
 			name := sideName(c, au.src.DisplayName).Grow(1).Shrink(1).MinWidth(0).TextColor(fg)
+			if failure != "" {
+				// The mark sits right after the name, as Folo's does, so failing rows don't line their marks up.
+				nw, _ := c.MeasureText(0, ui.Span{Text: au.src.DisplayName, Size: theme.Body})
+				name.Grow(0).Basis(float32(math.Ceil(float64(nw))))
+				b.Justify(ui.Start)
+				a.dotIcon(c, ui.Element{}, "close", 12, iconLook{}).TextColor(fg).Margin(4, 0, 0, -6)
+			}
 			if dots {
 				a.dissolve(c, p, t, b, chip, name, au.src.DisplayName, fg)
 			} else {
 				a.end(name, page{}, "name:"+id)
 			}
 		})
-		// A feed failing for over a day: the dimmed row, and beside where ··· appears its refresh mark, shown as ···
-		// is (pointed at, or reached by the keys) and while its retry runs, so that many failing rows are not a
-		// column of marks; the foot's refresh tells how many there are.
+		// Its refresh mark, beside where ··· appears, shows as ··· does (pointed at, or reached by the keys) and while
+		// its retry runs, so that many failing rows are not a column of marks; the foot's refresh names them.
 		if failure != "" || pending && a.refresh.asked[id] {
-			tip := locales.SidebarRefreshFailedTip()
-			if pending {
-				tip = ""
-			}
-			retry := a.iconBtn(c, "retry", iconOpt{icon: "refresh", label: locales.SidebarRefreshAgain(au.src.DisplayName), tip: tip, small: true, beside: true,
-				lit: pending, turn: a.refresh.angle(c, a.still(c))}).Margin(3, 28, 0, 0).Description(failure)
+			retry := a.iconBtn(c, "retry", iconOpt{icon: "refresh", label: locales.SidebarRefreshAgain(au.src.DisplayName), small: true,
+				lit: pending, turn: a.refresh.angle(c, a.still(c))}).Margin(3, 28, 0, 0)
 			if pending {
 				retry.Label(locales.SidebarRefreshingWriter(au.src.DisplayName))
+			} else {
+				a.tipAt(c, retry, row, locales.CommonTryAgain(), true)
 			}
 			seen := hover || retry.FocusVisible() || pending
 			retry.Opacity(retry.AnimateTo("show", map[bool]float32{true: 1, false: 0}[seen], a.ease(motion.Reveal)))
@@ -748,23 +763,9 @@ func (a *App) refreshButton(c *ui.Context) {
 	if r.busy {
 		label = locales.CommonRefreshing()
 	}
-	tip, failing := locales.CommonRefresh(), 0
-	if !r.busy {
-		failing = a.failing()
-	}
-	if failing > 0 {
-		tip = locales.SidebarStaleTip(failing)
-		label = tip
-	}
-	b := a.iconBtn(c, "refresh", iconOpt{icon: "refresh", label: label, tip: tip, small: true, lit: r.busy, beside: true,
+	b := a.iconBtn(c, "refresh", iconOpt{icon: "refresh", label: label, tip: locales.CommonRefresh(), small: true, lit: r.busy, beside: true,
 		turn: r.angle(c, a.still(c)), disabled: len(a.authors) == 0})
 	b.Busy(r.busy)
-	// The feeds failing for over a day, told here once rather than by a mark on each row: a dot at its corner.
-	if failing > 0 {
-		b.DrawOver(func(p *ui.Painter, box ui.Rect) {
-			p.Fill(ui.Rect{X: box.X + box.W - 7, Y: box.Y + 3, W: 5, H: 5}, theme.Danger, 2.5)
-		})
-	}
 	if b.Clicked() && !r.busy && len(a.authors) > 0 {
 		a.refreshFeeds("")
 	}

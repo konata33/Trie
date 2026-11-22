@@ -147,6 +147,9 @@ func (s *Service) once(key string, work func() (library.ArticleContent, error)) 
 	return c.content, c.err
 }
 
+// sizedUpload is a WordPress upload's size variant, name-<w>x<h>.<ext>; $1$2 is the upload as it was sent.
+var sizedUpload = regexp.MustCompile(`^(.*/wp-content/uploads/.+|.*/uploads/\d{4}/\d{2}/.+)-\d{2,5}x\d{2,5}(\.[a-zA-Z0-9]+)(?:\?.*)?$`)
+
 var (
 	galleryBlocks = regexp.MustCompile(`<h2\b[^>]*>页面区块</h2>`)
 	fragmentPart  = regexp.MustCompile(`#.`)
@@ -293,8 +296,8 @@ func (s *Service) Read(ctx context.Context, id string, refresh bool, source stri
 // or gives less, leaves it as it was, to be tried again the next time the article is opened.
 func (s *Service) ReadBehind(id string) {
 	kept, err := s.store.Content(id)
-	if err != nil || kept == nil || kept.Status != "ready" || hasWork(kept.Work) ||
-		kept.ImageCacheVersion != nil && *kept.ImageCacheVersion >= imageCacheVersion {
+	if err != nil || kept == nil || kept.Status != "ready" || !cardWork(*kept) && (hasWork(kept.Work) ||
+		kept.ImageCacheVersion != nil && *kept.ImageCacheVersion >= imageCacheVersion) {
 		return
 	}
 	// A page is read from the page; a gallery's post as Read would, its feed's words and its card together.
@@ -315,7 +318,8 @@ func (s *Service) ReadBehind(id string) {
 			log.Print("Article read again failed: ", err)
 			return *kept, nil
 		}
-		if content.Status != "ready" || noneMissing(kept.MissingImageCount) && !noneMissing(content.MissingImageCount) {
+		// A card read again into a card again is nothing better: kept as it was, and tried again next time.
+		if content.Status != "ready" || noneMissing(kept.MissingImageCount) && !noneMissing(content.MissingImageCount) || cardWork(*kept) && cardWork(content) {
 			return *kept, nil
 		}
 		// Read anew meanwhile (another source chosen in the reading options), what is kept now stays.
@@ -330,6 +334,20 @@ func (s *Service) ReadBehind(id string) {
 		}
 		return content, nil
 	})
+}
+
+// cardWork reports whether a body is a work stood from its feed's card alone (a picture, no screenshots, recording or
+// facts), not read from the gallery's own entry page: read again behind the reader, it may be the gallery's whole
+// work page now.
+func cardWork(c library.ArticleContent) bool {
+	if !hasWork(c.Work) {
+		return false
+	}
+	var w library.GalleryWork
+	if json.Unmarshal(c.Work, &w) != nil {
+		return false
+	}
+	return !w.FromPage && len(w.Sections) == 0 && w.Video == nil && w.VideoSource.Value == nil && len(w.Facts) == 0 && w.Designer == nil && w.BuiltWith == nil
 }
 
 // noneMissing reports whether a body's missing picture count says none are.
@@ -362,7 +380,8 @@ func (s *Service) settle(id string, cached *library.ArticleContent, content libr
 		return content, err
 	}
 	same := current == nil && content.FeedVersion == nil || current != nil && content.FeedVersion != nil && current.Version == *content.FeedVersion
-	if web.JSTrim(content.HTML) != "" && same {
+	// A work page may have no words: its pictures and facts are kept all the same.
+	if (web.JSTrim(content.HTML) != "" || hasWork(content.Work)) && same {
 		err = s.store.SaveContent(content)
 	}
 	return content, err
@@ -390,7 +409,8 @@ func (s *Service) formatContent(c library.ArticleContent) (library.ArticleConten
 }
 
 func (s *Service) formatCached(cached library.ArticleContent) library.ArticleContent {
-	if s.x.Format == nil || cached.FormatVersion == extract.FormatVersion && library.IsReaderDocument(cached.Document) {
+	// A work page with no words has nothing to lay out.
+	if s.x.Format == nil || web.JSTrim(cached.HTML) == "" || cached.FormatVersion == extract.FormatVersion && library.IsReaderDocument(cached.Document) {
 		return cached
 	}
 	snapshot, provenance := "", "legacy-cache"
@@ -459,23 +479,37 @@ func (s *Service) WorkMedia(ctx context.Context, id string, part Part) (string, 
 	if data == nil {
 		return "", nil
 	}
+	data, more := lateScreens(&w, part, data)
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	s.mu.Lock()
 	if p, ok := s.previews[id]; ok {
-		s.previews[id] = withPart(p, part, data)
+		s.previews[id] = withPart(p, part, data, more...)
 		s.mu.Unlock()
 		return *data, nil
 	}
 	s.mu.Unlock()
 	current, err := s.store.Content(id)
 	if err == nil && current != nil && hasWork(current.Work) {
-		err = s.store.SaveContent(withPart(*current, part, data))
+		err = s.store.SaveContent(withPart(*current, part, data, more...))
 	}
 	if err != nil {
 		return "", err
 	}
 	return *data, nil
+}
+
+// KeptWork is the work an article stands as now, with the pictures fetched after its read (WorkMedia); nil for none.
+func (s *Service) KeptWork(id string) *library.GalleryWork {
+	c, err := s.stored(id)
+	if err != nil || c == nil || !hasWork(c.Work) {
+		return nil
+	}
+	var w library.GalleryWork
+	if json.Unmarshal(c.Work, &w) != nil {
+		return nil
+	}
+	return &w
 }
 
 func (s *Service) stored(id string) (*library.ArticleContent, error) {
@@ -488,8 +522,9 @@ func (s *Service) stored(id string) (*library.ArticleContent, error) {
 	return s.store.Content(id)
 }
 
-// withPart is c with one picture of its work saved, its source cleared.
-func withPart(c library.ArticleContent, part Part, data *string) library.ArticleContent {
+// withPart is c with one picture of its work saved, its source cleared, and more screens of its page after its
+// screenshots.
+func withPart(c library.ArticleContent, part Part, data *string, more ...string) library.ArticleContent {
 	var w library.GalleryWork
 	if !hasWork(c.Work) || json.Unmarshal(c.Work, &w) != nil {
 		return c
@@ -502,6 +537,9 @@ func withPart(c library.ArticleContent, part Part, data *string) library.Article
 		w.Video, w.VideoSource = data, cleared
 	case part >= 0 && int(part) < len(w.Sections):
 		w.Sections[part].Image, w.Sections[part].Source = data, cleared
+	}
+	for i := range more {
+		w.Sections = append(w.Sections, section{Image: &more[i]})
 	}
 	c.Work, _ = json.Marshal(w)
 	return c
@@ -641,11 +679,19 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 			home, err = fetch.PublisherScope(t.HomeURL)
 		}
 		var page *fetch.Response
+		// A gallery that draws its entries with scripts is read from the entry's data (The FWA).
+		at, data := t.URL, extract.WorkData(t.URL)
+		if data != "" {
+			at = data
+		}
 		if err == nil {
-			page, err = get(ctx, t.URL, func(u string) bool { return post(u) || home(u) }, pageBytes)
+			page, err = get(ctx, at, func(u string) bool { return post(u) || home(u) }, pageBytes)
 		}
 		if err == nil {
 			sourceURL = page.URL
+			if data != "" {
+				sourceURL = t.URL
+			}
 			switch {
 			case page.Status == 401 || page.Status == 402 || page.Status == 403:
 				if summary == nil {
@@ -655,7 +701,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 					}
 					return library.ArticleContent{ArticleID: t.ID, Status: status, Links: []string{}, FetchedAt: web.Now(), SourceURL: page.URL, SourceKind: "page", Message: &message}, nil
 				}
-			case page.Status >= 200 && page.Status < 300 && strings.Contains(lower(page.Type), "html"):
+			case page.Status >= 200 && page.Status < 300 && (strings.Contains(lower(page.Type), "html") || data != "" && strings.Contains(lower(page.Type), "json")):
 				var x extract.Extracted
 				if x, err = s.x.Page(decode(page.Body, page.Type), page.URL, t.TrustedArticle); err == nil {
 					result, lead = &x, x.Lead
@@ -776,9 +822,9 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 	// Past the first 64 a picture is not fetched and counts as missing.
 	total := len(urls)
 	urls = urls[:min(total, 64)]
-	images := map[string]string{}
+	fetched := map[string]kept{}
 	var mu sync.Mutex
-	kept, next := 0, 0
+	got, next := 0, 0
 	again := map[string]bool{} // pictures already put back at the end of the queue
 	deadline := time.Now().Add(imageWait)
 	// Bound work and cached bytes while allowing photo-heavy posts to load in parallel: six at a time, as a browser opens to one site,
@@ -788,7 +834,8 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 		wg.Go(func() {
 			for {
 				mu.Lock()
-				if next >= len(urls) || kept >= articleImageBytes || !time.Now().Before(deadline) {
+				// Up to four budgets' worth is fetched, to be fitted to one (fitPictures).
+				if next >= len(urls) || got >= 4*articleImageBytes || !time.Now().Before(deadline) {
 					mu.Unlock()
 					return
 				}
@@ -798,9 +845,9 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 				// A failed image must not erase the article text.
 				body, kind, failed := s.image(ctx, get, url)
 				mu.Lock()
-				if kind != "" && kept+len(body) <= articleImageBytes {
-					images[url] = "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(body)
-					kept += len(body)
+				if kind != "" {
+					fetched[url] = kept{body, kind}
+					got += len(body)
 				}
 				// A picture whose connection stalled or dropped is tried once more after the others, while there is time:
 				// through a proxy one request in a burst sometimes stalls, and the same picture asked again arrives at once.
@@ -813,6 +860,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 		})
 	}
 	wg.Wait()
+	images := fitPictures(fetched, articleImageBytes)
 	html, err := s.x.Images(result.HTML, images)
 	if err != nil {
 		return library.ArticleContent{}, err
@@ -858,6 +906,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 			})
 		}
 		wg.Wait()
+		pageScreens(&w)
 		w.PosterSource, w.VideoSource = library.MaybeString{Set: true}, library.MaybeString{Set: true}
 		if w.Poster == nil {
 			w.PosterSource.Value = found.Poster
@@ -904,6 +953,13 @@ func (s *Service) image(ctx context.Context, get fetch.Fetch, url string) (body 
 	res, err := get(ctx, url, anywhere, imageBytes)
 	if err != nil {
 		return nil, "", ctx.Err() == nil && fetch.Unanswered(err)
+	}
+	// A size a WordPress srcset names but its media store never made (Design Week's -1920x1080 answers 403): the
+	// picture as uploaded, its name without the size.
+	if (res.Status == 403 || res.Status == 404) && sizedUpload.MatchString(url) {
+		if whole, err := get(ctx, sizedUpload.ReplaceAllString(url, "$1$2"), anywhere, imageBytes); err == nil && whole.Status == 200 {
+			res = whole
+		}
 	}
 	if res.Status != 200 || len(res.Body) > imageBytes {
 		return nil, "", false

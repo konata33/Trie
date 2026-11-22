@@ -28,6 +28,8 @@ type Work struct {
 	Sections  []Shot  `json:"sections"`
 	Poster    *string `json:"poster"`
 	Video     *string `json:"video"`
+	// FromPage is a work read from the gallery's own entry page (or its data), not stood from its feed's card.
+	FromPage bool `json:"fromPage,omitempty"`
 }
 
 type Fact struct {
@@ -372,6 +374,21 @@ func awwwards(doc *html.Node) *gallery {
 			sections = append(sections, Shot{Name: label, Image: src})
 		}
 	}
+	// A site sent in and not yet judged shows its highlights alone, each a clip (its still kept) or a picture, named.
+	if len(sections) == 0 {
+		for _, fig := range queryAll(doc, "#elements figure.figure-rollover") {
+			media := query(fig, "video, img")
+			var src *string
+			if htmlElement(media, "video") {
+				src = real(media, "data-poster", "poster")
+			} else {
+				src = real(media, "data-src", "src")
+			}
+			if src != nil && len(sections) < 12 {
+				sections = append(sections, Shot{Name: collapse(attr(query(fig, "a[aria-label]"), "aria-label")), Image: src})
+			}
+		}
+	}
 	recording := query(head, ".gallery-site video")
 	poster := real(recording, "data-poster", "poster")
 	if poster == nil {
@@ -498,8 +515,31 @@ func formEncode(s string) string {
 // galleryPage is the gallery's own adapter by host; any other page is read the One Page Love way, which finds nothing on
 // ordinary posts.
 func galleryPage(doc *html.Node, pageURL string) *gallery {
-	if h := hostOf(&pageURL); h != nil && *h == "awwwards.com" {
-		return awwwards(doc)
+	if h := hostOf(&pageURL); h != nil {
+		switch *h {
+		case "awwwards.com":
+			return awwwards(doc)
+		case "land-book.com":
+			return landBook(doc)
+		case "minimal.gallery":
+			return minimalGallery(doc)
+		case "saaslandingpage.com":
+			return saasLandingPage(doc)
+		case "vibedesign.tips":
+			return vibeDesignTips(doc)
+		case "recent.design":
+			return recentDesign(doc, pageURL)
+		case "60fps.design":
+			return sixtyFPS(doc)
+		case "rebrand.gallery":
+			return rebrandGallery(doc, pageURL)
+		case "lapa.ninja":
+			return lapaNinja(doc)
+		case "maxibestof.one":
+			return maxiBestOf(doc, pageURL)
+		case "landingfolio.com":
+			return landingfolio(doc)
+		}
 	}
 	return onePageLove(doc)
 }

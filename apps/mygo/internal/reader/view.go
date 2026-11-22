@@ -85,6 +85,15 @@ type Reader struct {
 	// Missing builds the picture of a picture that did not load; the
 	// pictogram's first drawing when nil.
 	Missing func(c *ui.Context) ui.Element
+	// Film is the player of a film of the body (its address), shown w×h
+	// DIPs, which plays while play says and holds where it is otherwise:
+	// play is the film showing in the reader while motion is not reduced.
+	// Nil while it is on its way or does not play: its poster shows, or
+	// with none its place waiting. Without it films show as pictures.
+	Film func(src string, w, h float32, play bool) *ui.VideoPlayer
+	// Waiting grounds the place of a film without a poster until its
+	// first frame shows; the surface when nil.
+	Waiting func(c *ui.Context, e ui.Element)
 	// Focus, set, gives the reader the keyboard focus in its next frame, as
 	// on arrival: the keys that scroll it come to it, and to the app's
 	// observers, wherever the pointer is. Tab passes over it (tabindex -1).
@@ -135,6 +144,7 @@ type Reader struct {
 	heldTop             float32  // where the held block's top is in the window, as the frame before laid it out
 	heldFound           bool
 	picBox              map[*block]ui.Rect // where the pictures were, as the frame before laid them out
+	filmBox             map[*block]ui.Rect // and the films, as the last frame that laid them out did
 	exitInstant         bool               // what the text built last would go as
 }
 
@@ -356,9 +366,8 @@ func (r *Reader) View(c *ui.Context) {
 							m = 1.15
 						}
 						above = max(m*em, top)
-					} else {
-						first = top
 					}
+					// First in the body, the insert has no words to keep clear of: the page's own gap stands.
 					if at < len(bs) {
 						m, _ := outer(bs[at])
 						below = max(bottom, m*em)
@@ -1430,11 +1439,24 @@ func edgeFades(c *ui.Context, s *ui.ScrollState, bg ui.Color) {
 
 func (r *Reader) picture(c *ui.Context, b *block) ui.Element {
 	p := b.pic
-	if p.img == nil || p.w <= 0 || p.h <= 0 {
+	film := r.filmPlayer(c, b)
+	if p.film == "" && (p.img == nil || p.w <= 0 || p.h <= 0) {
 		return r.missing(c, p)
 	}
 	var e ui.Element
 	switch {
+	case film != nil:
+		// The system's player draws nothing before its first picture: the poster (or the place waiting) stays under it.
+		e = ui.Box(c).ClipX().ClipY().Children(func() {
+			if p.img != nil {
+				ui.Image(c, p.img).Absolute().Fill()
+			} else {
+				r.filmWaiting(c).Absolute().Fill()
+			}
+			ui.Video(c, film).Absolute().Fill()
+		})
+	case p.img == nil:
+		e = r.filmWaiting(c) // a film without a poster, before its first frame
 	case p.player != nil:
 		e = ui.Video(c, p.player)
 	case r.fl != nil:
@@ -1442,13 +1464,23 @@ func (r *Reader) picture(c *ui.Context, b *block) ui.Element {
 	default:
 		e = ui.Image(c, p.img)
 	}
+	if p.film != "" {
+		if r.filmBox == nil {
+			r.filmBox = map[*block]ui.Rect{}
+		}
+		if box := e.LayoutBounds(); box.H > 0 {
+			r.filmBox[b] = box
+		}
+	}
 	shown, narrowed := r.fit(p)
 	if narrowed {
 		e.Width(shown).MaxWidthPercent(100).AspectRatio(p.w / p.h).AlignSelf(ui.Center)
 	} else {
 		e.Width(p.w).MaxWidthPercent(100).AspectRatio(p.w / p.h).AlignSelf(ui.Start)
 	}
-	r.picBox[b] = e.LayoutBounds()
+	if p.img != nil {
+		r.picBox[b] = e.LayoutBounds()
+	}
 	if p.alt != "" {
 		e.Label(p.alt)
 	}
@@ -1534,6 +1566,7 @@ type Pic struct {
 	Caption string  // its figure's caption, else its alt
 	W, H    float32 // its own size
 	Box     ui.Rect // where the page showed it, in the window
+	Film    string  // the address of the film it stands for, which the app plays large (Reader.Film)
 	pic     *picture
 	img     ui.ImageSource
 }
@@ -1545,14 +1578,17 @@ func NewPic(id int, img ui.ImageSource, alt, caption string) Pic {
 }
 
 func (r *Reader) pictureOf(p *picture, box ui.Rect) Pic {
-	pc := NewPic(p.id, p.img, p.alt, p.caption)
+	pc := Pic{ID: p.id, Alt: p.alt, Caption: p.caption} // a film without a poster: its own size shows
+	if p.img != nil {
+		pc = NewPic(p.id, p.img, p.alt, p.caption)
+	}
 	if pc.Caption == "" {
 		pc.Caption = p.alt
 	}
 	if pc.W <= 0 || pc.H <= 0 {
 		pc.W, pc.H = p.w, p.h
 	}
-	pc.Box, pc.pic = box, p
+	pc.Box, pc.pic, pc.Film = box, p, p.film
 	return pc
 }
 
@@ -1562,6 +1598,9 @@ func (p Pic) View(c *ui.Context) ui.Element {
 	pc := p.pic
 	if pc == nil {
 		return ui.Image(c, p.img)
+	}
+	if pc.img == nil {
+		return ui.Box(c).Background(theme.Surface) // a film's place, before its first frame
 	}
 	var e ui.Element
 	if pc.player != nil {

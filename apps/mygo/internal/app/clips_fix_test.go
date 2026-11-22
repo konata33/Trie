@@ -347,3 +347,51 @@ func TestExcerptKeepsParagraphs(t *testing.T) {
 		t.Errorf("excerpt = %q", got)
 	}
 }
+
+// A passage longer than the sheet holds scrolls on it: the sheet stands no taller than its most, with the person,
+// the article and the foot where they are; ↓ and Page Down read on, and a turn reads the next from its start.
+func TestClipSheetHoldsLongPassage(t *testing.T) {
+	a, store := newSeededApp(t)
+	tt := ui.NewTester(a.View, 1280, 850)
+	long := strings.Repeat("Across both design tasks, the AI-generated designs based on synthesized findings and recommendations met more scorecard criteria than designs based on raw user comments. ", 4)
+	long = long + "\n" + long + "\n" + long
+	const id = "5eed0000-0000-4000-8000-000000000099"
+	if _, err := store.Mutate(library.AddClip{Clip: library.ClipInput{ID: id, ArticleID: "https://nngroup.com/articles/agent-harness?utm_source=rss&utm_medium=feed&utm_campaign=rss-syndication",
+		Text: long, CreatedAt: "2026-11-12T02:00:00.000Z"}}); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := store.Library()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.accept(lib)
+	settle(tt)
+	must(t, tt.Click("摘录"))
+	settle(tt)
+	a.kbd = true
+	a.showClip(id)
+	tt.Frame()
+	settle(tt)
+	s := a.clips.stage
+	if s == nil || s.sheet.H <= 0 || s.sheet.H > sheetMaxH+0.5 || s.read.MaxY <= 0 {
+		t.Fatalf("the sheet: %+v, the passage scrolling %v of %v", s.sheet, s.read.Y, s.read.MaxY)
+	}
+	if _, ok := tt.Find("摘于 11月12日"); !ok {
+		t.Fatal("the foot is not on the sheet")
+	}
+	tt.Key(0, ui.KeyDown)
+	settle(tt)
+	if s.read.Y != 40 {
+		t.Fatalf("↓ read on to %v, not a line", s.read.Y)
+	}
+	tt.Key(0, ui.KeyPageDown)
+	settle(tt)
+	if s.read.Y <= 40+readMin-40 {
+		t.Fatalf("Page Down read on to %v, not a screen", s.read.Y)
+	}
+	tt.Key(0, ui.KeyRight)
+	settle(tt)
+	if s.read.Y != 0 {
+		t.Fatalf("turned, the next passage reads from %v, not its start", s.read.Y)
+	}
+}

@@ -140,7 +140,7 @@ func (s *Service) FetchFeed(ctx context.Context, input string) (library.ParsedFe
 		res, err = get(ctx, url, anywhere, fetch.MaxBytes)
 		if errors.As(err, &ne) {
 			log.Printf("subscription: reading %s: %v", url, err)
-			return nil, errors.New(locales.SubscribeConnectionLost())
+			return nil, failed{locales.SubscribeConnectionLost(), ReasonUnreachable}
 		}
 		return res, err
 	}
@@ -149,18 +149,30 @@ func (s *Service) FetchFeed(ctx context.Context, input string) (library.ParsedFe
 		return library.ParsedFeed{}, err
 	}
 	if first.Status < 200 || first.Status >= 300 {
-		return library.ParsedFeed{}, errors.New(locales.SubscribeFeedHTTPError(first.Status))
+		return library.ParsedFeed{}, failed{locales.SubscribeFeedHTTPError(first.Status), statusReason(first.Status)}
 	}
 	text := decode(first.Body, first.Type)
-	if low := lower(text); feedRoot.MatchString(low) || !strings.Contains(lower(first.Type), "html") && !htmlStart.MatchString(low) {
-		return feed.Parse(text, first.URL)
+	low := lower(text)
+	// A site with no feed whose own list of entries (a page, or the data its pages are drawn from) the app reads as its
+	// feed.
+	if !feedRoot.MatchString(low) {
+		if parsed, ok := feed.Listing(text, first.URL); ok {
+			return parsed, nil
+		}
+	}
+	if feedRoot.MatchString(low) || !strings.Contains(lower(first.Type), "html") && !htmlStart.MatchString(low) {
+		parsed, err := feed.Parse(text, first.URL)
+		if err != nil {
+			return parsed, failed{err.Error(), ReasonMalformed}
+		}
+		return parsed, nil
 	}
 	candidates, err := feed.DiscoverFeeds(text, first.URL)
 	if err != nil {
 		return library.ParsedFeed{}, err
 	}
 	if len(candidates) == 0 {
-		return library.ParsedFeed{}, errors.New(locales.SubscribeNoFeedOnPage())
+		return library.ParsedFeed{}, failed{locales.SubscribeNoFeedOnPage(), ReasonGone}
 	}
 	for _, url := range candidates {
 		// A failure tries the next explicitly declared feed.
@@ -170,7 +182,49 @@ func (s *Service) FetchFeed(ctx context.Context, input string) (library.ParsedFe
 			}
 		}
 	}
-	return library.ParsedFeed{}, errors.New(locales.SubscribeFeedUnreadable())
+	return library.ParsedFeed{}, failed{locales.SubscribeFeedUnreadable(), ReasonMalformed}
+}
+
+// Why a refresh failed, kept with the source in Chinese as libraries hold
+// it; the app translates them where it shows them.
+const (
+	ReasonUnreachable = "连接失败"
+	ReasonGone        = "地址失效"
+	ReasonRefused     = "拒绝访问"
+	ReasonSiteError   = "服务器错误"
+	ReasonMalformed   = "格式错误"
+	// FailedKept is a failure that says no reason.
+	FailedKept = "刷新失败，已保留已有文章。请检查网络或订阅地址后重试"
+)
+
+// failed is an error said to the reader as msg that keeps why it happened,
+// one of the reasons above.
+type failed struct{ msg, why string }
+
+func (e failed) Error() string { return e.msg }
+
+// reason is why err failed a refresh, FailedKept when it does not say.
+func reason(err error) string {
+	var f failed
+	var ne *fetch.NetError
+	switch {
+	case errors.As(err, &f):
+		return f.why
+	case fetch.Unanswered(err), errors.As(err, &ne):
+		return ReasonUnreachable
+	}
+	return FailedKept
+}
+
+// statusReason is why a feed answering status failed.
+func statusReason(status int) string {
+	switch status {
+	case 404, 410:
+		return ReasonGone
+	case 401, 403, 429:
+		return ReasonRefused
+	}
+	return ReasonSiteError
 }
 
 // key is the feed address as the library matches it.
@@ -371,8 +425,7 @@ func (s *Service) Refresh(ctx context.Context, sourceID string, onProgress func(
 					onProgress(Progress{SourceID: src.ID, State: "done", ImportedCount: &r.ImportedCount, Finished: finished, Total: total})
 				} else {
 					log.Printf("subscription: refreshing %s: %v", *src.FeedURL, err)
-					// Kept with the source in Chinese, as libraries hold it; the app translates it where it shows it.
-					const message = "刷新失败，已保留已有文章。请检查网络或订阅地址后重试"
+					message := reason(err)
 					if err := s.store.RecordFeedError(src.ID, message); err != nil && stored == nil {
 						stored = err
 					}

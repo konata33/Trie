@@ -71,6 +71,9 @@ func parseXML(text string) (*node, int, int, error) {
 	}
 	d := xml.NewDecoder(strings.NewReader(text))
 	d.Strict = true
+	// Feeds write HTML's named characters (&Ouml;, &nbsp;) where XML has none, and readers take them. Only those
+	// names: a document declaring entities of its own is refused before this (doctype).
+	d.Entity = xml.HTMLEntity
 	document := &node{kind: documentNode}
 	stack := []*node{document}
 	scopes := []map[string]string{{"xml": xmlNS, "xmlns": xmlnsNS}}
@@ -251,6 +254,7 @@ func quotedValues(tag string) []string {
 func attribute(raw string, quote byte) string {
 	d := xml.NewDecoder(strings.NewReader("<a v=" + string(quote) + raw + string(quote) + "/>"))
 	d.Strict = true
+	d.Entity = xml.HTMLEntity
 	if t, err := d.RawToken(); err == nil {
 		return t.(xml.StartElement).Attr[0].Value
 	}

@@ -1,14 +1,18 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,14 +41,16 @@ type packStep struct {
 type fakePacker struct {
 	started chan string
 	steps   chan packStep
+	about   chan string // what each page's gallery said of it
 }
 
 func newFakePacker() *fakePacker {
-	return &fakePacker{started: make(chan string, 8), steps: make(chan packStep)}
+	return &fakePacker{started: make(chan string, 8), steps: make(chan packStep), about: make(chan string, 8)}
 }
 
-func (f *fakePacker) take(ctx context.Context, link, dir string, progress explore.PackProgress) (*explore.Pack, error) {
+func (f *fakePacker) take(ctx context.Context, link, dir, about string, progress explore.PackProgress) (*explore.Pack, error) {
 	f.started <- link
+	f.about <- about
 	for {
 		select {
 		case s := <-f.steps:
@@ -729,35 +735,204 @@ func TestCaptureNoDataDir(t *testing.T) {
 	}
 }
 
-// The reader's button takes the page and, lit once it is taken, opens the
-// pack's card rather than take it again.
+// The reader's button takes an article as its own content, opening no page:
+// its text and pictures written in seconds, with a brief to draw on the article;
+// lit once it is taken, the button opens the pack's card rather than take it again.
 func TestCaptureButton(t *testing.T) {
 	a, tt, _ := openLobehub(t)
 	f := newFakePacker()
 	a.capture.take = f.take
+	a.capture.write = offlineWrite
 	posts := make(chan func(), 64)
 	a.opt.Post, a.opt.Sync = func(fn func()) { posts <- fn }, false
 	clickRole(t, tt, ui.RoleButton, "拓本")
-	if got := started(t, f); got == "" {
-		t.Fatal("nothing taken")
-	}
 	it := a.packOf(lobehub)
-	if it == nil || it.Name == "" {
+	if it == nil || it.Name == "" || it.Kind != packArticle || it.URL != lobehub {
 		t.Fatalf("pack %+v", it)
 	}
-	f.steps <- packStep{end: true}
 	await(t, tt, posts, func() bool { return it.state == packTaken })
+	select {
+	case link := <-f.started:
+		t.Errorf("opened %q for an article", link)
+	default:
+	}
+	folder := filepath.Join(a.capture.dir, it.ID)
+	text, err := os.ReadFile(filepath.Join(folder, "text.md"))
+	if err != nil || !strings.Contains(string(text), "# "+lobeTitle) || !strings.Contains(string(text), lobehub) {
+		t.Errorf("text.md %v:\n%.300s", err, text)
+	}
+	if readme, _ := os.ReadFile(filepath.Join(folder, "README.md")); !strings.Contains(string(readme), "not the layout of the site") {
+		t.Errorf("README.md does not say it is the article:\n%.400s", readme)
+	}
+	if b := packBrief(it, folder); !strings.Contains(b, "按资料参考以下文章的内容与配图") || !strings.Contains(b, "文章："+it.Name) || !strings.Contains(b, "README.md") {
+		t.Errorf("brief %q", b)
+	}
+	if h := packHolds(it); strings.Contains(h, "屏") {
+		t.Errorf("a content pack counts %q", h)
+	}
 	settle(tt)
 	clickRole(t, tt, ui.RoleButton, "拓本")
 	settle(tt)
 	if a.capture.card != it.ID || a.capture.home != homeButton {
 		t.Error("the lit button did not open the card")
 	}
+}
+
+// Pressed before its page is read, 拓本 waits, queued, and takes the page once it is read, as what it is about;
+// never an empty folder. A page that could not be read is not taken.
+func TestCaptureWaitsForItsPage(t *testing.T) {
+	a, tt, rp := openLobehub(t)
+	a.capture.take, a.capture.write = newFakePacker().take, offlineWrite
+	posts := make(chan func(), 64)
+	a.opt.Post, a.opt.Sync = func(fn func()) { posts <- fn }, false
+	content := rp.content
+	rp.loading, rp.content = true, nil
+	clickRole(t, tt, ui.RoleButton, "拓本")
+	it := a.packOf(lobehub)
+	if it == nil || it.state != packWaiting || it.content != nil {
+		t.Fatalf("pressed before its page is read: %+v", it)
+	}
+	tt.Frame()
+	if it.state != packWaiting {
+		t.Fatalf("taken before its page is read: state %v", it.state)
+	}
+	rp.loading, rp.content = false, content
+	tt.Frame()
+	await(t, tt, posts, func() bool { return it.state == packTaken })
+	if text, err := os.ReadFile(filepath.Join(a.capture.dir, it.ID, "text.md")); err != nil || !strings.Contains(string(text), "# "+lobeTitle) {
+		t.Fatalf("taken once read: %v\n%.200s", err, text)
+	}
+	// One whose page could not be read.
+	other := a.takeSubject("https://writer.example/gone", "https://writer.example/gone", "Gone", packArticle, nil, nil, ui.Rect{}, tt.Now())
+	rp.loading, rp.err = false, "x"
+	tt.Frame()
+	if other.state != packWaiting {
+		t.Errorf("another page's wait ended on this one: %v", other.state)
+	}
+}
+
+// offlineWrite writes a content pack reaching no network.
+func offlineWrite(ctx context.Context, c explore.PackContent, dir string, progress explore.PackProgress) (*explore.Pack, error) {
+	c.Fetch = offline()
+	return explore.WriteContentPack(ctx, c, dir, progress)
+}
+
+// What a work's 拓本 takes: a work with a site of a gallery that collects websites
+// is that site, taken live, the gallery's account of it going into its README;
+// a work of another gallery is its own content even with a site.
+func TestCaptureWorkSubject(t *testing.T) {
+	var pic bytes.Buffer
+	must(t, png.Encode(&pic, stripes(64, 40)))
+	shot := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes())
+	a, _ := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 850)
+	settle(tt)
+	site, designer := "https://lumen.example/", "Studio K"
+	w := &library.GalleryWork{Name: "Lumen", Site: &site, Designer: &designer, Poster: &shot}
+	w.Facts = append(w.Facts, struct {
+		Label  string   `json:"label"`
+		Values []string `json:"values"`
+	}{"配色", []string{"#112233"}})
+	w.Sections = append(w.Sections, struct {
+		Name   string              `json:"name"`
+		Image  *string             `json:"image"`
+		Source library.MaybeString `json:"source,omitzero"`
+	}{Name: "Footer", Image: &shot})
+	rp := &readerPage{id: lobehub, work: w, content: &library.ArticleContent{HTML: "<p>A calm rebrand.</p>"}}
+	dir := t.TempDir()
+	a.opt.Explore = explore.New(explore.Options{Resources: exploreResources, Cache: filepath.Join(dir, "explore-cache.json"),
+		FetchFeed: func(context.Context, string) (library.ParsedFeed, error) { return library.ParsedFeed{}, errOffline }})
+	art := a.article(lobehub)
+	f := newFakePacker()
+	a.capture.take, a.capture.write = f.take, offlineWrite
+	posts := make(chan func(), 64)
+	a.opt.Post, a.opt.Sync = func(fn func()) { posts <- fn }, false
+
+	// A blog is no gallery of websites: the work is its content.
+	link, kind, content := a.packSubject(rp, art)
+	if kind != packWork || link != lobehub || content == nil || len(content.Pictures) != 2 || content.Site != "https://lumen.example/" {
+		t.Fatalf("subject %q %q %+v", link, kind, content)
+	}
+	it := a.takeSubject(art.ID, link, "Test Work", kind, content, nil, ui.Rect{}, tt.Now())
+	await(t, tt, posts, func() bool { return it.state == packTaken })
 	select {
-	case link := <-f.started:
-		t.Errorf("took %q again", link)
+	case l := <-f.started:
+		t.Errorf("opened %q for a work of a gallery of other things", l)
 	default:
 	}
+	folder := filepath.Join(a.capture.dir, it.ID)
+	for _, name := range []string{"pictures/01.png", "pictures/02.png", "text.md", "README.md"} {
+		if _, err := os.Stat(filepath.Join(folder, filepath.FromSlash(name))); err != nil {
+			t.Errorf("no %s", name)
+		}
+	}
+	if b := packBrief(it, folder); !strings.Contains(b, "按资料借鉴以下作品的设计") || !strings.Contains(b, "作品：") {
+		t.Errorf("brief %q", b)
+	}
+	if it.Images != 2 || packHolds(it) != "2 张图" {
+		t.Errorf("counts %d, %q", it.Images, packHolds(it))
+	}
+
+	// On a gallery of websites, the site itself.
+	src := a.sourceOf(art)
+	src.HomeURL = "https://www.awwwards.com"
+	link, kind, content = a.packSubject(rp, art)
+	if kind != packLive || link != "https://lumen.example/" {
+		t.Fatalf("site subject %q %q", link, kind)
+	}
+	a.takeSubject(art.ID, link, "Test Work", kind, content, nil, ui.Rect{}, tt.Now())
+	if got := started(t, f); got != "https://lumen.example/" {
+		t.Errorf("took %q", got)
+	}
+	if about := <-f.about; !strings.Contains(about, "## From the gallery") || !strings.Contains(about, lobehub) ||
+		!strings.Contains(about, "- Designer: Studio K") || !strings.Contains(about, "- Palette: #112233") {
+		t.Errorf("the gallery's account %q", about)
+	}
+	a.StopPacks()
+}
+
+// A content pack's card pages through its pictures, one a card's height, each
+// whole; its first picture is its cover, read again in a new session.
+func TestCaptureContentCard(t *testing.T) {
+	dir := t.TempDir()
+	a, tt, posts := captureTester(t, dir, newFakePacker())
+	folder := filepath.Join(dir, "packs", "lumen")
+	must(t, os.MkdirAll(filepath.Join(folder, "pictures"), 0o755))
+	for i, size := range [][2]int{{160, 100}, {60, 200}, {300, 50}} {
+		out, err := os.Create(filepath.Join(folder, "pictures", fmt.Sprintf("%02d.jpg", i+1)))
+		must(t, err)
+		jpeg.Encode(out, stripes(size[0], size[1]), nil)
+		out.Close()
+	}
+	must(t, os.WriteFile(filepath.Join(folder, "README.md"), []byte("# Reference: Lumen\n"), 0o644))
+	it := &packItem{ID: "lumen", Name: "Lumen", URL: "https://g.example/lumen", Kind: packWork, Images: 3, Created: tt.Now(), state: packTaken, progress: 1}
+	a.capture.items = append(a.capture.items, it)
+	a.savePacks()
+	a.packShot(it)
+	await(t, tt, posts, func() bool { return it.shot != nil })
+	a.openPack(it, ui.Rect{}, homeIsland)
+	settle(tt)
+	await(t, tt, posts, func() bool { return it.pages != nil && it.pages.read })
+	pg := it.pages
+	if !pg.whole || len(pg.tops) != 3 || pg.tops[1] != cardH || pg.tops[2] != 2*cardH || leafFit(it) != ui.Contain {
+		t.Fatalf("the card pages through %+v", pg)
+	}
+	for i, s := range pg.shots {
+		if s == nil {
+			t.Errorf("picture %d not read", i+1)
+		}
+	}
+	if h := leafHeight(it); h != 3*cardH {
+		t.Errorf("its page is %v tall, want three pictures", h)
+	}
+	if got := packHolds(it); got != "3 张图" {
+		t.Errorf("holds %q", got)
+	}
+	b, tt2, posts2 := captureTester(t, dir, newFakePacker())
+	if len(b.capture.items) != 1 || b.capture.items[0].Kind != packWork {
+		t.Fatalf("reloaded %+v", b.capture.items)
+	}
+	await(t, tt2, posts2, func() bool { return b.capture.items[0].shot != nil })
 }
 
 // TestCaptureShots writes the capture at 2×, cropped to where it shows, into
@@ -1284,5 +1459,29 @@ func TestCaptureProof(t *testing.T) {
 	}
 	if pic := proofPic(p); len(pic.thumb.c) != thumbCols*thumbRows || len(pic.card.c) != cardCols*cardRows {
 		t.Error("the proof's dots are not the thumbnail's and the card's")
+	}
+}
+
+// An article of words alone keeps its proof in its pack: read back after a restart it is the same dots, and the map
+// and the card draw it as a picture rather than leaving a blank tile.
+func TestCaptureProofKept(t *testing.T) {
+	dir := t.TempDir()
+	g := &dotPic{card: &dotGrid{cols: 4, rows: 2, c: make([]ui.Color, 8)}, thumb: &dotGrid{cols: 2, rows: 1, c: make([]ui.Color, 2)}}
+	for i := range g.card.c {
+		g.card.c[i] = ui.Color{R: uint8(30 * i), G: 200, B: 10, A: 255}
+	}
+	saveProof(dir, g)
+	back := readProof(dir)
+	if back == nil || back.thumb == nil || !slices.Equal(back.card.c, g.card.c) || back.card.cols != 4 {
+		t.Fatalf("read back %+v", back)
+	}
+	if packCover(dir) != "" {
+		t.Error("the proof is a cover of its own")
+	}
+	if img := proofImage(back, 320); img == nil || img.Bounds().Dx() != 320 || img.Bounds().Dy() != 200 {
+		t.Fatalf("the proof as a picture: %v", img)
+	}
+	if proofImage(readProof(t.TempDir()), 320) != nil {
+		t.Error("a pack without a proof drew one")
 	}
 }

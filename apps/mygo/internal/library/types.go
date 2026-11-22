@@ -352,6 +352,9 @@ type GalleryWork struct {
 	Video        *string     `json:"video"`
 	PosterSource MaybeString `json:"posterSource,omitzero"`
 	VideoSource  MaybeString `json:"videoSource,omitzero"`
+	// FromPage is a work read from the gallery's own entry page, not stood from its feed's card; a card is read again
+	// when it is opened.
+	FromPage bool `json:"fromPage,omitempty"`
 }
 
 type Heading struct {

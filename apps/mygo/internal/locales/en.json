@@ -408,6 +408,16 @@
       }
     }
   },
+  "workShotNumber": "Picture {number}",
+  "@workShotNumber": {
+    "description": "Accessible name of a work page picture the gallery gives no name, by its place in the strip of pictures.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "workHomepageShotOf": "Homepage of {name}",
   "@workHomepageShotOf": {
     "description": "Accessible name of the captured first screen of a work's site.",
@@ -475,6 +485,28 @@
   "workCopyColorTip": "Copy color",
   "@workCopyColorTip": {
     "description": "Tooltip of a colour in a work's palette."
+  },
+  "workCopyColorShare": "Copy Color {value}, {share} of the First Screen",
+  "@workCopyColorShare": {
+    "description": "Accessible name of a colour in a work's palette with the share of the work's first screen it covers; it copies the value.",
+    "placeholders": {
+      "value": {
+        "type": "String",
+        "example": "#1F2937"
+      },
+      "share": {
+        "type": "String",
+        "example": "42%"
+      }
+    }
+  },
+  "workScoreOverall": "Overall",
+  "@workScoreOverall": {
+    "description": "Name of the overall jury score, on the first line of a work's score, above the marks it is made of."
+  },
+  "workDetails": "Details",
+  "@workDetails": {
+    "description": "Accessible name of the block of a work's facts: its colours, typefaces, technologies and score."
   },
   "workOverallScore": "Overall score {score}",
   "@workOverallScore": {
@@ -960,19 +992,43 @@
       }
     }
   },
-  "sidebarRefreshFailedTip": "Hasn't refreshed for over a day. Click to try again.",
-  "@sidebarRefreshFailedTip": {
-    "description": "Tooltip of the refresh mark on a writer's row whose feed could not be read."
-  },
-  "sidebarStaleTip": "{count, plural, one {# writer hasn't} other {# writers haven't}} refreshed for over a day. Click to try again.",
-  "@sidebarStaleTip": {
-    "description": "Tooltip and name of the sidebar's refresh button while some feeds have failed for over a day; count is how many.",
+  "sidebarFailingSince": "{reason} · since {date}",
+  "@sidebarFailingSince": {
+    "description": "Tooltip of a writer's name in the sidebar whose feed has failed for over a day: why, then the day it last refreshed.",
     "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
+      "reason": {
+        "type": "String",
+        "example": "Feed not found"
+      },
+      "date": {
+        "type": "String",
+        "example": "Nov 18"
       }
     }
+  },
+  "refreshReasonUnreachable": "Connection failed",
+  "@refreshReasonUnreachable": {
+    "description": "Why a writer's feed fails, in the tooltip of their name in the sidebar."
+  },
+  "refreshReasonGone": "Feed not found",
+  "@refreshReasonGone": {
+    "description": "Why a writer's feed fails, in the tooltip of their name in the sidebar."
+  },
+  "refreshReasonRefused": "Access denied",
+  "@refreshReasonRefused": {
+    "description": "Why a writer's feed fails, in the tooltip of their name in the sidebar."
+  },
+  "refreshReasonSiteError": "Server error",
+  "@refreshReasonSiteError": {
+    "description": "Why a writer's feed fails, in the tooltip of their name in the sidebar."
+  },
+  "refreshReasonMalformed": "Invalid feed",
+  "@refreshReasonMalformed": {
+    "description": "Why a writer's feed fails, in the tooltip of their name in the sidebar."
+  },
+  "sidebarRefreshFailed": "Refresh failed",
+  "@sidebarRefreshFailed": {
+    "description": "Tooltip of a writer's name in the sidebar whose feed has failed for over a day, when neither why nor a last good refresh is known; also the reason when why is not known."
   },
   "sidebarRefreshAgain": "Refresh {name} Again",
   "@sidebarRefreshAgain": {
@@ -1011,10 +1067,6 @@
   "sidebarRename": "Rename",
   "@sidebarRename": {
     "description": "Menu item in a writer's menu: edits their name in place in the sidebar."
-  },
-  "refreshNoResponse": "The feed didn't respond.",
-  "@refreshNoResponse": {
-    "description": "Why a writer's feed could not be read, when the feed gave no reason."
   },
   "refreshChecking": "Checking for new articles…",
   "@refreshChecking": {
@@ -1674,6 +1726,28 @@
   "@exploreKinds": {
     "description": "Accessible name of the row of kinds under Explore's design front page; no visible heading."
   },
+  "kindAll": "All",
+  "@kindAll": {
+    "description": "A kind's page: the first place of its index of galleries, which shows the works of all of them."
+  },
+  "kindIndex": "Galleries",
+  "@kindIndex": {
+    "description": "Accessible name of a kind's index of the galleries its works come from, which picks the ones the wall shows."
+  },
+  "kindIndexItem": "{name}, {count, plural, one {# work} other {# works}}",
+  "@kindIndexItem": {
+    "description": "Accessible name of a place in a kind's index: a gallery (or All) and how many of its works stand on the wall.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "The FWA"
+      },
+      "count": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
   "favoritesWorkCount": "{name}, {count, plural, one {# work} other {# works}}",
   "@favoritesWorkCount": {
     "description": "Favorites: accessible name of a block of the map holding a kind's or a gallery's kept designs (and, with the articles' name, the block of articles), which zooms into it.",
@@ -1912,6 +1986,20 @@
       }
     }
   },
+  "captureFilms": "{count, plural, one {# film} other {# films}}",
+  "@captureFilms": {
+    "description": "Capture card: how many films (a work's recording, an article's videos) a content pack saved, for screen readers.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "captureTextOnly": "Text",
+  "@captureTextOnly": {
+    "description": "What a capture of an article with no pictures or films holds, said in place of its counts."
+  },
   "captureCopyTip": "Copy a brief for AI with the materials' location",
   "@captureCopyTip": {
     "description": "Capture card: tooltip of the Copy button, which copies captureBrief: a short brief naming the page and the pack folder."
@@ -1931,6 +2019,42 @@
       "dir": {
         "type": "String",
         "example": "/Users/me/Library/Application Support/Trie/packs/what-is-a-researchers-worth"
+      }
+    }
+  },
+  "captureBriefWork": "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\nRead README.md in the materials folder first. It says what the materials hold, how to use them and what they leave out.",
+  "@captureBriefWork": {
+    "description": "Capture card: what Copy puts on the clipboard for a design work captured as its own pictures and facts (not a live site). Same shape as captureBrief; the first label names the work.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Lumen Studio rebrand"
+      },
+      "url": {
+        "type": "String",
+        "example": "https://www.rebrand.gallery/post/lumen-studio"
+      },
+      "dir": {
+        "type": "String",
+        "example": "/Users/me/Library/Application Support/Trie/packs/lumen-studio-rebrand"
+      }
+    }
+  },
+  "captureBriefArticle": "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMaterials: `{dir}`\n\nRead README.md in the materials folder first. It says what the materials hold, how to use them and what they leave out.",
+  "@captureBriefArticle": {
+    "description": "Capture card: what Copy puts on the clipboard for an article captured as its own text and pictures. Same shape as captureBrief; the first label names the article.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Coming of Age in Graffiti’s Zine Era"
+      },
+      "url": {
+        "type": "String",
+        "example": "https://letterformarchive.org/news/coming-of-age-in-graffitis-zine-era/"
+      },
+      "dir": {
+        "type": "String",
+        "example": "/Users/me/Library/Application Support/Trie/packs/coming-of-age-in-graffitis-zine-era"
       }
     }
   },

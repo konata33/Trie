@@ -81,6 +81,8 @@ type catalogEntry struct {
 	Intro   string  `json:"intro"`
 	Section string  `json:"section,omitempty"`
 	Kinds   []Shelf `json:"kinds,omitempty"`
+	// Sites tells a gallery that collects websites: a work's own site is what it shows.
+	Sites bool `json:"sites,omitempty"`
 }
 
 // Shelf is one kind of thing a gallery is good for (landing, portfolio,
@@ -1437,6 +1439,18 @@ func (s *Service) features(catalog []catalogEntry) ([]Entry, [][2]string) {
 		}
 	}
 	return found, unknown
+}
+
+// CollectsSites tells whether src is a gallery that collects websites, whose work's own site is the work itself; for
+// the other galleries a work's site is its maker's homepage or a source link.
+func (s *Service) CollectsSites(src library.Source) bool {
+	catalog, err := s.catalogEntries()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(catalog, func(e catalogEntry) bool {
+		return e.Sites && (src.FeedURL != nil && e.feed() != "" && sameFeed(e.feed(), *src.FeedURL) || host(e.HomeURL) == host(src.HomeURL))
+	})
 }
 
 // Intro is the line Explore has about a source's site, for its author page when the source's feed says nothing about

@@ -42,9 +42,9 @@ const (
 	packFailed
 )
 
-// packer takes the pack of a page into dir (explore.TakePack); tests stand in
-// their own.
-type packer func(ctx context.Context, pageURL, dir string, progress explore.PackProgress) (*explore.Pack, error)
+// packer takes the pack of a page into dir (explore.TakePack), about the gallery's
+// account of it for its README; tests stand in their own.
+type packer func(ctx context.Context, pageURL, dir, about string, progress explore.PackProgress) (*explore.Pack, error)
 
 // packItem is one page captured. The fields with tags are kept in
 // packs.json, for the packs taken; the rest live as long as the session.
@@ -59,11 +59,18 @@ type packItem struct {
 	Images  int       `json:"images"`
 	Fonts   int       `json:"fonts"`
 	Cut     bool      `json:"cut,omitempty"` // the page went on past the screens taken
+	// Kind is a content pack's, packWork or packArticle (capture_content.go); "" for a
+	// page taken live. A content pack counts its pictures in Images, and its Films.
+	Kind  string `json:"kind,omitempty"`
+	Films int    `json:"films,omitempty"`
 	// TitleFont is the font file in the pack that sets the page's largest words,
 	// at TitleWeight; font is the family it was registered as, for the card's name.
 	TitleFont   string `json:"titleFont,omitempty"`
 	TitleWeight int    `json:"titleWeight,omitempty"`
 	font        string
+	// content is what a content pack is written from, or a live site's gallery's
+	// account of it, for this session.
+	content *explore.PackContent
 
 	state    packState
 	failed   string // what happened, as its card says
@@ -106,6 +113,7 @@ type captureState struct {
 	dir    string // the packs' folder
 	keep   bool   // packs.json is kept (there is a library folder)
 	take   packer
+	write  func(ctx context.Context, c explore.PackContent, dir string, progress explore.PackProgress) (*explore.Pack, error)
 	reveal func(path string)
 	card   string // the pack whose card is open
 	home   string // where that card grew out of (homeIsland…)
@@ -199,7 +207,7 @@ const (
 // off the window's thread, and clears what a quit left half taken.
 func (a *App) loadPacks() {
 	h := &a.capture
-	h.take, h.reveal = explore.TakePack, mygo.Shell.ShowItemInFolder
+	h.take, h.write, h.reveal = explore.TakePack, explore.WriteContentPack, mygo.Shell.ShowItemInFolder
 	h.slots, h.placed, h.fresh = map[string]ui.Rect{}, map[string]bool{}, map[string]struct{}{}
 	if a.opt.DataDir == "" {
 		h.dir = filepath.Join(os.TempDir(), "trie-packs")
@@ -232,17 +240,21 @@ func (a *App) loadPacks() {
 	}
 }
 
-// packShot reads the first screen of a pack taken in an earlier session, off
-// the window's thread, once: for its place in 收藏 and its card.
+// packShot reads the first screen of a pack taken in an earlier session, or a
+// content pack's first picture, off the window's thread, once: for its place in
+// 收藏 and its card.
 func (a *App) packShot(it *packItem) {
 	if it.shot != nil || it.shotAsked || it.state != packTaken {
 		return
 	}
 	it.shotAsked = true
-	file := filepath.Join(a.capture.dir, it.ID, "screens", "00.jpg")
+	dir := filepath.Join(a.capture.dir, it.ID)
 	a.do(func() func() {
-		data, err := os.ReadFile(file)
+		data, err := os.ReadFile(packCover(dir))
 		if err != nil {
+			if g := readProof(dir); g != nil {
+				return func() { it.first, it.firstAt = g, time.Unix(1, 0) }
+			}
 			return nil
 		}
 		img := decodeAny(data)
@@ -459,8 +471,8 @@ func slugOf(title string) string {
 	return b.String()
 }
 
-// packTarget is what the reader's page captures: a work's own site, else
-// its gallery page; an article's original. name is the work's, or the
+// packTarget is the address a work or article stands at, its own site or its
+// page, which its pack's name falls back on (packSubject says what is taken). name is the work's, or the
 // article's title, so that two pieces by one writer tell apart; else the site's.
 func (a *App) packTarget(rp *readerPage, art *library.Article) (link, name string) {
 	link = art.URL
@@ -549,8 +561,14 @@ func markOf(img image.Image) ui.Color {
 // first coloured by pic (nil for grey): it waits for the packs before it, and
 // when from is set, its thumbnail flies there from the button.
 func (a *App) takePage(page, link, name string, pic func() *dotPic, from ui.Rect, now time.Time) *packItem {
+	return a.takeSubject(page, link, name, packLive, nil, pic, from, now)
+}
+
+// takeSubject is takePage for a pack of kind (packLive…), written from content,
+// or for a live page its gallery's account of it (nil for none).
+func (a *App) takeSubject(page, link, name, kind string, content *explore.PackContent, pic func() *dotPic, from ui.Rect, now time.Time) *packItem {
 	h := &a.capture
-	it := &packItem{ID: h.folder(name, link), URL: link, Page: page, Name: name, Created: now}
+	it := &packItem{ID: h.folder(name, link), URL: link, Page: page, Name: name, Created: now, Kind: kind, content: content}
 	h.items = append([]*packItem{it}, h.items...)
 	// Pressed again, the island comes back, one island, the one on its way home
 	// gone; and the note goes into its tab.
@@ -579,7 +597,9 @@ func (a *App) nextPack() {
 		case packTaking:
 			return
 		case packWaiting:
-			it = o
+			if o.Kind == packLive || o.content != nil { // content waits for its page to be read (captureButton)
+				it = o
+			}
 		}
 	}
 	if it == nil {
@@ -588,7 +608,8 @@ func (a *App) nextPack() {
 	it.state = packTaking
 	ctx, cancel := context.WithCancel(bg)
 	it.cancel = cancel
-	take, link, dir, post := h.take, it.URL, filepath.Join(h.dir, it.ID), a.post
+	take, write, link, dir, post := h.take, h.write, it.URL, filepath.Join(h.dir, it.ID), a.post
+	kind, content := it.Kind, it.content
 	progress := func(done float64, first image.Image) {
 		g, shot := gridOf(first), shotOf(first, 2*cardW)
 		post(func() {
@@ -602,7 +623,16 @@ func (a *App) nextPack() {
 		})
 	}
 	a.do(func() func() {
-		p, err := take(ctx, link, dir, progress)
+		var p *explore.Pack
+		var err error
+		switch {
+		case kind != packLive && content != nil:
+			p, err = write(ctx, *content, dir, progress)
+		case content != nil:
+			p, err = take(ctx, link, dir, content.GallerySection(), progress)
+		default:
+			p, err = take(ctx, link, dir, "", progress)
+		}
 		return func() { a.packTaken(it, p, err, dir) }
 	})
 }
@@ -622,9 +652,14 @@ func (a *App) packTaken(it *packItem, p *explore.Pack, err error, dir string) {
 		}
 	default:
 		it.state, it.progress = packTaken, 1
-		it.Screens, it.Images, it.Fonts, it.Cut = len(p.Screens), p.Images, p.Fonts, p.Cut
+		it.Screens, it.Images, it.Fonts, it.Cut, it.Films = len(p.Screens), p.Images, p.Fonts, p.Cut, p.Films
 		it.TitleFont, it.TitleWeight = p.TitleFont, p.TitleWeight
 		a.packFont(it)
+		a.packShot(it) // a content pack's first picture, which no progress showed
+		if g := it.base; it.Kind != packLive && it.Images == 0 && g != nil {
+			// An article of words alone keeps its proof as its picture, for the sessions after this one.
+			a.do(func() func() { saveProof(dir, g); return nil })
+		}
 		a.savePacks()
 		a.said = append(a.said, locales.CaptureDone(it.Name))
 		if a.capture.away {
@@ -699,7 +734,7 @@ func (a *App) openPack(it *packItem, from ui.Rect, home string) {
 // folder holds now, those added once it was taken too, and keeps them when they
 // changed.
 func (a *App) recount(it *packItem) {
-	if it.state != packTaken {
+	if it.state != packTaken || it.Kind != packLive { // a content pack is whole once written
 		return
 	}
 	dir := filepath.Join(a.capture.dir, it.ID)
@@ -782,6 +817,23 @@ func (a *App) captureButton(c *ui.Context, rp *readerPage, art *library.Article)
 		b.FocusRing(true)
 	}
 	tip, dev, lit := locales.CaptureTip(), float32(-1), false
+	if it != nil && it.state == packWaiting && it.Kind != packLive && it.content == nil {
+		// Pressed before its page was read: now it is, it is taken as what the page is about; a page that could not be
+		// read is not taken.
+		switch {
+		case pageRead(rp):
+			it.URL, it.Kind, it.content = a.packSubject(rp, art)
+			if !it.basing && it.base == nil {
+				if pic := a.packPicture(rp, art); pic != nil {
+					it.basing = true
+					a.do(func() func() { g := pic(); return func() { it.base, it.basing = g, g != nil } })
+				}
+			}
+			a.nextPack()
+		case !rp.loading && rp.err != "":
+			it.state, it.failed = packFailed, locales.CaptureDidNotLoad()
+		}
+	}
 	if it != nil {
 		switch it.state {
 		case packWaiting:
@@ -830,9 +882,19 @@ func (a *App) captureButton(c *ui.Context, rp *readerPage, art *library.Article)
 	if r := b.LayoutBounds(); !a.kbd && !a.still(c) {
 		from = ui.Rect{X: r.X + r.W/2 - 8, Y: r.Y + r.H/2 - 5, W: 16, H: 10}
 	}
-	link, name := a.packTarget(rp, art)
-	a.takePage(art.ID, link, name, a.packPicture(rp, art), from, c.Now())
+	_, name := a.packTarget(rp, art)
+	if !pageRead(rp) {
+		// Pressed before its page is read: what it is about is not known yet. It waits in the island, queued, and is
+		// taken once the page is read (above).
+		a.takeSubject(art.ID, art.URL, name, packArticle, nil, nil, from, c.Now())
+		return
+	}
+	link, kind, content := a.packSubject(rp, art)
+	a.takeSubject(art.ID, link, name, kind, content, a.packPicture(rp, art), from, c.Now())
 }
+
+// pageRead tells whether the reader has rp's page: its article's content or its work, as read.
+func pageRead(rp *readerPage) bool { return !rp.loading && (rp.content != nil || rp.work != nil) }
 
 // islandItems are what the island shows, newest first: the packs being taken
 // and waiting, those that failed until they leave, and those just taken, for
@@ -1547,7 +1609,7 @@ func (a *App) packCardView(c *ui.Context, it *packItem) {
 		}
 		tools = append(tools,
 			tool{key: "copy", icon: "copy", label: label, tip: tip, lit: true, done: said, always: true, press: func() {
-				c.Services().WriteClipboard(locales.CaptureBrief(it.Name, it.URL, dir))
+				c.Services().WriteClipboard(packBrief(it, dir))
 				h.copied, h.copiedID, h.copiedHome, h.copyKbd = now, it.ID, h.home, a.kbd || still
 				a.said = append(a.said, locales.CommonCopied())
 				if !it.Used {
@@ -1619,7 +1681,7 @@ func (a *App) packCardView(c *ui.Context, it *packItem) {
 						continue
 					}
 					if shot := leafShot(it, i); shot != nil {
-						ui.Image(c.Key(i), shot).Absolute().Left(-over).Top(top-at-over).Size(cardW+2*over, cardH+2*over).Fit(ui.Cover).Blur(cardFrost)
+						ui.Image(c.Key(i), shot).Absolute().Left(-over).Top(top-at-over).Size(cardW+2*over, cardH+2*over).Fit(leafFit(it)).Blur(cardFrost)
 					}
 				}
 			})

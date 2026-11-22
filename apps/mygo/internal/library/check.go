@@ -614,7 +614,7 @@ func has(v object, key string) bool { _, ok := v[key]; return ok }
 
 var (
 	readerTags = set("p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "figure", "figcaption", "img", "a", "hr", "strong", "em", "b", "i", "s", "del", "sup", "sub", "div", "span")
-	properties = set("id", "className", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderUnit", "dataCallout", "dataReaderRole")
+	properties = set("id", "className", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderUnit", "dataCallout", "dataReaderRole", "dataReaderFilm")
 	unitKinds  = set("heading", "paragraph", "list-item", "caption", "code", "image", "cell")
 	callouts   = set("NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION")
 	language   = regexp.MustCompile(`^` + ci("language-") + `[a-zA-Z0-9_-]{1,64}$`)
@@ -737,6 +737,10 @@ func isReaderDocument(value any) bool {
 				}
 			case "href":
 				if _, ok := readerLink(property); tag != "a" || !ok {
+					return false
+				}
+			case "dataReaderFilm": // a film's address, which the reader fetches as it plays
+				if tag != "img" || !externalLink(property) {
 					return false
 				}
 			case "id":

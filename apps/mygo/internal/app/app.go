@@ -92,6 +92,7 @@ type App struct {
 
 	moonBack *moonBack // a list's moon waning as the article's reader is left
 	viewer   viewer    // a picture shown large
+	films    filmShelf // the films of bodies as they play (films.go)
 
 	lists   map[string]*listState // an author's page by source ID
 	readers map[string]*readerPage
@@ -122,6 +123,9 @@ type App struct {
 	layers  layers
 	toast   toastState
 	capture captureState // 拓本 (capture.go)
+	// A work's colours as measured on its first screen, and the typefaces galleries name as the app has them (workfacts.go).
+	palettes map[string]*workPalette
+	faces    map[string]*face
 	// Faces on their way onto the notice and back (trip), the notice's face
 	// and the authors' faces in 收藏, as the frame before laid them out.
 	trips      []*faceFlight

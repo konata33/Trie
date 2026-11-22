@@ -98,12 +98,9 @@ func cleanAttrs(n *html.Node, base *url.URL) []html.Attribute {
 		}
 		src := attr(n, "src")
 		if !inlineImage.MatchString(src) {
-			srcset := attr(n, "srcset")
-			if srcset == "" {
-				srcset = attr(n, "data-srcset")
-			}
-			src = simpleSrcset(srcset, base)
-			for _, key := range []string{"src", "data-src", "data-original"} {
+			sets, keys := pictureSources(attr(n, "class"))
+			src = simpleSrcset(cmpOr(attr(n, sets[0]), attr(n, sets[1])), base)
+			for _, key := range keys {
 				if src == "" {
 					src = simplePublicURL(attr(n, key), base)
 				}

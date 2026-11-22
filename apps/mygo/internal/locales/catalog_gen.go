@@ -1232,6 +1232,22 @@ func (msgs Messages) WorkShotFailed(name string) string {
 	return Catalog.Format(msgs.locale, "workShotFailed", map[string]any{"name": name})
 }
 
+// WorkShotNumber says "Picture {number}"
+// in the language the app shows.
+//
+// Accessible name of a work page picture the gallery gives no name, by its
+// place in the strip of pictures.
+func WorkShotNumber(number int) string { return In(i18n.Locale()).WorkShotNumber(number) }
+
+// WorkShotNumber says "Picture {number}"
+// in the language of msgs.
+//
+// Accessible name of a work page picture the gallery gives no name, by its
+// place in the strip of pictures.
+func (msgs Messages) WorkShotNumber(number int) string {
+	return Catalog.Format(msgs.locale, "workShotNumber", map[string]any{"number": number})
+}
+
 // WorkHomepageShotOf says "Homepage of {name}"
 // in the language the app shows.
 //
@@ -1344,6 +1360,56 @@ func WorkCopyColorTip() string { return In(i18n.Locale()).WorkCopyColorTip() }
 // Tooltip of a colour in a work's palette.
 func (msgs Messages) WorkCopyColorTip() string {
 	return Catalog.Format(msgs.locale, "workCopyColorTip", nil)
+}
+
+// WorkCopyColorShare says "Copy Color {value}, {share} of the First Screen"
+// in the language the app shows.
+//
+// Accessible name of a colour in a work's palette with the share of the
+// work's first screen it covers; it copies the value.
+func WorkCopyColorShare(value string, share string) string {
+	return In(i18n.Locale()).WorkCopyColorShare(value, share)
+}
+
+// WorkCopyColorShare says "Copy Color {value}, {share} of the First Screen"
+// in the language of msgs.
+//
+// Accessible name of a colour in a work's palette with the share of the
+// work's first screen it covers; it copies the value.
+func (msgs Messages) WorkCopyColorShare(value string, share string) string {
+	return Catalog.Format(msgs.locale, "workCopyColorShare", map[string]any{"value": value, "share": share})
+}
+
+// WorkScoreOverall says "Overall"
+// in the language the app shows.
+//
+// Name of the overall jury score, on the first line of a work's score,
+// above the marks it is made of.
+func WorkScoreOverall() string { return In(i18n.Locale()).WorkScoreOverall() }
+
+// WorkScoreOverall says "Overall"
+// in the language of msgs.
+//
+// Name of the overall jury score, on the first line of a work's score,
+// above the marks it is made of.
+func (msgs Messages) WorkScoreOverall() string {
+	return Catalog.Format(msgs.locale, "workScoreOverall", nil)
+}
+
+// WorkDetails says "Details"
+// in the language the app shows.
+//
+// Accessible name of the block of a work's facts: its colours, typefaces,
+// technologies and score.
+func WorkDetails() string { return In(i18n.Locale()).WorkDetails() }
+
+// WorkDetails says "Details"
+// in the language of msgs.
+//
+// Accessible name of the block of a work's facts: its colours, typefaces,
+// technologies and score.
+func (msgs Messages) WorkDetails() string {
+	return Catalog.Format(msgs.locale, "workDetails", nil)
 }
 
 // WorkOverallScore says "Overall score {score}"
@@ -2492,36 +2558,110 @@ func (msgs Messages) SidebarLatest(title string) string {
 	return Catalog.Format(msgs.locale, "sidebarLatest", map[string]any{"title": title})
 }
 
-// SidebarRefreshFailedTip says "Hasn't refreshed for over a day. Click to try again."
+// SidebarFailingSince says "{reason} · since {date}"
 // in the language the app shows.
 //
-// Tooltip of the refresh mark on a writer's row whose feed could not be
-// read.
-func SidebarRefreshFailedTip() string { return In(i18n.Locale()).SidebarRefreshFailedTip() }
-
-// SidebarRefreshFailedTip says "Hasn't refreshed for over a day. Click to try again."
-// in the language of msgs.
-//
-// Tooltip of the refresh mark on a writer's row whose feed could not be
-// read.
-func (msgs Messages) SidebarRefreshFailedTip() string {
-	return Catalog.Format(msgs.locale, "sidebarRefreshFailedTip", nil)
+// Tooltip of a writer's name in the sidebar whose feed has failed for over
+// a day: why, then the day it last refreshed.
+func SidebarFailingSince(reason string, date string) string {
+	return In(i18n.Locale()).SidebarFailingSince(reason, date)
 }
 
-// SidebarStaleTip says "{count, plural, one {# writer hasn't} other {# writers haven't}} refreshed for over a day. Click to try again."
-// in the language the app shows.
-//
-// Tooltip and name of the sidebar's refresh button while some feeds have
-// failed for over a day; count is how many.
-func SidebarStaleTip(count int) string { return In(i18n.Locale()).SidebarStaleTip(count) }
-
-// SidebarStaleTip says "{count, plural, one {# writer hasn't} other {# writers haven't}} refreshed for over a day. Click to try again."
+// SidebarFailingSince says "{reason} · since {date}"
 // in the language of msgs.
 //
-// Tooltip and name of the sidebar's refresh button while some feeds have
-// failed for over a day; count is how many.
-func (msgs Messages) SidebarStaleTip(count int) string {
-	return Catalog.Format(msgs.locale, "sidebarStaleTip", map[string]any{"count": count})
+// Tooltip of a writer's name in the sidebar whose feed has failed for over
+// a day: why, then the day it last refreshed.
+func (msgs Messages) SidebarFailingSince(reason string, date string) string {
+	return Catalog.Format(msgs.locale, "sidebarFailingSince", map[string]any{"reason": reason, "date": date})
+}
+
+// RefreshReasonUnreachable says "Connection failed"
+// in the language the app shows.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func RefreshReasonUnreachable() string { return In(i18n.Locale()).RefreshReasonUnreachable() }
+
+// RefreshReasonUnreachable says "Connection failed"
+// in the language of msgs.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func (msgs Messages) RefreshReasonUnreachable() string {
+	return Catalog.Format(msgs.locale, "refreshReasonUnreachable", nil)
+}
+
+// RefreshReasonGone says "Feed not found"
+// in the language the app shows.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func RefreshReasonGone() string { return In(i18n.Locale()).RefreshReasonGone() }
+
+// RefreshReasonGone says "Feed not found"
+// in the language of msgs.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func (msgs Messages) RefreshReasonGone() string {
+	return Catalog.Format(msgs.locale, "refreshReasonGone", nil)
+}
+
+// RefreshReasonRefused says "Access denied"
+// in the language the app shows.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func RefreshReasonRefused() string { return In(i18n.Locale()).RefreshReasonRefused() }
+
+// RefreshReasonRefused says "Access denied"
+// in the language of msgs.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func (msgs Messages) RefreshReasonRefused() string {
+	return Catalog.Format(msgs.locale, "refreshReasonRefused", nil)
+}
+
+// RefreshReasonSiteError says "Server error"
+// in the language the app shows.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func RefreshReasonSiteError() string { return In(i18n.Locale()).RefreshReasonSiteError() }
+
+// RefreshReasonSiteError says "Server error"
+// in the language of msgs.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func (msgs Messages) RefreshReasonSiteError() string {
+	return Catalog.Format(msgs.locale, "refreshReasonSiteError", nil)
+}
+
+// RefreshReasonMalformed says "Invalid feed"
+// in the language the app shows.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func RefreshReasonMalformed() string { return In(i18n.Locale()).RefreshReasonMalformed() }
+
+// RefreshReasonMalformed says "Invalid feed"
+// in the language of msgs.
+//
+// Why a writer's feed fails, in the tooltip of their name in the sidebar.
+func (msgs Messages) RefreshReasonMalformed() string {
+	return Catalog.Format(msgs.locale, "refreshReasonMalformed", nil)
+}
+
+// SidebarRefreshFailed says "Refresh failed"
+// in the language the app shows.
+//
+// Tooltip of a writer's name in the sidebar whose feed has failed for over
+// a day, when neither why nor a last good refresh is known; also the reason
+// when why is not known.
+func SidebarRefreshFailed() string { return In(i18n.Locale()).SidebarRefreshFailed() }
+
+// SidebarRefreshFailed says "Refresh failed"
+// in the language of msgs.
+//
+// Tooltip of a writer's name in the sidebar whose feed has failed for over
+// a day, when neither why nor a last good refresh is known; also the reason
+// when why is not known.
+func (msgs Messages) SidebarRefreshFailed() string {
+	return Catalog.Format(msgs.locale, "sidebarRefreshFailed", nil)
 }
 
 // SidebarRefreshAgain says "Refresh {name} Again"
@@ -2598,20 +2738,6 @@ func SidebarRename() string { return In(i18n.Locale()).SidebarRename() }
 // Menu item in a writer's menu: edits their name in place in the sidebar.
 func (msgs Messages) SidebarRename() string {
 	return Catalog.Format(msgs.locale, "sidebarRename", nil)
-}
-
-// RefreshNoResponse says "The feed didn't respond."
-// in the language the app shows.
-//
-// Why a writer's feed could not be read, when the feed gave no reason.
-func RefreshNoResponse() string { return In(i18n.Locale()).RefreshNoResponse() }
-
-// RefreshNoResponse says "The feed didn't respond."
-// in the language of msgs.
-//
-// Why a writer's feed could not be read, when the feed gave no reason.
-func (msgs Messages) RefreshNoResponse() string {
-	return Catalog.Format(msgs.locale, "refreshNoResponse", nil)
 }
 
 // RefreshChecking says "Checking for new articles…"
@@ -4630,6 +4756,56 @@ func (msgs Messages) ExploreKinds() string {
 	return Catalog.Format(msgs.locale, "exploreKinds", nil)
 }
 
+// KindAll says "All"
+// in the language the app shows.
+//
+// A kind's page: the first place of its index of galleries, which shows the
+// works of all of them.
+func KindAll() string { return In(i18n.Locale()).KindAll() }
+
+// KindAll says "All"
+// in the language of msgs.
+//
+// A kind's page: the first place of its index of galleries, which shows the
+// works of all of them.
+func (msgs Messages) KindAll() string {
+	return Catalog.Format(msgs.locale, "kindAll", nil)
+}
+
+// KindIndex says "Galleries"
+// in the language the app shows.
+//
+// Accessible name of a kind's index of the galleries its works come from,
+// which picks the ones the wall shows.
+func KindIndex() string { return In(i18n.Locale()).KindIndex() }
+
+// KindIndex says "Galleries"
+// in the language of msgs.
+//
+// Accessible name of a kind's index of the galleries its works come from,
+// which picks the ones the wall shows.
+func (msgs Messages) KindIndex() string {
+	return Catalog.Format(msgs.locale, "kindIndex", nil)
+}
+
+// KindIndexItem says "{name}, {count, plural, one {# work} other {# works}}"
+// in the language the app shows.
+//
+// Accessible name of a place in a kind's index: a gallery (or All) and how
+// many of its works stand on the wall.
+func KindIndexItem(name string, count int) string {
+	return In(i18n.Locale()).KindIndexItem(name, count)
+}
+
+// KindIndexItem says "{name}, {count, plural, one {# work} other {# works}}"
+// in the language of msgs.
+//
+// Accessible name of a place in a kind's index: a gallery (or All) and how
+// many of its works stand on the wall.
+func (msgs Messages) KindIndexItem(name string, count int) string {
+	return Catalog.Format(msgs.locale, "kindIndexItem", map[string]any{"name": name, "count": count})
+}
+
 // FavoritesWorkCount says "{name}, {count, plural, one {# work} other {# works}}"
 // in the language the app shows.
 //
@@ -5134,6 +5310,38 @@ func (msgs Messages) CaptureFonts(count int) string {
 	return Catalog.Format(msgs.locale, "captureFonts", map[string]any{"count": count})
 }
 
+// CaptureFilms says "{count, plural, one {# film} other {# films}}"
+// in the language the app shows.
+//
+// Capture card: how many films (a work's recording, an article's videos) a
+// content pack saved, for screen readers.
+func CaptureFilms(count int) string { return In(i18n.Locale()).CaptureFilms(count) }
+
+// CaptureFilms says "{count, plural, one {# film} other {# films}}"
+// in the language of msgs.
+//
+// Capture card: how many films (a work's recording, an article's videos) a
+// content pack saved, for screen readers.
+func (msgs Messages) CaptureFilms(count int) string {
+	return Catalog.Format(msgs.locale, "captureFilms", map[string]any{"count": count})
+}
+
+// CaptureTextOnly says "Text"
+// in the language the app shows.
+//
+// What a capture of an article with no pictures or films holds, said in
+// place of its counts.
+func CaptureTextOnly() string { return In(i18n.Locale()).CaptureTextOnly() }
+
+// CaptureTextOnly says "Text"
+// in the language of msgs.
+//
+// What a capture of an article with no pictures or films holds, said in
+// place of its counts.
+func (msgs Messages) CaptureTextOnly() string {
+	return Catalog.Format(msgs.locale, "captureTextOnly", nil)
+}
+
 // CaptureCopyTip says "Copy a brief for AI with the materials' location"
 // in the language the app shows.
 //
@@ -5170,6 +5378,46 @@ func CaptureBrief(name string, url string, dir string) string {
 // to use it and what it lacks are left to its README.
 func (msgs Messages) CaptureBrief(name string, url string, dir string) string {
 	return Catalog.Format(msgs.locale, "captureBrief", map[string]any{"name": name, "url": url, "dir": dir})
+}
+
+// CaptureBriefWork says "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\n…"
+// in the language the app shows.
+//
+// Capture card: what Copy puts on the clipboard for a design work captured
+// as its own pictures and facts (not a live site). Same shape as
+// captureBrief; the first label names the work.
+func CaptureBriefWork(name string, url string, dir string) string {
+	return In(i18n.Locale()).CaptureBriefWork(name, url, dir)
+}
+
+// CaptureBriefWork says "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\n…"
+// in the language of msgs.
+//
+// Capture card: what Copy puts on the clipboard for a design work captured
+// as its own pictures and facts (not a live site). Same shape as
+// captureBrief; the first label names the work.
+func (msgs Messages) CaptureBriefWork(name string, url string, dir string) string {
+	return Catalog.Format(msgs.locale, "captureBriefWork", map[string]any{"name": name, "url": url, "dir": dir})
+}
+
+// CaptureBriefArticle says "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMateri…"
+// in the language the app shows.
+//
+// Capture card: what Copy puts on the clipboard for an article captured as
+// its own text and pictures. Same shape as captureBrief; the first label
+// names the article.
+func CaptureBriefArticle(name string, url string, dir string) string {
+	return In(i18n.Locale()).CaptureBriefArticle(name, url, dir)
+}
+
+// CaptureBriefArticle says "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMateri…"
+// in the language of msgs.
+//
+// Capture card: what Copy puts on the clipboard for an article captured as
+// its own text and pictures. Same shape as captureBrief; the first label
+// names the article.
+func (msgs Messages) CaptureBriefArticle(name string, url string, dir string) string {
+	return Catalog.Format(msgs.locale, "captureBriefArticle", map[string]any{"name": name, "url": url, "dir": dir})
 }
 
 // CaptureReveal says "Show in Finder"

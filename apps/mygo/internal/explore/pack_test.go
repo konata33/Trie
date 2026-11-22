@@ -28,11 +28,11 @@ func TestPackName(t *testing.T) {
 
 func TestTakePackRefuses(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := TakePack(context.Background(), "http://localhost/", dir+"/a", nil); err == nil {
+	if _, err := TakePack(context.Background(), "http://localhost/", dir+"/a", "", nil); err == nil {
 		t.Error("a private address was taken")
 	}
 	// An existing folder is left alone.
-	if _, err := TakePack(context.Background(), "https://example.com/", dir, nil); err == nil {
+	if _, err := TakePack(context.Background(), "https://example.com/", dir, "", nil); err == nil {
 		t.Error("an existing folder was written over")
 	}
 	if _, err := os.Stat(dir + ".part"); err == nil {

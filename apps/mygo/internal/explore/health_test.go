@@ -87,7 +87,10 @@ func TestHealth(t *testing.T) {
 				err = fmt.Errorf("HTTP %d", res.Status)
 			}
 			if err == nil {
-				parsed, err = feed.Parse(string(res.Body), res.URL)
+				var listed bool
+				if parsed, listed = feed.Listing(string(res.Body), res.URL); !listed {
+					parsed, err = feed.Parse(string(res.Body), res.URL)
+				}
 			}
 			if err != nil {
 				mu.Lock()

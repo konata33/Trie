@@ -27,7 +27,8 @@ func TestShelves(t *testing.T) {
 	}
 }
 
-// The catalog names each site once and shelves only under the five kinds.
+// The catalog names each site once, shelves only under the five kinds, and
+// has at least two galleries for each, so no kind's wall is one gallery's.
 func TestCatalogShelves(t *testing.T) {
 	data, err := os.ReadFile("../../resources/explore/catalog.json")
 	if err != nil {
@@ -37,16 +38,26 @@ func TestCatalogShelves(t *testing.T) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatal(err)
 	}
+	kinds := []string{"landing", "portfolio", "motion", "type", "brand"}
 	seen := map[string]bool{}
+	galleries := map[string][]string{}
 	for _, e := range c {
 		if seen[e.ID] {
 			t.Errorf("%s twice", e.ID)
 		}
 		seen[e.ID] = true
 		for _, sh := range e.Kinds {
-			if !slices.Contains([]string{"landing", "portfolio", "motion", "type", "brand"}, sh.Kind) || !e.gallery() {
+			if !slices.Contains(kinds, sh.Kind) || !e.gallery() {
 				t.Errorf("%s shelves %q", e.ID, sh.Kind)
 			}
+			if !slices.Contains(galleries[sh.Kind], e.ID) {
+				galleries[sh.Kind] = append(galleries[sh.Kind], e.ID)
+			}
+		}
+	}
+	for _, k := range kinds {
+		if len(galleries[k]) < 2 {
+			t.Errorf("%s has galleries %v, want at least two", k, galleries[k])
 		}
 	}
 }

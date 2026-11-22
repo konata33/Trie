@@ -32,6 +32,9 @@ type packPages struct {
 	tops  []float32
 	shots []*ui.Bitmap
 	pics  []specimenPic
+	// whole: the pages are a content pack's pictures, each shown whole on the
+	// window's ground rather than cropped to the card.
+	whole bool
 	// came is when each screen read late first showed, for it to come in; read,
 	// that all of it has been read.
 	came map[int]time.Time
@@ -68,29 +71,61 @@ func (a *App) loadPages(it *packItem) {
 	dir := filepath.Join(h.dir, it.ID)
 	pg := &packPages{}
 	it.pages = pg
-	readme, _ := os.ReadFile(filepath.Join(dir, "README.md"))
 	var files []string
-	for _, m := range screenLine.FindAllStringSubmatch(string(readme), -1) {
-		y, _ := strconv.Atoi(m[2])
-		files = append(files, m[1])
-		pg.tops = append(pg.tops, float32(y)*cardW/1440)
+	if it.Kind != packLive {
+		// A content pack's pictures, one a card's height, each read whole.
+		files, pg.whole = packPictures(dir), true
+		for i := range files {
+			pg.tops = append(pg.tops, float32(i)*cardH)
+		}
+	} else {
+		readme, _ := os.ReadFile(filepath.Join(dir, "README.md"))
+		for _, m := range screenLine.FindAllStringSubmatch(string(readme), -1) {
+			y, _ := strconv.Atoi(m[2])
+			files = append(files, m[1])
+			pg.tops = append(pg.tops, float32(y)*cardW/1440)
+		}
+	}
+	if len(files) == 0 && it.Kind != packLive {
+		// An article of words alone: its proof, as it developed.
+		g := it.first
+		if g == nil {
+			g = it.base
+		}
+		pg.tops, pg.shots, pg.came, pg.read = []float32{0}, []*ui.Bitmap{nil}, map[int]time.Time{}, true
+		if img := proofImage(g, int(2*cardW)); img != nil {
+			pg.shots[0] = ui.NewBitmap(img)
+		}
+		return
 	}
 	if len(files) == 0 {
 		files, pg.tops = []string{"screens/00.jpg"}, []float32{0}
 	}
 	pg.shots = make([]*ui.Bitmap, len(files))
-	pg.shots[0], pg.came = it.shot, map[int]time.Time{}
+	pg.came = map[int]time.Time{}
+	if !pg.whole {
+		pg.shots[0] = it.shot
+	}
+	whole := pg.whole
 	a.do(func() func() {
 		// One after another, so a long page does not hold forty pictures at full size at once.
 		for i, f := range files {
-			if i == 0 && it.shot != nil {
+			if i == 0 && pg.shots[0] != nil {
 				continue
 			}
 			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
 			if err != nil {
 				continue
 			}
-			shot := shotOf(decodeAny(data), 2*cardW)
+			var shot *ui.Bitmap
+			if whole {
+				shot = wholeOf(decodeAny(data), 2*cardW, 2*cardH)
+			} else {
+				shot = shotOf(decodeAny(data), 2*cardW)
+			}
+			if shot == nil {
+				continue
+			}
 			// Read before the card shows it, it is simply there.
 			a.post(func() { pg.shots[i] = shot; pg.came[i] = time.Time{} })
 		}
@@ -151,6 +186,19 @@ func readSpecimen(dir string) []specimenPic {
 // packHolds is what it's pack holds, as screen readers hear it: the card shows
 // it rather than writes it.
 func packHolds(it *packItem) string {
+	if it.Kind != packLive {
+		var counts []string
+		if it.Images > 0 {
+			counts = append(counts, locales.CaptureImages(it.Images))
+		}
+		if it.Films > 0 {
+			counts = append(counts, locales.CaptureFilms(it.Films))
+		}
+		if len(counts) == 0 {
+			return locales.CaptureTextOnly() // an article of words alone
+		}
+		return strings.Join(counts, " · ")
+	}
 	counts := []string{locales.CaptureScreens(it.Screens)}
 	if it.Images > 0 {
 		counts = append(counts, locales.CaptureImages(it.Images))
@@ -175,6 +223,31 @@ func leafShot(it *packItem, i int) *ui.Bitmap {
 		return it.shot
 	}
 	return it.pages.shots[i]
+}
+
+// leafFit is how its screens fill the card: a screen covers it, a content
+// pack's picture shows whole.
+func leafFit(it *packItem) ui.Fit {
+	if it.pages != nil && it.pages.whole {
+		return ui.Contain
+	}
+	return ui.Cover
+}
+
+// wholeOf is img scaled to fit within w × h, for a picture shown whole; nil for
+// no picture.
+func wholeOf(img image.Image, w, h int) *ui.Bitmap {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	if b.Empty() {
+		return nil
+	}
+	k := min(float64(w)/float64(b.Dx()), float64(h)/float64(b.Dy()), 1)
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*k)), max(1, int(float64(b.Dy())*k))))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
+	return ui.NewBitmap(dst)
 }
 
 // hasSpecimen tells whether it's page ends in a specimen: it has its own face
@@ -222,9 +295,9 @@ func (a *App) packLeaf(c *ui.Context, it *packItem, rise float32, still bool) {
 					ui.Box(c.Key(i)).Absolute().Left(0).Top(top).Size(cardW, cardH).Background(theme.Surface).AccessHidden(true)
 					continue
 				}
-				img := ui.Image(c.Key(i), shot).Absolute().Left(0).Top(top).Size(cardW, cardH).Fit(ui.Cover).AccessHidden(true)
+				img := ui.Image(c.Key(i), shot).Absolute().Left(0).Top(top).Size(cardW, cardH).Fit(leafFit(it)).AccessHidden(true)
 				// A screen read late comes in where it stands, out of a little blur.
-				if pg := it.pages; pg != nil && i > 0 && !still {
+				if pg := it.pages; pg != nil && (i > 0 || pg.whole) && !still {
 					came, ok := pg.came[i]
 					if !ok {
 						came = c.Now()

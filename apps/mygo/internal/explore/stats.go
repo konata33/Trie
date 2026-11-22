@@ -80,7 +80,8 @@ var (
 	nonSpace = `[^` + web.Space + `]`
 	space    = `[` + web.Space + `]`
 
-	firstImg   = regexp.MustCompile(`<` + ci("img") + `\b[^>]*?` + space + ci("src") + `=["']([^"']+)["']`)
+	// A lazy picture keeps its address in data-src or data-load-src, a placeholder (or nothing) in src.
+	lazySrc    = regexp.MustCompile(space + `(?:` + ci("data-src") + `|` + ci("data-load-src") + `)=["']([^"']+)["']`)
 	imgTag     = regexp.MustCompile(`<` + ci("img") + `\b[^>]*>`)
 	srcAttr    = regexp.MustCompile(space + ci("src") + `=["']([^"']+)["']`)
 	widthAttr  = regexp.MustCompile(space + ci("width") + `=["']?([0-9]+)`)
@@ -162,22 +163,23 @@ func attached(e library.FeedEntry) string {
 	return *e.Image.Value
 }
 
-// firstImage is the first picture of a feed entry: the one its feed attaches, else the first in its body, as an
-// absolute http(s) address.
+// firstImage is the first picture of a feed entry: the one its feed attaches, else the first in its body with an
+// address (a lazy one's in data-src or data-load-src), as an absolute http(s) address.
 func firstImage(e library.FeedEntry) *string {
 	if img := attached(e); img != "" {
 		return &img
 	}
-	m := firstImg.FindStringSubmatch(bodyOf(e))
-	if m == nil {
-		return nil
+	for _, tag := range imgTag.FindAllString(bodyOf(e), -1) {
+		for _, attr := range []*regexp.Regexp{srcAttr, lazySrc} {
+			if m := attr.FindStringSubmatch(tag); m != nil {
+				if u, err := web.ResolveURL(strings.ReplaceAll(m[1], "&amp;", "&"), base(e)); err == nil && httpURL(u) {
+					href := u.Href()
+					return &href
+				}
+			}
+		}
 	}
-	u, err := web.ResolveURL(strings.ReplaceAll(m[1], "&amp;", "&"), base(e))
-	if err != nil || !httpURL(u) {
-		return nil
-	}
-	href := u.Href()
-	return &href
+	return nil
 }
 
 // postPictures is a post's own pictures, best first, to stand behind it in Explore: the picture its feed attaches,

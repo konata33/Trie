@@ -128,14 +128,12 @@ var (
 	// that the line reads on light pages and dark.
 	CaptureLineShade = ui.RGBA(0, 0, 0, 0.28)
 
-	// Swatches are a gallery's colour tags drawn as the colour the word
-	// names (DESIGN.md 作品页色名).
-	Swatches = map[string]ui.Color{
-		"black": ui.Hex("#0B0B0B"), "white": ui.Hex("#F4F4F2"), "grey": ui.Hex("#8A8A8A"), "gray": ui.Hex("#8A8A8A"), "red": ui.Hex("#E5484D"),
-		"orange": ui.Hex("#F76B15"), "yellow": ui.Hex("#FFC53D"), "green": ui.Hex("#30A46C"), "blue": ui.Hex("#0090FF"), "purple": ui.Hex("#8E4EC6"),
-		"pink": ui.Hex("#E93D82"), "brown": ui.Hex("#A07553"), "beige": ui.Hex("#E4D7BF"), "gold": ui.Hex("#C9A227"), "teal": ui.Hex("#12A594"),
-		"navy": ui.Hex("#1F2F5C"),
-	}
+	// A work's colours on its page: an edge round the darkest, light, so they do not melt into the window, and round
+	// the lightest, dark.
+	SwatchEdgeDark  = ui.RGBA(255, 255, 255, 0.14)
+	SwatchEdgeLight = ui.RGBA(0, 0, 0, 0.24)
+	// A point of a work's score not reached: a dot that reads on the window without competing with the points scored.
+	ScoreDotEmpty = ui.RGBA(255, 255, 255, 0.1)
 )
 
 // Type. Body text is 13 on 1.5 lines in the system face (SF, with PingFang SC

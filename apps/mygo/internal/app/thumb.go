@@ -22,6 +22,9 @@ import (
 type thumb struct {
 	img  *ui.Bitmap
 	done bool
+	// edges are the colours of the picture's top, right, bottom and left edges, each where it is one colour (a page's
+	// ground going on), for the room a picture shown whole leaves in its frame; zero where it is not, as a photograph's.
+	edges [4]ui.Color
 }
 
 // thumbImage is an article's picture at most size wide, kept on disk by

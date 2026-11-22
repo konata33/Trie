@@ -1,17 +1,18 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"image"
+	"image/color"
 	"io"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,8 +44,12 @@ func (a *App) workImage(key string, data *string) *ui.Bitmap {
 	t := &thumb{done: true}
 	if _, b64, ok := strings.Cut(*data, ";base64,"); ok {
 		if b, err := base64.StdEncoding.DecodeString(b64); err == nil {
-			if w := reader.WebP(b); w != nil {
-				t.img = ui.NewBitmap(w)
+			img := reader.WebP(b)
+			if img == nil {
+				img, _, _ = image.Decode(bytes.NewReader(b))
+			}
+			if img != nil {
+				t.img, t.edges = ui.NewBitmap(img), edgesOf(img)
 			} else {
 				t.img, _ = ui.DecodeBitmap(b)
 			}
@@ -52,6 +57,94 @@ func (a *App) workImage(key string, data *string) *ui.Bitmap {
 	}
 	a.thumbs["work:"+key] = t
 	return t.img
+}
+
+// edgesOf are the colours of img's top, right, bottom and left edges, each where most of it is one colour (within 12
+// of the middle one, channel by channel), as a page's ground is; zero where it is not, as along a photograph.
+func edgesOf(img image.Image) (sides [4]ui.Color) {
+	b := img.Bounds()
+	if b.Dx() < 2 || b.Dy() < 2 {
+		return sides
+	}
+	along := func(n int, at func(i int) color.Color) ui.Color {
+		step := max(1, n/200)
+		var px []color.NRGBA
+		for i := 0; i < n; i += step {
+			px = append(px, color.NRGBAModel.Convert(at(i)).(color.NRGBA))
+		}
+		mid := func(of func(color.NRGBA) uint8) uint8 {
+			v := make([]uint8, len(px))
+			for i, p := range px {
+				v[i] = of(p)
+			}
+			slices.Sort(v)
+			return v[len(v)/2]
+		}
+		m := color.NRGBA{mid(func(p color.NRGBA) uint8 { return p.R }), mid(func(p color.NRGBA) uint8 { return p.G }),
+			mid(func(p color.NRGBA) uint8 { return p.B }), mid(func(p color.NRGBA) uint8 { return p.A })}
+		near := func(x, y uint8) bool { return max(x, y)-min(x, y) <= 12 }
+		same := 0
+		for _, p := range px {
+			if near(p.R, m.R) && near(p.G, m.G) && near(p.B, m.B) {
+				same++
+			}
+		}
+		if m.A < 250 || same*5 < len(px)*4 {
+			return ui.Color{}
+		}
+		return ui.Color{R: m.R, G: m.G, B: m.B, A: 255}
+	}
+	w, h := b.Dx(), b.Dy()
+	sides[0] = along(w, func(i int) color.Color { return img.At(b.Min.X+i, b.Min.Y) })
+	sides[1] = along(h, func(i int) color.Color { return img.At(b.Max.X-1, b.Min.Y+i) })
+	sides[2] = along(w, func(i int) color.Color { return img.At(b.Min.X+i, b.Max.Y-1) })
+	sides[3] = along(h, func(i int) color.Color { return img.At(b.Min.X, b.Min.Y+i) })
+	return sides
+}
+
+// workFit is how a picture pw × ph shows in a frame ratio wide to its height, whose first picture is fw wide. Of about
+// the frame's shape (within 12%) it fills it. A gallery of websites (pages) shows screenshots of them: one as wide as
+// the first and as tall as the frame or taller fills the frame from the top, as a page's top shows; a strip wider than
+// the frame (a section) or a narrower screen (a phone's) shows whole in the middle, rather than blown up and cut. Any
+// other gallery's pictures are works in themselves, a square mark, an upright poster: they show whole.
+func workFit(pw, ph, fw int, ratio float32, pages bool) (fit ui.Fit, py float32) {
+	r := float32(pw) / float32(max(1, ph))
+	switch {
+	case pages && r <= ratio*1.12 && float32(pw) >= 0.7*float32(fw):
+		return ui.Cover, 0
+	case math.Abs(float64(r/ratio-1)) < 0.12:
+		return ui.Cover, map[bool]float32{true: 0, false: 0.5}[pages]
+	}
+	return ui.Contain, 0.5
+}
+
+// stageGround fills e, which shows picture s of rp's work whole in a frame ratio wide to its height, where the picture
+// leaves room: above and below one wider than the frame, beside one narrower, each side in the colour of the picture's
+// edge there, so that its page goes on past it; the frame's own where that edge is not one colour.
+func (a *App) stageGround(e ui.Element, rp *readerPage, s int, ratio float32) {
+	img, _ := a.stageImage(rp, s)
+	t := a.thumbs["work:"+stageKey(rp, s)]
+	if img == nil || t == nil {
+		e.Background(theme.Surface)
+		return
+	}
+	side := func(c ui.Color) ui.Color {
+		if c.A == 0 {
+			return theme.Surface
+		}
+		return c
+	}
+	pw, ph := img.Size()
+	angle, from, to := float32(180), side(t.edges[0]), side(t.edges[2])
+	if float32(pw)/float32(max(1, ph)) < ratio {
+		angle, from, to = 90, side(t.edges[3]), side(t.edges[1])
+	}
+	if from == to {
+		e.Background(from)
+		return
+	}
+	e.LinearGradient(ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{{Color: from, At: 0}, {Color: from, At: 0.5},
+		{Color: to, At: 0.5}, {Color: to, At: 1}}})
 }
 
 // A work's pictures, as its strip lists them and its first screen shows them: s is 0 for its own first screen and i+1 for
@@ -76,9 +169,17 @@ func (a *App) stageSet(rp *readerPage) (first, n int) {
 // stageImage is picture s, nil until it comes, and the part that fetches it late.
 func (a *App) stageImage(rp *readerPage, s int) (*ui.Bitmap, reading.Part) {
 	if s == 0 {
-		return a.workImage(rp.id+":poster", rp.work.Poster), reading.Poster
+		return a.workImage(stageKey(rp, s), rp.work.Poster), reading.Poster
 	}
-	return a.workImage(rp.id+":"+strconv.Itoa(s-1), rp.work.Sections[s-1].Image), reading.Part(s - 1)
+	return a.workImage(stageKey(rp, s), rp.work.Sections[s-1].Image), reading.Part(s - 1)
+}
+
+// stageKey is the key picture s of rp's work is decoded under (workImage).
+func stageKey(rp *readerPage, s int) string {
+	if s == 0 {
+		return rp.id + ":poster"
+	}
+	return rp.id + ":" + strconv.Itoa(s-1)
 }
 
 // stageName is what picture s is called: 录屏 or 首屏 for the work's own, a shot as the gallery names it.
@@ -94,11 +195,15 @@ func stageName(rp *readerPage, s int) string {
 
 // stagePic is picture s as the viewer shows it; without a picture if it did not load.
 func (a *App) stagePic(rp *readerPage, s int) reader.Pic {
-	name := stageName(rp, s)
-	if img, _ := a.stageImage(rp, s); img != nil {
-		return reader.NewPic(s+1, img, name, name)
+	name, alt := stageName(rp, s), stageName(rp, s)
+	if alt == "" {
+		first, _ := a.stageSet(rp)
+		alt = locales.WorkShotNumber(s - first + 1)
 	}
-	return reader.Pic{ID: s + 1, Alt: name, Caption: name}
+	if img, _ := a.stageImage(rp, s); img != nil {
+		return reader.NewPic(s+1, img, alt, name)
+	}
+	return reader.Pic{ID: s + 1, Alt: alt, Caption: name}
 }
 
 // staged is the picture the first screen shows: the one picked in the strip, or else the work's own, or else the first
@@ -141,6 +246,7 @@ func (a *App) workLate(rp *readerPage) {
 		return
 	}
 	rp.lateWait, rp.lateAt = map[reading.Part]bool{}, map[reading.Part]time.Time{}
+	shots := len(w.Sections)
 	two := make(chan struct{}, 2)
 	for _, part := range parts {
 		rp.lateWait[part] = true
@@ -150,6 +256,13 @@ func (a *App) workLate(rp *readerPage) {
 				defer func() { <-two }()
 			}
 			data, _ := svc.WorkMedia(bg, id, part)
+			// A first screen that is a whole page came as its top screen; its further screens follow the shots.
+			var kept *library.GalleryWork
+			if part == reading.Poster && data != "" {
+				if k := svc.KeptWork(id); k != nil && len(k.Sections) > shots {
+					kept = k
+				}
+			}
 			return func() {
 				delete(rp.lateWait, part)
 				if data == "" || rp.work != w {
@@ -162,6 +275,9 @@ func (a *App) workLate(rp *readerPage) {
 				if part == reading.Poster {
 					w.Poster = &data
 					delete(a.thumbs, "work:"+id+":poster")
+					if kept != nil && len(w.Sections) == shots {
+						w.Sections = append(w.Sections, kept.Sections[shots:]...)
+					}
 				} else {
 					w.Sections[part].Image = &data
 					delete(a.thumbs, "work:"+id+":"+strconv.Itoa(int(part)))
@@ -210,7 +326,8 @@ func (a *App) waitingGround(c *ui.Context, e ui.Element) {
 
 // workHero builds the work's first screen, its strip of shots and who made it, one under another. Each part's top margin
 // collapses with what is above it, as CSS margins do: with the head's 36, a notice's 24 (afterNotice), or the part before's
-// none. It returns the margin under the last part, for the body's to collapse with: 36, the head's, when there is none.
+// none. It returns the margin under the last part, for the body's to collapse with: 24 under who made it and under the
+// first screen (the recording's line runs there), none under the strip, 36, the head's, when there is none.
 func (a *App) workHero(c *ui.Context, rp *readerPage, art *library.Article, afterNotice bool) float32 {
 	w := rp.work
 	a.workLate(rp)
@@ -221,6 +338,7 @@ func (a *App) workHero(c *ui.Context, rp *readerPage, art *library.Article, afte
 	}
 	ui.Column(c.Key("work")).Children(func() {
 		first, n := a.stageSet(rp)
+		pages := a.collectsSites(art) // its pictures are screenshots of a website's pages
 		v := &a.viewer
 		if v.rp == rp && v.shot > 0 {
 			v.land(c.Now(), n-first+1)
@@ -236,10 +354,10 @@ func (a *App) workHero(c *ui.Context, rp *readerPage, art *library.Article, afte
 			rp.rec.close()
 		}
 		if s >= 0 {
-			a.workStage(c, rp, s, first, playing, top(32, 0))
+			a.workStage(c, rp, s, first, playing, pages, top(32, 24))
 		}
 		if n > first {
-			a.workStrip(c, rp, s, first, n, top(24, 0))
+			a.workStrip(c, rp, s, first, n, pages, top(24, 0))
 		}
 		var by []string
 		if w.Designer != nil && *w.Designer != "" {
@@ -293,12 +411,13 @@ func (a *App) hostLink(c *ui.Context, key, host, href, tip string) {
 
 // workStage is the work's first screen: picture s on the screenshot ground and shadow, or its place breathing while it
 // is on its way, with the recording over the work's own as it plays (playing). The frame keeps the shape of the work's
-// first picture, its own first screen or else its first shot, and the pictures picked fill it from the top. A picture
+// first picture, its own first screen or else its first shot, and the pictures picked show in it as workFit says
+// (pages: a gallery of websites). A picture
 // picked by the pointer grows up out of the strip into it, over the strip, while the one shown goes out of focus
 // beneath; from the keys
 // it is simply there, and under less motion it comes into focus where it shows. A click on it shows it large in the
 // viewer, which walks through all the pictures and leaves its place empty meanwhile.
-func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing bool, margin float32) {
+func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing, pages bool, margin float32) {
 	w, v, now := rp.work, &a.viewer, c.Now()
 	img, part := a.stageImage(rp, s)
 	waiting := img == nil && rp.lateWait[part]
@@ -306,10 +425,18 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing boo
 	if frame == nil {
 		frame = img
 	}
-	ratio := float32(16.0 / 10)
+	ratio, fit, py, fw := float32(16.0/10), ui.Cover, float32(0), 0
 	if frame != nil {
 		pw, ph := frame.Size()
-		ratio = max(1, float32(pw)/float32(max(1, ph))) // no taller than it is wide: a long page shows its top
+		ratio, fw = max(1, float32(pw)/float32(max(1, ph))), pw // no taller than it is wide: a long page shows its top
+	}
+	if img != nil {
+		pw, ph := img.Size()
+		fit, py = workFit(pw, ph, fw, ratio, pages)
+		// An upright recording's first frame is no page's top: it and the film show whole.
+		if ph > pw && recorded(rp) && s == 0 {
+			fit, py = ui.Contain, 0.5
+		}
 	}
 	name := stageName(rp, s)
 	alt, coming := name, locales.WorkShotLoading(name)
@@ -327,7 +454,10 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing boo
 	rp.stageBox = box
 	hero.Children(func() {
 		if img != nil {
-			pic := ui.Image(c.Key(s), img).Absolute().Fit(ui.Cover).ObjectPosition(0.5, 0).IgnoreInput(true).Label(alt)
+			pic := ui.Image(c.Key(s), img).Absolute().Fit(fit).ObjectPosition(0.5, py).IgnoreInput(true).Label(alt)
+			if fit == ui.Contain {
+				a.stageGround(pic, rp, s, ratio) // the room it leaves, in its own edges' colours
+			}
 			picked := s == rp.show && rp.picked && now.Sub(rp.pickAt) < time.Second
 			k := float32(now.Sub(rp.pickAt)) / float32(motion.TravelIn)
 			switch {
@@ -351,7 +481,7 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing boo
 			}
 		}
 		if playing {
-			a.workRecording(c, rp, hero, ratio)
+			a.workRecording(c, rp, hero, ratio, fit)
 			return
 		}
 		b := ui.ButtonBase(c.Key("zoom")).Label(locales.ReaderViewLargerAlt(name)).Absolute().Fill().Radius(10).Center().TextColor(theme.Faint).
@@ -372,8 +502,11 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing boo
 // line under s, the one the first screen shows, that slides along to the one picked. It rests with a picture at its
 // start. A picture that came is picked by a click,
 // Enter or Space; one on its way breathes in its place, and one that did not load cannot be picked.
-func (a *App) workStrip(c *ui.Context, rp *readerPage, s, first, n int, margin float32) {
-	tw := (a.column() - 32) / 5
+func (a *App) workStrip(c *ui.Context, rp *readerPage, s, first, n int, pages bool, margin float32) {
+	tw, fw := (a.column()-32)/5, 0
+	if frame, _ := a.stageImage(rp, first); frame != nil {
+		fw, _ = frame.Size()
+	}
 	rp.r.Aside(c, "shots").ScrollSnap(ui.SnapProximity).Margin(margin, 0, 0, 0).Scrollbars(false).Label(locales.WorkScreenshotsOf(rp.work.Name)).Children(func() {
 		ui.Row(c).Gap(8).Padding(0, 0, 4, 0).Children(func() {
 			for i := first; i <= n; i++ {
@@ -382,6 +515,11 @@ func (a *App) workStrip(c *ui.Context, rp *readerPage, s, first, n int, margin f
 				waiting := img == nil && rp.lateWait[part]
 				ok := img != nil || i == 0 && recorded(rp)
 				label := name
+				// A picture the gallery gives no name (a screen of a whole page, an FWA shot) is told by its place; the
+				// strip shows no name under it.
+				if label == "" {
+					label = locales.WorkShotNumber(i - first + 1)
+				}
 				switch {
 				case waiting:
 					label = locales.WorkShotLoading(name)
@@ -417,7 +555,12 @@ func (a *App) workStrip(c *ui.Context, rp *readerPage, s, first, n int, margin f
 					f.Children(func() {
 						switch {
 						case img != nil:
-							pic := ui.Image(c, img).Fit(ui.Cover).ObjectPosition(0.5, 0).Fill()
+							pw, ph := img.Size()
+							fit, py := workFit(pw, ph, fw, 16.0/10, pages)
+							pic := ui.Image(c, img).Fit(fit).ObjectPosition(0.5, py).Fill()
+							if fit == ui.Contain {
+								a.stageGround(pic, rp, i, 16.0/10)
+							}
 							o := pic.AnimateTo("lit", map[bool]float32{true: 1, false: 0.88}[lit], a.ease(motion.WorkShot))
 							pic.Opacity(o)
 							a.lateIn(c, rp, part, pic, o, 360*time.Millisecond)
@@ -483,7 +626,7 @@ func (r *recording) close() {
 // motion, when it waits to be asked. The whole picture is the control: it pauses the recording, which dims, and plays it on;
 // the play mark shows before the first frame and on a paused picture pointed at or tabbed to. A trail of light just under the
 // picture shows how far through the loop it is, brightest at its head.
-func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, ratio float32) {
+func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, ratio float32, fit ui.Fit) {
 	rec, w := &rp.rec, rp.work
 	still := a.still(c)
 	hero.Draw(func(p *ui.Painter, _ ui.Rect) { rec.scale = p.Scale() })
@@ -506,7 +649,7 @@ func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, rati
 				v.Opacity(v.Keyframes("in", rise(0, motion.WorkIn, motion.Ease), ui.KeyframeOptions{NonMotion: true}))
 			}
 		}
-		v.Absolute().Fill().Fit(ui.Cover).Radius(10).AccessHidden(true)
+		v.Absolute().Fill().Fit(fit).Radius(10).AccessHidden(true)
 		// Paused, it dims: brightness(0.7), black at 0.3 over it (ShadowFloat is black at 0.5).
 		dim := ui.Box(c).Absolute().Fill().Radius(10).Background(theme.ShadowFloat.Alpha(0.6)).IgnoreInput(true).AccessHidden(true)
 		dim.Opacity(dim.AnimateTo("dim", map[bool]float32{true: 1, false: 0}[paused], fade(motion.WorkDim)))
@@ -552,9 +695,7 @@ func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, rati
 		if shown < 0.001 {
 			return
 		}
-		ui.Box(c).Size(48, 48).Radius(24).Center().TextColor(theme.Text).Background(theme.Scrim).InsetShadow(0, 0, 0, 1, theme.Line).
-			Shadow(0, 0, 0, 1, theme.ShadowEdge).Shadow(0, 12, 32, 0, theme.ShadowFloat).Opacity(shown).TransformOrigin(0.5, 0.5).
-			Scale(size, size).Children(func() { a.icon(c, "play", 20, false) })
+		filmMark(c).Opacity(shown).TransformOrigin(0.5, 0.5).Scale(size, size).Children(func() { a.icon(c, "play", 20, false) })
 	})
 	// The trail, on the dark just under the picture: faint where the loop began.
 	var progress float32
@@ -709,22 +850,7 @@ func recordingFile(dataDir, data string) (string, error) {
 	if !ok || err != nil {
 		return "", errors.New("the recording is not a data URL")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(dir, "*.part")
-	if err != nil {
-		return "", err
-	}
-	_, err = tmp.Write(body)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
+	if err := keepFile(dir, path, body); err != nil {
 		return "", err
 	}
 	// ponytail: the eight used last stay, the rest go as another comes; the library keeps every recording anyway.
@@ -744,328 +870,4 @@ func recordingFile(dataDir, data string) (string, error) {
 		}
 	}
 	return path, nil
-}
-
-// techMark is the brand mark of a technology as a gallery names it ("Nuxt.js", "GSAP", "three.js"), nil when there is none.
-func techMark(name string) *ui.SVG {
-	key := techAliases[strings.NewReplacer(" ", "", ".", "", "-", "", "_", "").Replace(strings.ToLower(name))]
-	if key == "" {
-		return nil
-	}
-	if m, ok := techMarks[key]; ok {
-		return m
-	}
-	m, err := ui.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="` + techPaths[key] + `"/></svg>`))
-	if err != nil {
-		m = nil
-	}
-	techMarks[key] = m
-	return m
-}
-
-var techMarks = map[string]*ui.SVG{}
-
-var (
-	score    = regexp.MustCompile(`^(.+?)\s+(\d+(?:\.\d+)?)$`)
-	hexColor = regexp.MustCompile(`^#[\da-fA-F]{3}(?:[\da-fA-F]{3})?$`)
-)
-
-// creditOrder is the facts a work page shows under its palette, in their order; a gallery's awards (a gallery of the
-// day's every entry is one), categories, tags, styles and features are left out.
-var creditOrder = []string{"评分", "技术", "字体"}
-
-type workFact struct {
-	label  string
-	values []string
-}
-
-// workCredits splits a work's facts into its colours and the credits shown under them.
-func workCredits(w *library.GalleryWork) (palette []string, credits []workFact) {
-	for _, label := range creditOrder {
-		for _, f := range w.Facts {
-			if f.Label == label && len(f.Values) > 0 {
-				credits = append(credits, workFact{label, f.Values})
-				break
-			}
-		}
-	}
-	for _, f := range w.Facts {
-		if f.Label == "配色" {
-			for _, v := range f.Values {
-				if _, ok := swatchOf(v); ok {
-					palette = append(palette, v)
-				}
-			}
-			break
-		}
-	}
-	return palette, credits
-}
-
-// hasWorkFacts reports whether a work has anything for workFacts to show.
-func hasWorkFacts(w *library.GalleryWork) bool {
-	palette, credits := workCredits(w)
-	return len(palette) > 0 || len(credits) > 0
-}
-
-// swatchOf is the colour a palette value names: a hex as it is, or a colour word; gradient is reported as found
-// with no colour of its own.
-func swatchOf(v string) (ui.Color, bool) {
-	if hexColor.MatchString(v) {
-		return ui.Hex(v), true
-	}
-	if strings.EqualFold(v, "gradient") {
-		return ui.Color{}, true
-	}
-	sw, ok := theme.Swatches[strings.ToLower(v)]
-	return sw, ok
-}
-
-// light reports whether text on c should be dark: its relative luminance (sRGB, WCAG) above the point where dark
-// and light text contrast with it equally.
-func light(c ui.Color) bool {
-	lin := func(v uint8) float64 {
-		s := float64(v) / 255
-		if s <= 0.04045 {
-			return s / 12.92
-		}
-		return math.Pow((s+0.055)/1.055, 2.4)
-	}
-	return 0.2126*lin(c.R)+0.7152*lin(c.G)+0.0722*lin(c.B) > 0.179
-}
-
-// workFacts is the work's palette as a band of its own colours, each one copied by a click, and under it its
-// credits set as a colophon: the jury's score, what it is built with, its typefaces. It returns its top and bottom
-// margins, which collapse with the body's: 40 clear of the words before it.
-func (a *App) workFacts(c *ui.Context, w *library.GalleryWork) (top, bottom float32) {
-	palette, credits := workCredits(w)
-	ui.Column(c.Key("facts")).Gap(28).Children(func() {
-		if len(palette) > 0 {
-			a.workPalette(c, palette)
-		}
-		if len(credits) == 0 {
-			return
-		}
-		tracks := make([]ui.Track, min(3, len(credits)))
-		for i := range tracks {
-			tracks[i] = ui.Fr(1)
-		}
-		if credits[0].label == "评分" {
-			tracks[0] = ui.Fixed(scoreWidth)
-		}
-		ui.Grid(c.Key("credits")).ColumnTracks(tracks...).GapX(32).GapY(28).Children(func() {
-			for _, f := range credits {
-				ui.Column(c.Key(f.label)).Gap(10).MinWidth(0).Role(ui.RoleGroup).Label(storedText(f.label)).Children(func() {
-					ui.Text(c, storedText(f.label)).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted)
-					a.workCredit(c, f)
-				})
-			}
-		})
-	})
-	return 40, 0
-}
-
-// workPalette is the band of a work's colours, as wide as the column: each colour an equal share, its value written
-// in it in the ink it takes, the one pointed at widening; a click copies the value and says so for a while.
-func (a *App) workPalette(c *ui.Context, palette []string) {
-	still := a.still(c)
-	ui.Row(c.Key("palette")).FillWidth().Height(72).AlignItems(ui.Stretch).Radius(10).ClipX().ClipY().Shadow(0, 0, 0, 1, theme.LineSoft).
-		Role(ui.RoleGroup).Label(locales.WorkPalette()).Children(func() {
-		for _, v := range palette {
-			sw, _ := swatchOf(v)
-			gradient := strings.EqualFold(v, "gradient")
-			name := v
-			if !hexColor.MatchString(v) {
-				name = strings.ToUpper(v[:1]) + v[1:]
-			}
-			b := ui.ButtonBase(c.Key(v)).Label(locales.WorkCopyColor(name)).Basis(0).MinWidth(0).FocusRing(false).Cursor(ui.CursorPointer).
-				Column().Justify(ui.End).AlignItems(ui.Start).Padding(0, 12, 10, 12)
-			copied := ui.Local(b, "copied", func() time.Time { return time.Time{} })
-			if b.Clicked() {
-				c.Services().WriteClipboard(name)
-				*copied = c.Now()
-			}
-			held := false
-			if left := motion.Copied - c.Now().Sub(*copied); left > 0 {
-				held = true
-				c.After(left)
-			}
-			lit := b.Hovered() || b.FocusVisible() || held
-			grow := float32(1)
-			if lit && !still && len(palette) > 1 {
-				grow = 1.6
-			}
-			b.Grow(b.AnimateTo("grow", grow, a.ease(motion.State)))
-			if gradient {
-				b.LinearGradient(ui.LinearGradient{Angle: 135, Stops: []ui.GradientStop{{Color: theme.Swatches["purple"], At: 0},
-					{Color: theme.Swatches["pink"], At: 0.5}, {Color: theme.Swatches["orange"], At: 1}}})
-			} else {
-				b.Background(sw)
-			}
-			if b.FocusVisible() {
-				b.InsetShadow(0, 0, 0, 2, theme.Focus)
-			}
-			ink := theme.Text
-			if !gradient && light(sw) {
-				ink = theme.Window
-			}
-			label := name
-			if held {
-				label = locales.CommonCopied()
-			}
-			b.Children(func() {
-				t := ui.Text(c, label).FontSize(theme.Label).LineHeight(16.0 / 12).FontFeatures(theme.Numbers).TextColor(ink).NoWrap()
-				t.Opacity(t.AnimateTo("lit", map[bool]float32{true: 1, false: 0.72}[lit], a.ease(motion.Hover)))
-			})
-			a.tip(c, b, locales.WorkCopyColorTip(), false)
-		}
-	})
-}
-
-// workCredit is one credit's value: the score, technologies with their marks, typefaces by name.
-func (a *App) workCredit(c *ui.Context, f workFact) {
-	switch f.label {
-	case "评分":
-		workScore(c, f.values)
-	default:
-		for _, v := range f.values {
-			ui.Row(c.Key(v)).Gap(8).AlignItems(ui.Center).FontSize(theme.Body).LineHeight(20.0 / 13).TextColor(theme.Text2).Children(func() {
-				if f.label == "技术" {
-					// A brand mark for a technology galleries name, or its initial.
-					if mark := techMark(v); mark != nil {
-						ui.Icon(c, mark).Size(16, 16).TextColor(theme.Text).Opacity(0.85).Shrink(0)
-					} else {
-						ui.Text(c, firstRune(v)).Size(16, 16).Radius(6).Background(theme.Selected).FontSize(theme.Label).FontWeight(600).
-							LineHeight(16.0 / 12).TextAlign(ui.Center).TextColor(theme.Text).Shrink(0)
-					}
-				}
-				ui.Text(c, v).SingleLine().Ellipsis("…").Shrink(1)
-			})
-		}
-	}
-}
-
-// The score's cell: the radar of the jury's marks with the overall score at its heart, its names around it.
-const (
-	scoreWidth  = 300
-	radarHeight = 172
-	radarRadius = 62
-	radarClear  = 22 // the axes start this far out, clear of the score at the centre
-	// The radar reads 6 at its centre and 9 at its edge, where a gallery's picks score, so the tenths between their
-	// marks show; a mark outside them rests at the centre or the edge. Its rings are the wholes.
-	radarFloor = 6.0
-	radarTop   = 9.0
-)
-
-// workScore is the jury's score as a radar: its marks on as many axes, the first straight up, going clockwise, each
-// with its name and number at the axis's end. The overall score sits at the centre, and a dashed amber ring at its
-// value is what the marks are read against: a corner past it is where the work does better than its own score, and
-// those names are the brighter. Fewer than three marks are written as a list beside the score instead.
-func workScore(c *ui.Context, values []string) {
-	type mark struct {
-		name, n string
-		v       float64
-	}
-	var total string
-	overall := math.NaN()
-	var marks []mark
-	for _, v := range values {
-		m := score.FindStringSubmatch(v)
-		if m == nil {
-			continue
-		}
-		n, err := strconv.ParseFloat(m[2], 64)
-		if err != nil {
-			continue
-		}
-		if m[1] == "总分" {
-			total, overall = m[2], n
-		} else {
-			marks = append(marks, mark{m[1], m[2], n})
-		}
-	}
-	above := func(m mark) bool { return m.v > overall }
-	name := func(m mark) {
-		ink := map[bool]ui.Color{true: theme.Text, false: theme.Text2}[above(m)]
-		ui.Row(c.Key(m.name)).Gap(6).FontSize(theme.Label).LineHeight(16.0 / 12).Children(func() {
-			ui.Text(c, storedText(m.name)).TextColor(theme.Muted)
-			ui.Text(c, m.n).FontFeatures(theme.Numbers).TextColor(ink)
-		})
-	}
-	if len(marks) < 3 {
-		ui.Row(c.Key("score")).Gap(20).AlignItems(ui.Center).Children(func() {
-			if total != "" {
-				ui.Text(c, total).FontSize(theme.Title).LineHeight(28.0 / 24).FontWeight(500).FontFeatures(theme.Numbers).TextColor(theme.Text)
-			}
-			ui.Column(c.Key("marks")).Gap(4).Children(func() {
-				for _, m := range marks {
-					name(m)
-				}
-			})
-		})
-		return
-	}
-	cx, cy := float32(scoreWidth)/2, float32(radarHeight)/2
-	angle := func(i int) float64 { return -math.Pi/2 + 2*math.Pi*float64(i)/float64(len(marks)) }
-	point := func(i int, v float64) (float32, float32) {
-		r := float32((min(radarTop, max(radarFloor, v))-radarFloor)/(radarTop-radarFloor)) * radarRadius
-		return cx + r*float32(math.Cos(angle(i))), cy + r*float32(math.Sin(angle(i)))
-	}
-	ring := func(r ui.Rect, v func(i int) float64) *ui.Path {
-		var g ui.Path
-		for i := range marks {
-			x, y := point(i, v(i))
-			if i == 0 {
-				g.MoveTo(r.X+x, r.Y+y)
-			} else {
-				g.LineTo(r.X+x, r.Y+y)
-			}
-		}
-		return g.Close()
-	}
-	ui.Box(c.Key("radar")).Size(scoreWidth, radarHeight).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-		for whole := radarFloor + 1; whole <= radarTop; whole++ {
-			p.StrokePath(ring(r, func(int) float64 { return whole }), 1, map[bool]ui.Color{true: theme.Line, false: theme.LineSoft}[whole == radarTop])
-		}
-		for i := range marks {
-			x, y := point(i, radarTop)
-			a := angle(i)
-			p.Line(r.X+cx+radarClear*float32(math.Cos(a)), r.Y+cy+radarClear*float32(math.Sin(a)), r.X+x, r.Y+y, 1, theme.LineSoft)
-		}
-		shape := ring(r, func(i int) float64 { return marks[i].v })
-		p.FillPath(shape, theme.Selected)
-		p.StrokePath(shape, 1.5, theme.Text2)
-		if !math.IsNaN(overall) {
-			p.StrokePath(ring(r, func(int) float64 { return overall }).Dash(0, 3, 3), 1, theme.Accent)
-		}
-		for i, m := range marks {
-			x, y := point(i, m.v)
-			p.Fill(ui.Rect{X: r.X + x - 2, Y: r.Y + y - 2, W: 4, H: 4}, map[bool]ui.Color{true: theme.Text, false: theme.Text2}[above(m)], 2)
-		}
-	}).Children(func() {
-		if total != "" {
-			ui.Text(c, total).Label(locales.WorkOverallScore(total)).Absolute().Left(0).Right(0).Top(cy - 10).Height(20).TextAlign(ui.Center).FontSize(theme.Item).
-				LineHeight(20.0 / 15).FontWeight(600).FontFeatures(theme.Numbers).TextColor(theme.Text)
-		}
-		// Each name at its axis's end: above the top, below the bottom, beside the sides.
-		for i, m := range marks {
-			a := angle(i)
-			ex, ey := cx+(radarRadius+8)*float32(math.Cos(a)), cy+(radarRadius+8)*float32(math.Sin(a))
-			wn, _ := c.MeasureText(0, ui.Span{Text: storedText(m.name), Size: theme.Label})
-			wv, _ := c.MeasureText(0, ui.Span{Text: m.n, Size: theme.Label})
-			w, h := wn+6+wv, float32(16)
-			x, y := ex-w/2, ey-h/2
-			switch cos, sin := math.Cos(a), math.Sin(a); {
-			case cos > 0.3:
-				x = ex
-			case cos < -0.3:
-				x = ex - w
-			case sin < 0:
-				y = ey - h
-			default:
-				y = ey
-			}
-			ui.Box(c.Key(i)).Absolute().Left(max(0, min(x, scoreWidth-w))).Top(y).Children(func() { name(m) })
-		}
-	})
 }

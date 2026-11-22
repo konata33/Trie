@@ -759,7 +759,8 @@ func parseHTML(s string) []*node {
 	}
 	names := map[string]string{"id": "id", "href": "href", "src": "src", "alt": "alt", "title": "title",
 		"width": "width", "height": "height", "colspan": "colSpan", "rowspan": "rowSpan", "start": "start",
-		"data-reader-unit": "dataReaderUnit", "data-callout": "dataCallout", "class": "className"}
+		"data-reader-unit": "dataReaderUnit", "data-callout": "dataCallout", "class": "className",
+		"data-reader-film": "dataReaderFilm"}
 	var conv func(h *html.Node) *node
 	conv = func(h *html.Node) *node {
 		n := &node{}

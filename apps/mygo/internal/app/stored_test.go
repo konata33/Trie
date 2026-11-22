@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/i18n"
+
+	"trie/internal/subscription"
 )
 
 // TestStoredText checks that the map covers every text the library stores and
@@ -17,7 +19,8 @@ func TestStoredText(t *testing.T) {
 		"原文需要登录或订阅；仅保存公开可见的内容",
 		"原文需要登录或订阅；仅显示发布者提供的公开简介",
 		"互动示例，在原网页查看",
-		"刷新失败，已保留已有文章。请检查网络或订阅地址后重试",
+		subscription.FailedKept, subscription.ReasonUnreachable, subscription.ReasonGone,
+		subscription.ReasonRefused, subscription.ReasonSiteError, subscription.ReasonMalformed,
 		"评分", "技术", "字体", "设计", "可用性", "创意", "内容",
 	}
 	for _, s := range stored {

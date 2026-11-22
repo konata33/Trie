@@ -13,6 +13,7 @@ import (
 
 	"trie/internal/fetch"
 	"trie/internal/library"
+	"trie/internal/locales"
 	"trie/internal/subscription"
 	"trie/internal/web"
 )
@@ -185,5 +186,19 @@ func TestStaleAfterADay(t *testing.T) {
 	}
 	if stale(at(time.Hour), now) || !stale(at(48*time.Hour), now) || !stale(&library.Source{}, now) {
 		t.Error("a feed is stale only when it was last read over a day ago, or never")
+	}
+}
+
+func TestFailingTips(t *testing.T) {
+	day := "2026-11-18T09:00:00.000Z"
+	src := &library.Source{LastFetchedAt: &day}
+	if tip := failingSince(src, subscription.FailedKept); tip != locales.SidebarFailingSince(locales.SidebarRefreshFailed(), dateText(&day)) {
+		t.Errorf("a reason it doesn't know says the refresh failed: %q", tip)
+	}
+	if tip := failingSince(src, subscription.ReasonGone); tip != locales.SidebarFailingSince(locales.RefreshReasonGone(), dateText(&day)) || strings.Contains(tip, "\n") {
+		t.Errorf("a known reason and the day, on one line: %q", tip)
+	}
+	if failingSince(&library.Source{}, "some error") != locales.SidebarRefreshFailed() {
+		t.Error("a feed never refreshed says only that it failed, and an unknown text is not shown")
 	}
 }

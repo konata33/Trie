@@ -152,6 +152,7 @@ func (a *App) openKind(c *ui.Context, k string) {
 	// there at once.
 	kw := a.wall(k)
 	kw.scroll.Y, kw.shown, kw.endY = 0, 0, 0
+	kw.only, kw.order, kw.pick, kw.away, kw.lastY, kw.strip.X = "", nil, 0, false, 0, 0 // every gallery's again
 	kw.reach, kw.veil, kw.shade, kw.run = 1, 1, 0, 0
 	if !m.kbd && !a.still(c) {
 		m.door = k

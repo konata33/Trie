@@ -1168,11 +1168,12 @@ func (a *App) packPic(it *packItem, w float32) *favPic {
 	if px > 720 {
 		key += "@" + strconv.Itoa(px)
 	}
-	file := filepath.Join(a.capture.dir, it.ID, "screens", "00.jpg")
+	dir := filepath.Join(a.capture.dir, it.ID)
 	return a.favPicture(key, func() image.Image {
-		data, err := os.ReadFile(file)
+		// A live page's first screen, a content pack's first picture; an article of words alone, its proof.
+		data, err := os.ReadFile(packCover(dir))
 		if err != nil {
-			return nil
+			return proofImage(readProof(dir), px)
 		}
 		img := decodeAny(data)
 		if img == nil {

@@ -577,3 +577,16 @@ func TestUnanswered(t *testing.T) {
 		}
 	}
 }
+
+// A read asked for a range sends it, with the body as sent, and gives back the part's Content-Range.
+func TestRange(t *testing.T) {
+	w := newWire(t, reply{status: 206, headers: map[string]string{"Content-Range": "bytes 4-7/20"}, body: []byte("5678")})
+	ctx := WithRange(context.Background(), 4, 7)
+	res, err := w.client(5, time.Second, google).Fetch(ctx, "https://writer.example/film.mp4", anywhere, MaxBytes)
+	if err != nil || res.Status != 206 || string(res.Body) != "5678" || res.Range != "bytes 4-7/20" {
+		t.Fatal(res, err)
+	}
+	if r := w.requests[0]; r.Header.Get("Range") != "bytes=4-7" || r.Header.Get("Accept-Encoding") != "identity" {
+		t.Fatalf("headers %v", r.Header)
+	}
+}

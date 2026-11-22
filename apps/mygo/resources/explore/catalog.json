@@ -375,6 +375,83 @@
     ]
   },
   {
+    "id": "letterformarchive-org",
+    "name": "Letterform Archive",
+    "kind": "site",
+    "homeURL": "https://letterformarchive.org",
+    "host": "letterformarchive.org",
+    "feedURL": "https://letterformarchive.org/feed/",
+    "intro": "字体与平面设计档案馆的专题文章，每篇图很多",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "type"
+      }
+    ]
+  },
+  {
+    "id": "grillitype-com",
+    "name": "Grilli Type In Use",
+    "kind": "site",
+    "homeURL": "https://www.grillitype.com",
+    "host": "grillitype.com",
+    "feedURL": "https://www.grillitype.com/blog?filter=in-use",
+    "intro": "瑞士字体厂 Grilli Type 收集的字体实际使用案例：海报、标识、展览，每件多图并注明用了哪款字体",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "type"
+      }
+    ]
+  },
+  {
+    "id": "pangrampangram-com",
+    "name": "Pangram Pangram In Use",
+    "kind": "site",
+    "homeURL": "https://pangrampangram.com",
+    "host": "pangrampangram.com",
+    "feedURL": "https://pangrampangram.com/blogs/font-in-use.atom",
+    "intro": "字体厂 Pangram Pangram 每周挑出的小工作室作品：品牌、海报与包装，多图并附录屏",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "type"
+      }
+    ]
+  },
+  {
+    "id": "type-today",
+    "name": "Type Today",
+    "kind": "site",
+    "homeURL": "https://type.today/en",
+    "host": "type.today",
+    "feedURL": "https://type.today/en/journal",
+    "intro": "字体厂 type.today 的刊物：字体使用案例、字体设计师长访谈和每月字体动态，图很多",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "type",
+        "match": " in use"
+      }
+    ]
+  },
+  {
+    "id": "type-01-com",
+    "name": "TYPE01",
+    "kind": "site",
+    "homeURL": "https://type-01.com",
+    "host": "type-01.com",
+    "feedURL": "https://type-01.com/wp-json/wp/v2/posts?per_page=20&_embed=wp:featuredmedia&_fields=date_gmt,link,title,_links.wp:featuredmedia,_embedded",
+    "intro": "字体媒体 TYPE01：新字体发布、字体厂与设计师专访、字体在品牌和海报里的用法，每篇几十张图",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "type",
+        "feed": "https://type-01.com/wp-json/wp/v2/posts?per_page=20&_embed=wp:featuredmedia&_fields=date_gmt,link,title,_links.wp:featuredmedia,_embedded&categories_exclude=23,13,189"
+      }
+    ]
+  },
+  {
     "id": "densediscovery-com",
     "name": "Dense Discovery",
     "kind": "blog",
@@ -395,9 +472,27 @@
     "section": "设计写作 / Newsletter"
   },
   {
+    "id": "minimal-gallery",
+    "name": "Minimal Gallery",
+    "kind": "site",
+    "sites": true,
+    "homeURL": "https://minimal.gallery",
+    "host": "minimal.gallery",
+    "feedURL": "https://minimal.gallery/feed/",
+    "intro": "极简风网站精选，适合找克制的排版与留白",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "portfolio",
+        "feed": "https://minimal.gallery/tag/portfolio/feed/"
+      }
+    ]
+  },
+  {
     "id": "onepagelove-com",
     "name": "One Page Love",
     "kind": "site",
+    "sites": true,
     "homeURL": "https://onepagelove.com",
     "host": "onepagelove.com",
     "feedURL": "https://onepagelove.com/feed",
@@ -423,24 +518,194 @@
     ]
   },
   {
-    "id": "awwwards-com",
-    "name": "Awwwards Sites of the Day",
+    "id": "lapa-ninja",
+    "name": "Lapa Ninja",
     "kind": "site",
+    "sites": true,
+    "homeURL": "https://www.lapa.ninja",
+    "host": "lapa.ninja",
+    "feedURL": "https://www.lapa.ninja/index.xml",
+    "intro": "落地页设计精选，每天更新，附整页截图和各分页截图",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "landing"
+      },
+      {
+        "kind": "portfolio",
+        "feed": "https://www.lapa.ninja/category/portfolio/"
+      }
+    ]
+  },
+  {
+    "id": "awwwards-com",
+    "name": "Awwwards",
+    "kind": "site",
+    "sites": true,
     "homeURL": "https://www.awwwards.com",
     "host": "awwwards.com",
     "feedURL": "https://www.awwwards.com/feed/",
-    "intro": "每日获奖网站，偏动效与视觉实验",
-    "section": "设计灵感画廊（有可用 RSS）"
+    "intro": "每日获奖网站和作品集投稿，偏动效与视觉实验",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "portfolio",
+        "feed": "https://www.awwwards.com/websites/portfolio/"
+      }
+    ]
   },
   {
-    "id": "minimalissimo-com",
-    "name": "Minimalissimo",
+    "id": "thefwa-com",
+    "name": "The FWA",
     "kind": "site",
-    "homeURL": "https://minimalissimo.com",
-    "host": "minimalissimo.com",
-    "feedURL": "https://minimalissimo.com/feed/rss",
-    "intro": "极简的产品、建筑与空间，画面安静讲究",
-    "section": "设计灵感画廊（有可用 RSS）"
+    "sites": true,
+    "homeURL": "https://thefwa.com",
+    "host": "thefwa.com",
+    "feedURL": "https://thefwa.com/feed/winners.xml",
+    "intro": "老牌网站奖项的获奖作品，完成度高，偏体验与动效",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "motion"
+      }
+    ]
+  },
+  {
+    "id": "vibedesign-tips",
+    "name": "Vibe Design Tips",
+    "kind": "site",
+    "homeURL": "https://vibedesign.tips/zh/",
+    "host": "vibedesign.tips",
+    "feedURL": "https://vibedesign.tips/zh/",
+    "intro": "界面动效与交互技巧，每期一段演示录屏",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "motion"
+      }
+    ]
+  },
+  {
+    "id": "recent-design",
+    "name": "Recent",
+    "kind": "site",
+    "homeURL": "https://recent.design",
+    "host": "recent.design",
+    "feedURL": "https://recent.design/?category=motion",
+    "intro": "原 Godly，每天精选的动效与品牌新作，录屏和图都全",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "motion"
+      },
+      {
+        "kind": "brand",
+        "feed": "https://recent.design/?category=branding"
+      }
+    ]
+  },
+  {
+    "id": "60fps-design",
+    "name": "60fps",
+    "kind": "site",
+    "homeURL": "https://60fps.design",
+    "host": "60fps.design",
+    "feedURL": "https://60fps.design/",
+    "intro": "知名 iOS 应用里的界面动效，每条一段录屏",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "motion"
+      }
+    ]
+  },
+  {
+    "id": "codrops",
+    "name": "Codrops",
+    "kind": "site",
+    "homeURL": "https://tympanus.net/codrops/",
+    "host": "tympanus.net",
+    "feedURL": "https://tympanus.net/codrops/",
+    "intro": "网页动效与 WebGL 教程、工作室案例拆解，文中带演示录屏",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "motion"
+      }
+    ]
+  },
+  {
+    "id": "land-book-com",
+    "name": "Land-book",
+    "kind": "site",
+    "sites": true,
+    "homeURL": "https://land-book.com",
+    "host": "land-book.com",
+    "feedURL": "https://land-book.com/rss.xml",
+    "intro": "落地页与产品网站精选，收录严、更新勤",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "landing"
+      },
+      {
+        "kind": "portfolio",
+        "feed": "https://land-book.com/design/portfolio"
+      }
+    ]
+  },
+  {
+    "id": "saaslandingpage-com",
+    "name": "SaaS Landing Page",
+    "kind": "site",
+    "sites": true,
+    "homeURL": "https://saaslandingpage.com",
+    "host": "saaslandingpage.com",
+    "feedURL": "https://saaslandingpage.com/feed/",
+    "intro": "软件产品落地页精选，每件一张整页长截图，注明字体、配色和技术栈",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "landing"
+      }
+    ]
+  },
+  {
+    "id": "landingfolio-com",
+    "name": "Landingfolio",
+    "kind": "site",
+    "sites": true,
+    "homeURL": "https://www.landingfolio.com",
+    "host": "landingfolio.com",
+    "feedURL": "https://www.landingfolio.com/inspiration/landing-page",
+    "intro": "落地页精选，每件一张整页长截图，附配色和分享图",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "landing"
+      }
+    ]
+  },
+  {
+    "id": "maxibestof-one",
+    "name": "MaxiBestOf",
+    "kind": "site",
+    "sites": true,
+    "homeURL": "https://maxibestof.one",
+    "host": "maxibestof.one",
+    "feedURL": "https://maxibestof.one/websites",
+    "intro": "网站精选，每件有电脑和手机首屏、各分区截图，注明字体、技术栈和配色",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "portfolio",
+        "feed": "https://maxibestof.one/websites/portfolio"
+      },
+      {
+        "kind": "landing",
+        "feed": "https://maxibestof.one/websites/landing-page"
+      }
+    ]
   },
   {
     "id": "bpando-org",
@@ -458,6 +723,71 @@
     ]
   },
   {
+    "id": "rebrand-gallery",
+    "name": "Rebrand Gallery",
+    "kind": "site",
+    "homeURL": "https://www.rebrand.gallery",
+    "host": "rebrand.gallery",
+    "feedURL": "https://www.rebrand.gallery/",
+    "intro": "品牌焕新案例：发布影片、标志、配色和字体",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "brand"
+      }
+    ]
+  },
+  {
+    "id": "the-brandidentity-com",
+    "name": "The Brand Identity",
+    "kind": "site",
+    "homeURL": "https://the-brandidentity.com",
+    "host": "the-brandidentity.com",
+    "feedURL": "https://the-brandidentity.com/feed",
+    "intro": "品牌设计媒体，每篇项目长文配大量图片和动态影片",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "brand"
+      }
+    ]
+  },
+  {
+    "id": "creativeboom-com",
+    "name": "Creative Boom",
+    "kind": "site",
+    "homeURL": "https://www.creativeboom.com",
+    "host": "creativeboom.com",
+    "feedURL": "https://www.creativeboom.com/feed/",
+    "intro": "英国创意杂志，品牌、插画与动画新作，正文带视频",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "brand",
+        "match": "identity|rebrand|branding|packaging"
+      },
+      {
+        "kind": "motion",
+        "match": "animation|animated|motion"
+      }
+    ]
+  },
+  {
+    "id": "designweek-co-uk",
+    "name": "Design Week",
+    "kind": "site",
+    "homeURL": "https://www.designweek.co.uk",
+    "host": "designweek.co.uk",
+    "feedURL": "https://www.designweek.co.uk/category/brand-identity/feed/",
+    "intro": "英国设计行业媒体的品牌栏目，案例全文，带视频",
+    "section": "设计灵感画廊（有可用 RSS）",
+    "kinds": [
+      {
+        "kind": "brand"
+      }
+    ]
+  },
+  {
     "id": "itsnicethat-com",
     "name": "It's Nice That",
     "kind": "site",
@@ -466,41 +796,6 @@
     "feedURL": "http://feeds2.feedburner.com/itsnicethat/SlXC",
     "intro": "平面设计、插画与创意人物专题",
     "section": "设计灵感画廊（有可用 RSS）"
-  },
-  {
-    "id": "abduzeedo-com",
-    "name": "Abduzeedo",
-    "kind": "site",
-    "homeURL": "https://abduzeedo.com",
-    "host": "abduzeedo.com",
-    "feedURL": "https://abduzeedo.com/rss.xml",
-    "intro": "品牌、平面与界面设计作品，更新量大",
-    "section": "设计灵感画廊（有可用 RSS）",
-    "kinds": [
-      {
-        "kind": "brand",
-        "match": "brand|visual identity|packaging"
-      },
-      {
-        "kind": "type",
-        "match": "typograph|typeface|font"
-      }
-    ]
-  },
-  {
-    "id": "mindsparklemag-com",
-    "name": "Mindsparkle Mag",
-    "kind": "site",
-    "homeURL": "https://www.mindsparklemag.com",
-    "host": "mindsparklemag.com",
-    "feedURL": "https://www.mindsparklemag.com/feed/",
-    "intro": "品牌识别与包装设计案例，补足网页以外的视觉参考",
-    "section": "设计灵感画廊（有可用 RSS）",
-    "kinds": [
-      {
-        "kind": "brand"
-      }
-    ]
   },
   {
     "id": "rauno-me",

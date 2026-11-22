@@ -348,6 +348,8 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 			r.OnRetry = func() { a.loadReader(rp, true, "") }
 			r.Button = func(c *ui.Context, label string) ui.Element { return a.button(c, label, btnOpt{}) }
 			r.Missing = func(c *ui.Context) ui.Element { return a.pictogram(c, "picture") }
+			r.Film = a.film
+			r.Waiting = a.waitingGround
 			r.Instant = a.kbd
 			r.Name = locales.ReaderTextName(titleOf(art.Title))
 			a.pictures(c, rp, live)

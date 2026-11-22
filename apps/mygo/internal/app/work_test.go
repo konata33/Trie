@@ -10,8 +10,10 @@ import (
 	"image/color"
 	"image/png"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,6 +103,46 @@ func h264(t *testing.T) []byte {
 	clip, err := os.ReadFile("../video/testdata/h264.mp4")
 	must(t, err)
 	return clip
+}
+
+// A recording filmed upright shows whole, its first frame too, the ground at its sides; a work with nothing under its
+// first screen (no site, no shots) keeps its words clear of it, and of the recording's line. Under less motion the
+// recording waits to be asked, so the first frame stays to be seen.
+func TestWorkUpright(t *testing.T) {
+	_, tt, _ := workTesterWith(t, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}}, func(a *App, store *library.Store) map[string]any {
+		upright := image.NewRGBA(image.Rect(0, 0, 40, 64))
+		for i := range upright.Pix {
+			upright.Pix[i] = 100
+		}
+		var pic bytes.Buffer
+		must(t, png.Encode(&pic, upright))
+		kept, err := store.Content(lobehub)
+		must(t, err)
+		kept.HTML = "<p>Words under the work.</p>"
+		must(t, store.SaveContent(*kept))
+		return map[string]any{"poster": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes()),
+			"video": "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(h264(t))}
+	})
+	settle(tt)
+	tt.Advance(time.Second)
+	r, ok := tt.Find("Test Work 的首屏")
+	if !ok {
+		t.Fatal("no first screen")
+	}
+	if math.Abs(float64(r.W-r.H)) > 0.5 {
+		t.Errorf("the frame is no taller than wide: %v", r)
+	}
+	side, middle := tt.Image().RGBAAt(int(r.X+r.W*0.08), int(r.Y+r.H/2)), tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+r.H*0.9))
+	if posterGrey(side) || !posterGrey(middle) {
+		t.Errorf("the upright first frame is cut to the frame, not shown whole: %v at its side, %v at its foot", side, middle)
+	}
+	words, ok := tt.Find("Words under the work.")
+	if !ok {
+		t.Fatal("no words")
+	}
+	if gap := words.Y - (r.Y + r.H); gap < 20 {
+		t.Errorf("the words sit %vpx under the first screen", gap)
+	}
 }
 
 // The first screen shows first; the recording takes over once it opens, and
@@ -375,6 +417,55 @@ func stageTester(t *testing.T) (*App, *ui.Tester, *readerPage) {
 	tt.Frame()
 	settle(tt)
 	return a, tt, rp
+}
+
+// A first screen that is a whole page and comes after the read shows as its
+// top screen, and the page's further screens join the strip at once, after
+// the shots.
+func TestWorkLatePageScreens(t *testing.T) {
+	const src = "https://gallery.example/page.png"
+	_, tt, rp := workTesterWith(t, ui.TesterOptions{}, func(a *App, store *library.Store) map[string]any {
+		m := image.NewRGBA(image.Rect(0, 0, 160, 1010))
+		var b bytes.Buffer
+		must(t, png.Encode(&b, m))
+		a.opt.Reading = reading.New(store, func() fetch.Fetch {
+			return func(ctx context.Context, u string, scope func(string) bool, n int) (*fetch.Response, error) {
+				if u != src {
+					return offline()(ctx, u, scope, n)
+				}
+				return &fetch.Response{URL: u, Status: 200, Type: "image/png", Body: b.Bytes()}, nil
+			}
+		}, reading.Worker)
+		return map[string]any{"poster": nil, "posterSource": src, "video": nil, "fromPage": true}
+	})
+	until(t, tt, "the page's screens do not join the strip", func() bool { return rp.work.Poster != nil && len(rp.work.Sections) == 9 })
+	for _, name := range []string{"首屏", "第 2 张", "第 10 张"} {
+		if _, ok := tt.AccessByRole(ui.RoleRadio, name); !ok {
+			t.Errorf("no %q in the strip", name)
+		}
+	}
+}
+
+// A shot the gallery gives no name (a screen of a whole page) is told by its
+// place in the strip, the first screen first; no name shows under it.
+func TestWorkUnnamedShots(t *testing.T) {
+	m := image.NewRGBA(image.Rect(0, 0, 160, 100))
+	var b bytes.Buffer
+	must(t, png.Encode(&b, m))
+	data := "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+	_, tt, _ := workTesterWith(t, ui.TesterOptions{}, func(*App, *library.Store) map[string]any {
+		return map[string]any{"sections": []any{map[string]any{"name": "", "image": data}, map[string]any{"name": "", "image": data}}, "video": nil}
+	})
+	settle(tt)
+	for _, name := range []string{"首屏", "第 2 张", "第 3 张"} {
+		if _, ok := tt.AccessByRole(ui.RoleRadio, name); !ok {
+			t.Errorf("no %q in the strip", name)
+		}
+	}
+	// The tester lists a button's label among the texts: the place is its label alone, not written under it as well.
+	if n := len(slices.DeleteFunc(tt.Texts(), func(s string) bool { return s != "第 2 张" })); n != 1 {
+		t.Errorf("the place of a shot shows %d times, want only as its label", n)
+	}
 }
 
 // The strip lists the work's own first screen, then its shots, the one the
@@ -661,9 +752,10 @@ func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
 }
 
 // The body sits under the work's last part, their margins
-// collapsing: 24 under who made it, nothing under the strip of shots (its
-// 4px of padding) or the first screen, or the first block's own margin when
-// larger; who made it sits 16 under the strip.
+// collapsing: 24 under who made it and under the first screen (clear of the
+// recording's line), nothing under the strip of shots (its 4px of padding),
+// or the first block's own margin when larger; who made it sits 16 under the
+// strip.
 func TestWorkBodyGap(t *testing.T) {
 	shot := []any{map[string]any{"name": "Shot 1", "image": nil}}
 	by := map[string]any{"designer": "Someone", "site": "https://work.example/", "host": "work.example", "sections": shot}
@@ -676,7 +768,7 @@ func TestWorkBodyGap(t *testing.T) {
 		{"who made it", "<p>Words of the work.</p>", by, "由 Someone 设计", 24},
 		{"who made it, a heading first", "<h2>Heading</h2><p>Words of the work.</p>", by, "由 Someone 设计", 24}, // the head's room, not the heading's 2.8em
 		{"the strip", "<p>Words of the work.</p>", map[string]any{"sections": shot}, "Test Work 的截图", 0},
-		{"the first screen", "<p>Words of the work.</p>", map[string]any{}, "Test Work 的首屏", 0},
+		{"the first screen", "<p>Words of the work.</p>", map[string]any{}, "Test Work 的首屏", 24},
 	} {
 		t.Run(k.name, func(t *testing.T) {
 			_, tt, _ := workWith(t, k.html, k.fields)
@@ -704,7 +796,7 @@ func TestWorkBodyGap(t *testing.T) {
 func TestWorkFactsPlace(t *testing.T) {
 	facts := map[string]any{"facts": []any{map[string]any{"label": "技术", "values": []any{"WebGL"}}}}
 	box := func(t *testing.T, tt *ui.Tester) (top, bottom float32) {
-		g, ok := tt.AccessByRole(ui.RoleGroup, "技术")
+		g, ok := tt.AccessByRole(ui.RoleGroup, "资料")
 		if !ok {
 			t.Fatalf("no 技术 in %q", tt.Texts())
 		}
@@ -740,88 +832,6 @@ func TestWorkFactsPlace(t *testing.T) {
 	})
 }
 
-// The palette is a band as wide as the column, its colours in equal shares,
-// each value written in the ink it takes; a click copies the value and the
-// band says 已复制 in its place. Under it the credits: the radar of the
-// jury's marks round the overall score at its centre, no award.
-func TestWorkCredits(t *testing.T) {
-	a, tt, _ := workWith(t, "<p>Words.</p>", map[string]any{"facts": []any{
-		map[string]any{"label": "荣誉", "values": []any{"Site of the Day · 2026-11-11"}},
-		map[string]any{"label": "评分", "values": []any{"总分 7.52", "设计 7.6", "可用性 7.26", "创意 7.78", "内容 7.44"}},
-		map[string]any{"label": "配色", "values": []any{"#441363", "#F4F4F2"}}}})
-	dark, pale := find(t, tt, "#441363"), find(t, tt, "#F4F4F2")
-	band, ok := tt.AccessByRole(ui.RoleGroup, "配色")
-	if !ok || abs32(band.Bounds.W-a.column()) > 0.5 || abs32(band.Bounds.H-72) > 0.5 {
-		t.Fatalf("the band is not the column's width and 72 high: %v", band.Bounds)
-	}
-	if abs32(pale.X-dark.X-band.Bounds.W/2) > 0.5 {
-		t.Errorf("the colours do not take equal shares: %v, %v in %v", dark, pale, band.Bounds)
-	}
-	img := tt.Image()
-	ink := func(r ui.Rect) uint8 { // the brightest pixel along the value's middle
-		var most uint8
-		for x := r.X; x < r.X+r.W; x++ {
-			most = max(most, img.RGBAAt(int(x), int(r.Y+r.H/2)).R)
-		}
-		return most
-	}
-	if ink(dark) < 160 {
-		t.Errorf("the value on the dark colour is not written light")
-	}
-	if least := func() uint8 {
-		least := uint8(255)
-		for x := pale.X; x < pale.X+pale.W; x++ {
-			least = min(least, img.RGBAAt(int(x), int(pale.Y+pale.H/2)).R)
-		}
-		return least
-	}(); least > 100 {
-		t.Errorf("the value on the pale colour is not written dark")
-	}
-	for _, s := range []string{"总分 7.52", "设计", "可用性", "创意", "7.78", "内容"} {
-		find(t, tt, s)
-	}
-	for _, s := range []string{"总分", "荣誉", "Site of the Day"} {
-		if _, ok := tt.Find(s); ok {
-			t.Errorf("%q shows", s)
-		}
-	}
-	// The radar: 设计 straight above its centre, 可用性 to its right, 创意
-	// below, 内容 to its left.
-	up, right, down, left := find(t, tt, "设计"), find(t, tt, "可用性"), find(t, tt, "创意"), find(t, tt, "内容")
-	if !(up.Y < right.Y && right.Y < down.Y && left.X < up.X && up.X < right.X && abs32(right.Y-left.Y) < 1) {
-		t.Errorf("the marks are not round the radar: %v %v %v %v", up, right, down, left)
-	}
-	acc, _ := tt.Access("总分 7.52")
-	if core := acc.Bounds; !(core.Y > up.Y && core.Y < down.Y && core.X+core.W/2 > left.X && core.X+core.W/2 < right.X) {
-		t.Errorf("the overall score is not at the radar's centre: %v (%v %v %v %v)", core, up, right, down, left)
-	}
-	must(t, tt.Click("复制色值 #441363"))
-	tt.Frame()
-	if got := tt.Clipboard(); got != "#441363" {
-		t.Errorf("copied %q", got)
-	}
-	find(t, tt, "已复制")
-	tt.Advance(motion.Copied + time.Second)
-	settle(tt)
-	find(t, tt, "#441363")
-	// From the keys: Tab reaches a colour, Enter copies it.
-	for range 60 {
-		if tt.Focused("复制色值 #F4F4F2") {
-			break
-		}
-		tt.Key(0, ui.KeyTab)
-		tt.Frame()
-	}
-	if !tt.Focused("复制色值 #F4F4F2") {
-		t.Fatal("Tab does not reach the second colour")
-	}
-	tt.Key(0, ui.KeyEnter)
-	tt.Advance(16 * time.Millisecond)
-	if got := tt.Clipboard(); got != "#F4F4F2" {
-		t.Errorf("Enter copied %q", got)
-	}
-}
-
 // A shot that arrives late comes in to where it rests, 0.88 of its colour,
 // never past it.
 func TestWorkShotLateIn(t *testing.T) {
@@ -848,5 +858,55 @@ func TestWorkShotLateIn(t *testing.T) {
 	}
 	if got := red(); got > rest+2 || got < rest-2 {
 		t.Errorf("it came in to %d, not where it rests (%d)", got, rest)
+	}
+}
+
+// How a work's pictures show in its 16:10 frame: a website's screenshots as wide as its first fill it from the top; its
+// sections' strips and a phone's screen show whole, not blown up and cut; another gallery's square mark or poster
+// shows whole; a picture of about the frame's shape fills it.
+func TestWorkFit(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		pw, ph int
+		pages  bool
+		want   ui.Fit
+	}{
+		{"a page's first screen", 1400, 875, true, ui.Cover},
+		{"a section taller than the frame", 1400, 1234, true, ui.Cover},
+		{"a section's strip", 1400, 150, true, ui.Contain},
+		{"a phone's screen", 700, 1515, true, ui.Contain},
+		{"a recording a little wider", 1920, 1080, false, ui.Cover},
+		{"a square mark", 1200, 1200, false, ui.Contain},
+		{"an upright poster", 1000, 1400, false, ui.Contain},
+		{"a long page of another gallery", 1400, 9000, false, ui.Contain},
+	} {
+		if got, _ := workFit(c.pw, c.ph, 1400, 1.6, c.pages); got != c.want {
+			t.Errorf("%s (%d×%d): %v, want %v", c.name, c.pw, c.ph, got, c.want)
+		}
+	}
+}
+
+// A picture shown whole is grounded in its own edges' colours: one colour along an edge, a page's ground, is kept; a
+// photograph's busy edge is not.
+func TestEdgesOf(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 200, 40))
+	for y := range 40 {
+		for x := range 200 {
+			c := color.NRGBA{0x1A, 0x16, 0x14, 255} // dark above
+			if y >= 20 {
+				c = color.NRGBA{0xF5, 0xF6, 0xF1, 255} // light below
+			}
+			if x == 0 {
+				c = color.NRGBA{uint8(y * 6), uint8(255 - y*6), uint8(y * 3), 255} // a busy left edge
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	sides := edgesOf(img)
+	if sides[0] != (ui.Color{R: 0x1A, G: 0x16, B: 0x14, A: 255}) || sides[2] != (ui.Color{R: 0xF5, G: 0xF6, B: 0xF1, A: 255}) {
+		t.Errorf("top %v, bottom %v", sides[0], sides[2])
+	}
+	if sides[3].A != 0 {
+		t.Errorf("a busy left edge kept as %v", sides[3])
 	}
 }

@@ -86,6 +86,7 @@ func (a *App) viewerView(c *ui.Context) {
 	v := &a.viewer
 	now := c.Now()
 	if !v.open {
+		a.films.large.close()
 		if v.until.IsZero() {
 			return
 		}
@@ -214,6 +215,8 @@ func (a *App) viewerView(c *ui.Context) {
 				a.icon(c, "brokenImage", 20, false)
 				ui.Text(c, locales.ReaderImageFailed()).AccessHidden(true)
 			})
+		} else if p.Film != "" {
+			e = a.filmLarge(c, key, p, box).Unselectable().Label(p.Alt)
 		} else {
 			e = p.View(c.Key(key)).Unselectable().Label(p.Alt)
 		}

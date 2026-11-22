@@ -452,3 +452,22 @@ func TestSharedRefreshAndPreviewLimit(t *testing.T) {
 	}
 	must[library.SubscriptionResult](t)(s.Add(tokens[5], true))
 }
+
+func TestRefreshReason(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{failed{"404", statusReason(404)}, ReasonGone},
+		{failed{"403", statusReason(403)}, ReasonRefused},
+		{failed{"502", statusReason(502)}, ReasonSiteError},
+		{failed{"bad xml", ReasonMalformed}, ReasonMalformed},
+		{&fetch.NetError{Err: errors.New("connection refused")}, ReasonUnreachable},
+		{errors.New("disk full"), FailedKept},
+	}
+	for _, c := range cases {
+		if got := reason(c.err); got != c.want {
+			t.Errorf("reason(%v) = %q, want %q", c.err, got, c.want)
+		}
+	}
+}

@@ -125,3 +125,23 @@ func TestExcerptEdges(t *testing.T) {
 		t.Errorf("a notice past 160 units is kept: %q", got)
 	}
 }
+
+// An entry's picture is the first in its body with an address: a lazy picture's in data-load-src or data-src where its
+// src holds an inline placeholder, else the next picture's.
+func TestFirstImageLazy(t *testing.T) {
+	entry := func(body string) library.FeedEntry {
+		return library.FeedEntry{URL: "https://foundry.example/blogs/in-use/grotto", FeedBody: &library.FeedBody{HTML: body}}
+	}
+	for body, want := range map[string]string{
+		`<p>Glamour.</p><img data-load-src="https://cdn.example/a.jpg?v=1" src="data:;base64,&lt;svg&gt;"><img src="https://cdn.example/b.jpg">`: "https://cdn.example/a.jpg?v=1",
+		`<img data-load-src="/files/c.jpg">`:                                            "https://foundry.example/files/c.jpg",
+		`<img src="data:image/gif;base64,R0lGOD"><img src="https://cdn.example/d.jpg">`: "https://cdn.example/d.jpg",
+	} {
+		if got := firstImage(entry(body)); got == nil || *got != want {
+			t.Errorf("%s: %v, want %s", body, got, want)
+		}
+	}
+	if got := firstImage(entry(`<p>No picture.</p>`)); got != nil {
+		t.Errorf("a body without a picture: %s", *got)
+	}
+}

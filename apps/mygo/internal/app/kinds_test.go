@@ -11,6 +11,7 @@ import (
 
 	"trie/internal/explore"
 	"trie/internal/library"
+	"trie/internal/locales"
 	"trie/internal/motion"
 )
 
@@ -66,6 +67,186 @@ func TestExploreKinds(t *testing.T) {
 	tt.Frame()
 	if a.page != (page{kind: "explore"}) || !tt.Focused("落地页") {
 		t.Fatalf("Esc goes back to the door: %+v", a.page)
+	}
+}
+
+// A kind's page indexes the galleries its works come from, each with how many
+// of its works stand on the wall, 综合 first and picked. One picked, the wall
+// shows its works alone; picked again, or Esc, all of them; Esc then leaves.
+// Through the door again, all of them.
+func TestKindIndex(t *testing.T) {
+	a, _ := newExploreApp(t, nil)
+	tt := exploreTester(a)
+	toExplore(t, a, tt)
+	ex := a.ex
+	ex.scroll.Y = 500
+	tt.Frame()
+	rest(tt)
+	must(t, tt.Click("字体"))
+	rest(tt)
+	if _, ok := tt.AccessByRole(ui.RoleRadioGroup, "来源"); !ok {
+		t.Fatal("no index of the galleries")
+	}
+	// Offline, no picture can be had: the wall stands every work, waiting, and the index counts them all.
+	by := map[string]int{}
+	for _, w := range ex.kinds["type"] {
+		by[w.entry.Name]++
+	}
+	name := "Letterform Archive"
+	all, one := locales.KindIndexItem("综合", len(ex.kinds["type"])), locales.KindIndexItem(name, by[name])
+	if len(by) < 2 || !checked(tt, all) {
+		t.Fatalf("%q is not picked first: %q", all, picked(tt))
+	}
+	// Picked from a wall of more works than the gallery has, as the wall builds.
+	must(t, tt.Click(one))
+	rest(tt)
+	kw := a.wall("type")
+	if !checked(tt, one) || len(kw.order) != by[name] || slices.ContainsFunc(kw.order, func(w exWork) bool { return w.entry.Name != name }) {
+		t.Fatalf("picked %q, the wall shows %d works, not %s's %d alone", picked(tt), len(kw.order), name, by[name])
+	}
+	must(t, tt.Click(one))
+	rest(tt)
+	if !checked(tt, all) || len(kw.order) != len(ex.kinds["type"]) {
+		t.Fatalf("picked again, the wall shows %d works, not all", len(kw.order))
+	}
+	must(t, tt.Click(one))
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	rest(tt)
+	if a.page != (page{"kind", "type"}) || !checked(tt, all) {
+		t.Fatalf("Esc shows all again first: %+v", a.page)
+	}
+	tt.Key(0, ui.KeyEscape)
+	rest(tt)
+	if a.page != (page{kind: "explore"}) {
+		t.Fatalf("Esc then leaves: %+v", a.page)
+	}
+	// Back from a work and picked again by the pointer, the wall's first work unfolds from its first instant.
+	must(t, tt.Click("字体"))
+	rest(tt)
+	a.kbd, ex.focus = true, "post:"+kw.order[0].url
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	rest(tt)
+	if a.page.kind != "reader" {
+		t.Fatalf("the work did not open: %+v", a.page)
+	}
+	tt.Key(0, ui.KeyEscape)
+	rest(tt)
+	a.kbd = false
+	must(t, tt.Click(one))
+	tt.Frame()
+	rest(tt)
+	if !checked(tt, one) {
+		t.Fatalf("picked after coming back from a work: %q", picked(tt))
+	}
+	tt.Key(0, ui.KeyEscape)
+	rest(tt)
+	tt.Key(0, ui.KeyEscape)
+	rest(tt)
+	kw.only = ex.kinds["type"][0].entry.ID
+	must(t, tt.Click("字体"))
+	rest(tt)
+	if !checked(tt, all) {
+		t.Fatal("through the door again, the wall shows all of them")
+	}
+}
+
+// With more galleries than its width holds, each keeps its face and the index scrolls sideways under a sideways
+// scroll, an up-and-down one reading on down the wall; one picked partly past the edge comes into view; held at the
+// page's top, under the window's drag strip, it is picked there as anywhere.
+func TestKindIndexScrolls(t *testing.T) {
+	a, _ := newExploreApp(t, nil)
+	tt := exploreTester(a)
+	toExplore(t, a, tt)
+	must(t, tt.Click("字体"))
+	rest(tt)
+	tt.SetSize(900, 850)
+	rest(tt)
+	kw := a.wall("type")
+	if kw.strip.MaxX <= 0 {
+		t.Fatal("the index holds every gallery at 900 wide: their faces are gone")
+	}
+	by, names := map[string]int{}, []string{}
+	for _, w := range kw.all {
+		if by[w.entry.Name] == 0 {
+			names = append(names, w.entry.Name)
+		}
+		by[w.entry.Name]++
+	}
+	group, _ := tt.AccessByRole(ui.RoleRadioGroup, "来源")
+	x, y := group.Bounds.X+200, group.Bounds.Y+24
+	tt.Scroll(x, y, 2000, 0)
+	rest(tt)
+	if kw.strip.X != kw.strip.MaxX || kw.scroll.Y != 0 {
+		t.Fatalf("scrolled sideways, the index is at %v of %v, the wall at %v", kw.strip.X, kw.strip.MaxX, kw.scroll.Y)
+	}
+	cut := ""
+	for _, n := range names {
+		if r, _ := tt.AccessByRole(ui.RoleRadio, locales.KindIndexItem(n, by[n])); r.Bounds.X < group.Bounds.X && r.Bounds.X+r.Bounds.W > group.Bounds.X+8 {
+			cut = locales.KindIndexItem(n, by[n])
+		}
+	}
+	if cut == "" {
+		t.Fatal("no gallery partly past the index's left edge")
+	}
+	must(t, tt.Click(cut))
+	rest(tt)
+	if r, _ := tt.AccessByRole(ui.RoleRadio, cut); !checked(tt, cut) || r.Bounds.X < group.Bounds.X-0.5 {
+		t.Fatalf("%q picked partly past the edge stays there: %+v", cut, r.Bounds)
+	}
+	at := kw.strip.X
+	tt.Scroll(x, y, 0, 160)
+	rest(tt)
+	if kw.scroll.Y != 160 || kw.strip.X != at {
+		t.Fatalf("scrolled down over the index, the wall is at %v, the index at %v", kw.scroll.Y, kw.strip.X)
+	}
+	must(t, tt.Click(cut))
+	rest(tt)
+	if all := locales.KindIndexItem("综合", len(kw.all)); !checked(tt, all) {
+		t.Fatalf("held at the top, %q picked again is not all of them: %q", cut, picked(tt))
+	}
+}
+
+// checked reports whether the radio named name is picked.
+func checked(tt *ui.Tester, name string) bool {
+	r, ok := tt.AccessByRole(ui.RoleRadio, name)
+	return ok && r.Checked
+}
+
+// picked is the name of the radio picked.
+func picked(tt *ui.Tester) string {
+	for _, r := range tt.AccessAll() {
+		if r.Role == ui.RoleRadio && r.Checked {
+			return r.Name
+		}
+	}
+	return ""
+}
+
+// A site two galleries featured stands on its kind's wall once, as the newer
+// feature; the older one still knows its kind, for a keep of it.
+func TestKindWallOnce(t *testing.T) {
+	at := func(d string) *string { v := "2026-11-" + d + "T08:00:00.000Z"; return &v }
+	ex := &exploreState{entries: []explore.Entry{
+		{ID: "a", Kind: "site", Works: []explore.Post{
+			{Title: "Ilnaz Khasanshin", URL: "a/ilnaz", PublishedAt: at("10"), Kinds: []string{"portfolio"}},
+			{Title: "Jungle", URL: "a/jungle", PublishedAt: at("06"), Kinds: []string{"portfolio"}},
+		}},
+		{ID: "b", Kind: "site", Works: []explore.Post{
+			{Title: "ilnaz khasanshin ", URL: "b/ilnaz", PublishedAt: at("15"), Kinds: []string{"portfolio"}},
+		}},
+	}}
+	ex.derive()
+	var got []string
+	for _, w := range ex.kinds["portfolio"] {
+		got = append(got, w.url)
+	}
+	if want := []string{"b/ilnaz", "a/jungle"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if !slices.Equal(ex.kindOf["a/ilnaz"], []string{"portfolio"}) {
+		t.Fatalf("the older feature keeps its kind: %v", ex.kindOf["a/ilnaz"])
 	}
 }
 

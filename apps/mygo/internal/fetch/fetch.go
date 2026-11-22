@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,12 +30,33 @@ import (
 const MaxBytes = 5 * 1024 * 1024
 
 // Response is a finished read: the address it ended at after redirects, the
-// status, the Content-Type and the decompressed body.
+// status, the Content-Type and the decompressed body; for part of a resource
+// (WithRange), its Content-Range.
 type Response struct {
 	URL    string
 	Status int
 	Type   string
 	Body   []byte
+	Range  string
+}
+
+type rangeKey struct{}
+
+// byteRange is the bytes from to through, both included, of a resource.
+type byteRange struct{ from, through int64 }
+
+// WithRange asks the requests made with ctx for the bytes from to through
+// (both included) of what they read, as it is sent: a range of a compressed
+// body is no range of the file. A server that keeps ranges answers 206 with
+// its Content-Range; one that does not answers 200 with the whole.
+func WithRange(ctx context.Context, from, through int64) context.Context {
+	return context.WithValue(ctx, rangeKey{}, byteRange{from, through})
+}
+
+// RangeOf is the range WithRange asked of ctx's requests; ok is false for none.
+func RangeOf(ctx context.Context) (from, through int64, ok bool) {
+	r, ok := ctx.Value(rangeKey{}).(byteRange)
+	return r.from, r.through, ok
 }
 
 // Fetch reads url, following redirects scope allows, with a
@@ -361,12 +383,16 @@ func (c *Client) get(ctx context.Context, u *web.URL, ip netip.Addr, maxBytes in
 		"Accept":     {"text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,image/*;q=0.8,*/*;q=0.5"},
 		// Accept-Encoding is left to the transport, which asks for gzip and undoes it (no brotli in the standard library).
 	}}).WithContext(ctx)
+	if r, ok := ctx.Value(rangeKey{}).(byteRange); ok {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(r.from, 10)+"-"+strconv.FormatInt(r.through, 10))
+		req.Header.Set("Accept-Encoding", "identity")
+	}
 	resp, err := c.transport.RoundTrip(req)
 	if err != nil {
 		return nil, "", fail(err)
 	}
 	defer resp.Body.Close()
-	res := &Response{Status: resp.StatusCode, Type: latin1(resp.Header.Get("Content-Type")), Body: []byte{}}
+	res := &Response{Status: resp.StatusCode, Type: latin1(resp.Header.Get("Content-Type")), Body: []byte{}, Range: resp.Header.Get("Content-Range")}
 	if redirect(res.Status) {
 		return res, latin1(resp.Header.Get("Location")), nil
 	}

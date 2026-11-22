@@ -400,7 +400,7 @@ func (d *docBuilder) convert(n *hnode, depth int, inUnit bool) (*hnode, error) {
 		}
 	}
 	result := &hnode{typ: "element", tag: n.tag}
-	for _, key := range []string{"id", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start"} {
+	for _, key := range []string{"id", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderFilm"} {
 		value, ok := n.prop(key)
 		if !ok {
 			continue
@@ -418,6 +418,10 @@ func (d *docBuilder) convert(n *hnode, depth int, inUnit bool) (*hnode, error) {
 		case "src":
 			if s, ok := value.(string); ok {
 				result.setProp("src", s)
+			}
+		case "dataReaderFilm":
+			if film := readerLink(value); n.tag == "img" && strings.HasPrefix(film, "http") {
+				result.setProp(key, film)
 			}
 		case "width", "height", "colSpan", "rowSpan", "start":
 			number := jsNumberOf(value)

@@ -76,10 +76,14 @@ type Pack struct {
 	// Images, Fonts and Styles are the files saved; Refused those the page loaded that are not, as the site would not
 	// give them again or not in time.
 	Images, Fonts, Styles, Refused int
+	// Films are the films a content pack saved (WriteContentPack).
+	Films int
 	// TitleFont is the font file, in the pack, that sets the largest words on the page's first screen, at
 	// TitleWeight; empty when the page took them from a font of the system's, or one it did not give.
 	TitleFont   string
 	TitleWeight int
+	// About is what the gallery that shows the page says of it, the last section of its index.
+	About string
 	// adding tells the pack is still being added to (TakePack): its index says so.
 	adding bool
 }
@@ -93,9 +97,10 @@ type PackProgress func(done float64, first image.Image)
 // files are then taken from WebKit's memory, and those it holds no more read again through the app's fetch layer. The
 // pack is written to a folder beside dir and moved into place when whole, so dir is either a whole pack or absent.
 // After that, for packMore at most, the screens below its last and the files not saved yet are added to it in the
-// same window, each file whole, so dir stays a whole pack; StopPack or the next TakePack ends that. progress, which
+// same window, each file whole, so dir stays a whole pack; StopPack or the next TakePack ends that. about, which may be
+// "", is what the gallery that shows the page says of it, a section of Markdown its index ends with. progress, which
 // may be nil, hears how far it has come.
-func TakePack(ctx context.Context, pageURL, dir string, progress PackProgress) (*Pack, error) {
+func TakePack(ctx context.Context, pageURL, dir, about string, progress PackProgress) (*Pack, error) {
 	StopPack("") // a pack still being added to gives way
 	u, err := fetch.PublicURL(pageURL)
 	if err != nil {
@@ -109,7 +114,7 @@ func TakePack(ctx context.Context, pageURL, dir string, progress PackProgress) (
 	defer os.RemoveAll(work)
 	tell := &packTeller{fn: progress}
 	var more func(context.Context, string)
-	p, err := takePack(ctx, u.Href(), work, tell, &more)
+	p, err := takePack(ctx, u.Href(), work, about, tell, &more)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +165,7 @@ func screensOf(height float64) int {
 
 // takePack takes the pack into dir. When there is more to add to it once taken, it sets more, which then has the
 // window, and closes it when done.
-func takePack(ctx context.Context, pageURL, dir string, tell *packTeller, more *func(context.Context, string)) (*Pack, error) {
+func takePack(ctx context.Context, pageURL, dir, about string, tell *packTeller, more *func(context.Context, string)) (*Pack, error) {
 	rules, err := privateRules()
 	if err != nil {
 		return nil, err
@@ -263,7 +268,7 @@ func takePack(ctx context.Context, pageURL, dir string, tell *packTeller, more *
 
 	tell.at(0.1, nil)
 
-	p := &Pack{URL: pageURL, Title: strings.TrimSpace(title)}
+	p := &Pack{URL: pageURL, Title: strings.TrimSpace(title), About: about}
 	// How many screens the page will take, as its height says once it has settled, and again as it grows.
 	screens := 1
 	guess := func() {
@@ -887,6 +892,9 @@ func (p *Pack) readme() string {
 	b.WriteString(".\n")
 	if p.TitleFont != "" {
 		fmt.Fprintf(&b, "\nThe largest words on the first screen are set in `%s`, at weight %d.\n", p.TitleFont, p.TitleWeight)
+	}
+	if p.About != "" {
+		b.WriteString("\n" + strings.TrimSpace(p.About) + "\n")
 	}
 	return b.String()
 }
