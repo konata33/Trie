@@ -6,7 +6,7 @@ package theme
 import "github.com/egoist/mygo/ui"
 
 // The app's own colours, named as DESIGN.md names them (window is Window,
-// text-2 is Text2, accent-soft is AccentSoft, and so on).
+// text-2 is Text2, line-soft is LineSoft, and so on).
 var (
 	Window     = ui.Hex("#141414")
 	Sidebar    = ui.Hex("#101010")
@@ -20,7 +20,6 @@ var (
 	Muted      = ui.Hex("#8E8E8E")
 	Faint      = ui.Hex("#6F6F6F")
 	Accent     = ui.Hex("#E3B061")
-	AccentSoft = ui.RGBA(227, 176, 97, 0.2)
 	OnAccent   = ui.Hex("#141414")
 	Danger     = ui.Hex("#E5867A")
 	Shade      = ui.RGBA(6, 6, 6, 0.74)
@@ -42,7 +41,7 @@ var (
 // its fall, the dialog's fall, the tooltip's short one, a screenshot's.
 var (
 	ShadowEdge   = ui.RGBA(0, 0, 0, 0.2)  // 0 0 0 1px, under floating layers
-	ShadowFloat  = ui.RGBA(0, 0, 0, 0.5)  // 0 12px 32px: panels, menus, the clip bar
+	ShadowFloat  = ui.RGBA(0, 0, 0, 0.5)  // 0 12px 32px: panels and menus
 	ShadowDialog = ui.RGBA(0, 0, 0, 0.6)  // 0 24px 64px: dialogs
 	ShadowTip    = ui.RGBA(0, 0, 0, 0.35) // 0 4px 12px: tooltips; 0 6px 18px under the author's face
 	ShadowShot   = ui.RGBA(0, 0, 0, 0.8)  // 0 16px 32px -16px: other people's pages
@@ -68,6 +67,47 @@ var (
 	SwipeArmedEdge = ui.RGBA(255, 255, 255, 0.16)
 )
 
+// The settings panel's column of sections, a step under its pages (DESIGN.md 设置面板).
+var SettingsNav = ui.Hex("#1E1E1E")
+
+// Data's colours (DESIGN.md 数据的颜色): the kinds a chart shares out, one hue each, as
+// 设置 › 存储 shares out the library's use: its articles and works, and its pictures.
+var (
+	DataLibrary  = ui.Hex("#5B97D3")
+	DataPictures = ui.Hex("#CB7196")
+)
+
+// BrandClaude is Claude's mark in its maker's colour, as a connected agent shows it in
+// 设置 › 集成.
+var BrandClaude = ui.Hex("#D97757")
+
+// SiteMarks are the marks of the sites a link of the body goes to that the app has its own of (DESIGN.md 链接前的网站
+// 标志), in their makers' colours as a dark page shows them: a black mark is the text's colour there, as the sites' own
+// dark appearances draw it.
+var SiteMarks = map[string]ui.Color{
+	"github": Text, "x": Text, "wikipedia": Text, "mdnwebdocs": Text, "youtube": ui.Hex("#FF0000"), "npm": ui.Hex("#CB3837"),
+	"stackoverflow": ui.Hex("#F58025"), "ycombinator": ui.Hex("#F0652F"), "reddit": ui.Hex("#FF4500"),
+	"bluesky": ui.Hex("#0285FF"), "mastodon": ui.Hex("#6364FF"), "telegram": ui.Hex("#26A5E4"), "discord": ui.Hex("#5865F2"),
+	"figma": ui.Hex("#F24E1E"), "dribbble": ui.Hex("#EA4C89"), "bilibili": ui.Hex("#00A1D6"), "zhihu": ui.Hex("#0084FF"),
+	"xiaohongshu": ui.Hex("#FF2442"), "opencollective": ui.Hex("#7FADF2"),
+}
+
+// LinkInk is the colour of a link's words at rest in a paragraph set in color: three quarters of the way from it to
+// Accent, so that a link in a quote or a caption is as much quieter as its words are.
+func LinkInk(color ui.Color) ui.Color { return color.Mix(Accent, 0.75) }
+
+// Status colours (DESIGN.md 状态色): named for what they mean, not for their hue, and
+// used for nothing else: a thing done or in order (Success), not yet or needing a look
+// (Attention), failed or dangerous (Danger, above), a note (Info). Each with its soft
+// tone, for what stands round its mark. Amber means none of these.
+var (
+	Success       = ui.Hex("#6CC38F")
+	SuccessSoft   = ui.RGBA(108, 195, 143, 0.45)
+	Attention     = ui.Hex("#E8C55B")
+	AttentionSoft = ui.RGBA(232, 197, 91, 0.5)
+	Info          = ui.Hex("#8DB4F5")
+)
+
 // The scrollbar's scale (DESIGN.md Scrollbar): its marks
 // are this white at the alphas the scale gives them; the needle.
 var (
@@ -80,16 +120,20 @@ var (
 // piece of an article is, not the interface.
 var (
 	CodeBackground = ui.Hex("#171717")
-	// The foot of a link's light, the glow under its words, and the same pointed at or focused.
-	LinkGround    = ui.RGBA(227, 176, 97, 0.34)
-	LinkGroundLit = ui.RGBA(227, 176, 97, 0.46)
-	QuoteRule     = ui.RGBA(255, 255, 255, 0.16)
-	TableHeadRule = ui.RGBA(255, 255, 255, 0.16) // under a table's head; its rows part on Line
-	// A callout's label by its kind; CAUTION takes Danger.
-	CalloutNote      = ui.Hex("#8DB4F5")
-	CalloutTip       = ui.Hex("#9CC69B")
+	// A link's words lit (pointed at, focused, pressed), and the line then under them; at rest they are LinkInk's.
+	LinkLit = ui.Hex("#F2C887")
+	// The ground under the body's selected words: the text's own colour at 15%, and at half that while the window or
+	// the body has not the keys.
+	TextSelection     = ui.RGBA(230, 230, 230, 0.15)
+	TextSelectionAway = ui.RGBA(230, 230, 230, 0.08)
+	QuoteRule         = ui.RGBA(255, 255, 255, 0.16)
+	TableHeadRule     = ui.RGBA(255, 255, 255, 0.16) // under a table's head; its rows part on Line
+	// A callout's label by its kind, in the status colours where it has one; CAUTION
+	// takes Danger.
+	CalloutNote      = Info
+	CalloutTip       = Success
 	CalloutImportant = ui.Hex("#B7A3EA")
-	CalloutWarning   = ui.Hex("#D7B46A")
+	CalloutWarning   = Attention
 	// Code, as Vitesse Dark colours it: its text, then its tokens by role (reader-token-1 to -8).
 	CodeText        = ui.RGBA(219, 215, 202, 0.93)
 	CodeString      = ui.Hex("#C98A7D")
@@ -111,22 +155,14 @@ var (
 	// ChipLight is the disc behind a site's icon in the reader's byline.
 	ChipLight = ui.Hex("#EDEDED")
 
-	// The capture thumbnail (DESIGN.md Capture): its dots with no picture to
-	// take colours from, and the light passing over a page once taken.
-	CaptureDot   = ui.Hex("#6A6A6A")
-	CaptureSweep = ui.RGBA(255, 255, 255, 0.22)
-	// CaptureEdge is the hairline inside the capture card's edge.
-	CaptureEdge = ui.RGBA(255, 255, 255, 0.07)
-	// The capture's proof of an article (DESIGN.md Capture): its body, the
-	// rule beside a quote, code and the block behind it, and a picture's place.
+	// The proof of an article, a coarse picture of its page that stands for a capture
+	// with no picture of its own: its body, the rule beside a quote, code and the block
+	// behind it, and a picture's place.
 	ProofBody   = ui.Hex("#9A9A9A")
 	ProofRule   = ui.Hex("#3A3A3A")
 	ProofCode   = ui.Hex("#B9B5AA")
 	ProofCodeBg = ui.Hex("#1F1F1F")
 	ProofPicBg  = ui.Hex("#262626")
-	// CaptureLineShade lies under the card's white line of where its page is, so
-	// that the line reads on light pages and dark.
-	CaptureLineShade = ui.RGBA(0, 0, 0, 0.28)
 
 	// A work's colours on its page: an edge round the darkest, light, so they do not melt into the window, and round
 	// the lightest, dark.

@@ -17,8 +17,8 @@ go tool mygo build -skip-dmg                      # 打包到 build/darwin-arm64
 main.go             入口：选资料库目录、加锁、组装各模块、开窗口
 lock_*.go           资料库锁：同一个资料库一次只能被一个窗口打开
 internal/
-  app/              窗口与各页：外壳、首页、探索、收藏、摘录、作者页、阅读器、作品页
-  reader/           把清理后的正文画成原生元素：段落、代码、表格、图片、摘录
+  app/              窗口与各页：外壳、首页、探索、收藏、方向、作者页、阅读器、作品页
+  reader/           把清理后的正文画成原生元素：段落、代码、表格、图片
   reading/          读一篇文章：取回网页、提取正文、排版、下载图片，存进资料库
   extract/          正文提取与清理（Readability）、设计画廊作品页、SVG 与图片类型
   feed/             解析 RSS、RDF、Atom，从主页发现订阅源和图标
@@ -39,7 +39,7 @@ resources/          应用图标和探索目录（catalog.json、seed.json、站
 
 | 文件 | 内容 |
 | --- | --- |
-| `library.sqlite` | 订阅、文章、正文、收藏、摘录、阅读进度 |
+| `library.sqlite` | 订阅、文章、正文、收藏、阅读进度 |
 | `explore-cache.json`、`explore-icons.json` | 探索目录的最新文章和图标缓存 |
 | `explore-shots/` | 设计网站首屏截图，保留 30 天 |
 | `explore-works/` | 设计画廊作品的配图 |

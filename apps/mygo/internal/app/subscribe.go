@@ -79,11 +79,12 @@ func (a *App) subscribeView(c *ui.Context, f *subscribeForm) {
 			in := ui.TextInputBase(c.Key("url"), &f.url).Label(locales.SubscribeAddress()).Placeholder(locales.SubscribePlaceholder()).Grow(1).Height(32).Padding(0, 12).
 				Radius(6).Background(theme.Field).FontSize(theme.Body).TextColor(theme.Text).PlaceholderColor(theme.Muted).CaretColor(theme.Accent).
 				AutoFocus().Disabled(f.working == "save")
-			edge := theme.Line
+			// An error turns the edge danger over FadeIn, as its line opens; cleared, it goes back over FadeOut.
+			edge, fade := theme.Line, motion.FadeOut
 			if f.err != "" {
-				edge = theme.Danger
+				edge, fade = theme.Danger, motion.FadeIn
 			}
-			in.InsetShadow(0, 0, 0, 1, edge)
+			in.InsetShadow(0, 0, 0, 1, in.AnimateColor("edge", edge, a.ease(fade)))
 			if in.Focused() {
 				in.FocusRing(true).FocusRingOffset(-2)
 			}
@@ -95,7 +96,8 @@ func (a *App) subscribeView(c *ui.Context, f *subscribeForm) {
 				discover()
 			}
 		})
-		// The error line opens its own height (180 ms), so the buttons move.
+		// The error line opens its own height on the follow spring, as a box grows taller, so the buttons move; its words
+		// fade in where they stand as it opens, and out as it closes, as words give way to others (swapWords).
 		k := float32(0)
 		if f.err != "" {
 			k = 1
@@ -105,11 +107,12 @@ func (a *App) subscribeView(c *ui.Context, f *subscribeForm) {
 		if a.kbd || a.still(c) {
 			open = slot.Jump("open", k)
 		} else {
-			open = slot.AnimateTo("open", k, ui.Animation{Duration: motion.ErrorOpen, Ease: motion.Ease})
+			open = slot.AnimateTo("open", k, motion.Follow)
 		}
 		slot.Height(24 * open).Children(func() {
 			if f.err != "" {
-				ui.Text(c, f.err).Margin(8, 0, 0, 0).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Danger).Role(ui.RoleAlert)
+				ui.Text(c.Key(f.err), f.err).Margin(8, 0, 0, 0).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Danger).
+					Role(ui.RoleAlert).Transition(a.swapWords(c))
 			}
 		})
 		if p := f.preview; p != nil {
@@ -189,6 +192,8 @@ func (a *App) subscriptionAdded(c *ui.Context, res library.SubscriptionResult) {
 	}
 	a.notify(text, a.iconOf(src), nil)
 	if a.writer(res.SourceID) != nil {
-		a.page, a.from, a.came, a.left = page{"author", res.SourceID}, []page{{kind: "home"}}, nil, nil
+		to := page{"author", res.SourceID}
+		a.leaveReader(a.page, to) // an article open keeps its place
+		a.page, a.from, a.came, a.left = to, []page{{kind: "home"}}, nil, nil
 	}
 }

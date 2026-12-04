@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -21,21 +22,24 @@ import (
 // reader stopped at, the way back into them. No heading: the moons say it.
 
 // resumable are the articles left half-read in the last thirty days, the
-// last one left first, three at most.
+// last one left first, three at most. A place stamped later than now (the
+// clock was set back since) is none of them.
 func (a *App) resumable(now time.Time) []*library.Article {
 	var out []*library.Article
+	left := map[*library.Article]int64{} // when each was left
 	for i := range a.lib.Articles {
 		art := &a.lib.Articles[i]
 		if !inProgress(art) || art.ReadingPosition == nil {
 			continue
 		}
-		if ms, ok := web.JSDateParse(art.ReadingPosition.UpdatedAt); ok && now.Sub(local(ms)) < 30*24*time.Hour {
-			out = append(out, art)
+		if ms, ok := web.JSDateParse(art.ReadingPosition.UpdatedAt); ok {
+			if age := now.Sub(local(ms)); age >= 0 && age < 30*24*time.Hour {
+				out = append(out, art)
+				left[art] = ms
+			}
 		}
 	}
-	slices.SortStableFunc(out, func(x, y *library.Article) int {
-		return strings.Compare(y.ReadingPosition.UpdatedAt, x.ReadingPosition.UpdatedAt)
-	})
+	slices.SortStableFunc(out, func(x, y *library.Article) int { return cmp.Compare(left[y], left[x]) })
 	return out[:min(3, len(out))]
 }
 
@@ -103,12 +107,12 @@ func (a *App) resumeView(c *ui.Context, arts []*library.Article, live bool) {
 						Padding(24, 0, 0, 0).Radius(6).FocusRing(false).FillWidth().FillHeight()
 					r := b.LayoutBounds()
 					a.layInto(p, art.ID, r)
-					a.homeOther(b)
 					if b.Clicked() && live {
 						hs.resumed, hs.shown = art.ID, ""
 						a.openAs(c, art.ID, r, resumeTitle, theme.Label)
 					}
-					if live && hs.focus == art.ID {
+					// Only for a piece opened from here or shown only here: one also a column below leaves the focus to it.
+					if live && hs.focus == art.ID && hs.owner(art.ID) == "resume" {
 						hs.focus = ""
 						b.Focus().ScrollIntoView()
 					}
@@ -134,7 +138,7 @@ func (a *App) resumeView(c *ui.Context, arts []*library.Article, live bool) {
 							}
 							// The words at the size they are read in: 17 for Chinese, 20 for English (theme Reading).
 							ui.Text(c.Key("words"), words).Font(face).FontSize(theme.ReadingSize * scale).LineHeight(1.65).MaxLines(3).Ellipsis("…").Pretty().
-								TextColor(b.AnimateColor("words", color, a.ease(motion.Hover)))
+								TextColor(b.AnimateColor("words", color, a.ease(motion.FadeIn)))
 						}
 						src := a.sourceOf(art)
 						// The line of whose and which stands level across the columns, however many lines the words above take.

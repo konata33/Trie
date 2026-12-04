@@ -109,6 +109,10 @@ func TestExcerptEdges(t *testing.T) {
 		{"&#9731; &#99999999; &amp;lt;", "☃ � &lt;"}, // the second is past U+10FFFF
 		{"<SCRIPT>x()</script>Kept <pre>code</PRE>text", "Kept text"},
 		{"T", ""},
+		// A body that only points to where the post is read.
+		{`<p>往原址览之：<a href="https://innei.in/notes/222">https://innei.in/notes/222</a></p>`, ""},
+		{`<p><img src="https://t.example/a.png" alt="新魏体的故事"></p><a href="http://xhslink.com/o/x"><strong>小红书阅读 | </strong></a><a href="https://www.instagram.com/p/x/"><strong>Instagram 阅读 | </strong></a>`, ""},
+		{`<a href="https://a.example">Her website</a> is such fun!`, "Her website is such fun!"},
 	} {
 		if got := e(c.html); got != c.want {
 			t.Errorf("%q: %q, want %q", c.html, got, c.want)

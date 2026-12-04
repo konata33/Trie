@@ -101,10 +101,6 @@ func TestDotFrames(t *testing.T) {
 		a, _ := newTestApp(t)
 		return a, ui.NewTester(a.View, 1280, 850)
 	}
-	seeded := func(t *testing.T) (*App, *ui.Tester) {
-		a, _ := newSeededApp(t)
-		return a, ui.NewTester(a.View, 1280, 850)
-	}
 	find := func(tt *ui.Tester, name string) ui.Rect {
 		if r, ok := tt.Find(name); ok {
 			return r
@@ -137,9 +133,9 @@ func TestDotFrames(t *testing.T) {
 			tt.Release(r.X+400, r.Y)
 		}, thenAt: 132 * time.Millisecond, span: 900 * time.Millisecond},
 		{name: "tabs", open: plain, set: func(a *App, tt *ui.Tester) ui.Rect { return tabsArea(tt) },
-			act: func(a *App, tt *ui.Tester) { must(t, tt.Click("摘录")) }, span: 700 * time.Millisecond},
+			act: func(a *App, tt *ui.Tester) { must(t, tt.Click("方向")) }, span: 700 * time.Millisecond},
 		{name: "tabs-back", open: plain, set: func(a *App, tt *ui.Tester) ui.Rect {
-			must(t, tt.Click("摘录"))
+			must(t, tt.Click("方向"))
 			tt.Advance(2 * time.Second)
 			return tabsArea(tt)
 		}, act: func(a *App, tt *ui.Tester) { must(t, tt.Click("收藏")) }, span: 700 * time.Millisecond},
@@ -152,19 +148,6 @@ func TestDotFrames(t *testing.T) {
 			tt.Advance(1300 * time.Millisecond)
 			a.refresh.busy = false
 		}, span: 1200 * time.Millisecond},
-		{name: "copy", open: seeded, set: func(a *App, tt *ui.Tester) ui.Rect {
-			must(t, tt.Click("摘录"))
-			tt.Advance(2 * time.Second)
-			r := find(tt, leadText)
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
-			tt.Advance(time.Second)
-			return ui.Rect{X: r.X + r.W - 100, Y: r.Y - 40, W: 120, H: 56}
-		}, act: func(a *App, tt *ui.Tester) {
-			r := find(tt, leadText)
-			tt.Move(r.X+r.W-44, r.Y-12)
-			tt.Advance(200 * time.Millisecond)
-			tt.ClickAt(r.X+r.W-44, r.Y-12)
-		}, span: 3300 * time.Millisecond},
 		{name: "kinds", open: func(t *testing.T) (*App, *ui.Tester) {
 			a, store := newExploreApp(t, nil)
 			tt := ui.NewTester(a.View, 1280, 850)
@@ -240,9 +223,9 @@ func TestDotFrames(t *testing.T) {
 			}
 			frames := []*image.RGBA{crop()}
 			if s.walk {
-				home, clips := find(tt, "首页"), find(tt, "摘录")
+				home, last := find(tt, "首页"), find(tt, "方向")
 				y := home.Y + home.H/2
-				for x := home.X - 10; x < clips.X+clips.W+10; x += 3 {
+				for x := home.X - 10; x < last.X+last.W+10; x += 3 {
 					tt.Move(x, y)
 					tt.Advance(step)
 					frames = append(frames, crop())

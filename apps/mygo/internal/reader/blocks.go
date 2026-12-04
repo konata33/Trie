@@ -45,7 +45,8 @@ const (
 	cjk       // Han, kana and their punctuation: drawn in PingFang SC, as the browser falls back to it
 	autospace // an ideograph meeting a Latin letter or digit: 1/8 em after it, as text-autospace: normal
 	halfwidth // closing punctuation before more punctuation, set half wide, as text-spacing-trim: normal
-	glyph     // the mark of the site the link after it goes to (glyph.go): one U+FFFC, an inline object
+	glyph     // the mark of the site its link goes to (glyph.go), before the link's words, in it: one U+FFFC, an inline object
+	apart     // a mark after a word with no space between (Chinese, a link right after another): it keeps room before it
 )
 
 // run is a stretch of a paragraph's text in one style.
@@ -63,8 +64,9 @@ type block struct {
 	level       int // a heading's 1–6; a list's depth, from 0
 	ordered     bool
 	start       int
-	unit        string // data-reader-unit: what clips and reading positions point at
-	anchor      string // id, which #links jump to
+	unit        string   // data-reader-unit: what reading positions point at
+	anchor      string   // id, which #links jump to
+	ids         []string // the ids of elements in its words (a footnote's reference), which #links jump to as well: its top
 	runs        []run
 	children    []*block
 	callout     string // NOTE, TIP, IMPORTANT, WARNING, CAUTION
@@ -92,8 +94,8 @@ type cell struct {
 // the UI thread, for View to show.
 type Body struct {
 	blocks []*block
-	// Revision is the document's contentRevision, which clips keep; empty
-	// for a body made from HTML stored without a document.
+	// Revision is the document's contentRevision, which reading positions
+	// are kept for; empty for a body made from HTML stored without a document.
 	Revision string
 	// Minutes and Size are the reading time and length the header and the
 	// end mark show: 约 3 分钟, 1,234 字.
@@ -220,16 +222,26 @@ type flow struct {
 	out   []*block
 	para  *block
 	space bool // the open paragraph is empty or ends in white space
-	glue  bool // a site's mark was just added: the words after it are joined to it
+	// mark is the site's mark of the link being read, which goes before its first word (mark): none once it has.
+	mark *run
 }
 
 func (f *flow) open() *block {
 	if f.para == nil {
 		p := f.tmpl
 		f.para = &p
-		f.tmpl.anchor = "" // the anchor goes with the first piece
+		f.tmpl.anchor, f.tmpl.ids = "", nil // the anchors go with the first piece
 	}
 	return f.para
+}
+
+// id makes the id of an element in the words a place #links go to: the open paragraph's top, or the first piece's.
+func (f *flow) id(id string) {
+	if f.para != nil {
+		f.para.ids = append(f.para.ids, id)
+	} else {
+		f.tmpl.ids = append(f.tmpl.ids, id) // opening the paragraph would keep white space ahead of its words
+	}
 }
 
 func (f *flow) flush() {
@@ -281,22 +293,30 @@ func (f *flow) text(s string, st style, href string) {
 	for _, r := range s {
 		switch r {
 		case ' ', '\n', '\t', '\r', '\f':
-			if !f.space {
+			// A link's mark still to come keeps its own room before the words: no space goes before it.
+			if !f.space && f.mark == nil {
 				sb.WriteByte(' ')
 				f.space = true
 			}
 		default:
+			if m := f.mark; m != nil {
+				// The link's first word: its site's mark goes before it, and a word joiner keeps the two on one line. A
+				// link set small, a footnote's or a source's number, reads as a note and needs no mark.
+				f.mark = nil
+				if st&(sup|sub) == 0 {
+					if f.afterWord() {
+						m.style |= apart
+					}
+					f.add(*m)
+					sb.WriteString("\u2060")
+				}
+			}
 			sb.WriteRune(r)
 			f.space = false
 		}
 	}
 	if sb.Len() > 0 {
-		text := sb.String()
-		if f.glue {
-			// A word joiner keeps the mark on the line of the link's first word.
-			text, f.glue = "\u2060"+text, false
-		}
-		f.add(run{text: text, style: st, href: href})
+		f.add(run{text: sb.String(), style: st, href: href})
 	}
 }
 
@@ -322,26 +342,58 @@ func (f *flow) magic(s string, st style) {
 			continue
 		}
 		f.text(s[at:m[0]], st, "")
-		f.mark(href, st)
+		f.markLink(href, st)
 		f.text(name, st, href)
 		at = m[1]
 	}
 	f.text(s[at:], st, "")
 }
 
-// mark adds the mark of the site href goes to, if it has one, before the link's words: outside the link, which does
-// not underline it.
-func (f *flow) mark(href string, st style) {
+// word is the run's text as words: none for a site's mark, and without the word joiner that keeps a mark with its
+// link's first word, in the run after one (after) (glyph.go): the reader puts them in, and they are no words.
+func (rn run) word(after bool) string {
+	switch {
+	case rn.style&glyph != 0:
+		return ""
+	case after:
+		return strings.TrimPrefix(rn.text, "\u2060")
+	}
+	return rn.text
+}
+
+// wordsOf is the words of runs (run.word).
+func wordsOf(runs []run) string {
+	var sb strings.Builder
+	for i, rn := range runs {
+		sb.WriteString(rn.word(i > 0 && runs[i-1].style&glyph != 0))
+	}
+	return sb.String()
+}
+
+// markLink makes the mark of the site href goes to, if it has one, the one to go before the link's first word, where
+// that word is (text): after a break or a picture the link opens with, on the line of the word. It is part of the
+// link: pointed at, it lights the link, which its line does not take in.
+func (f *flow) markLink(href string, st style) {
 	if g := glyphOf(href); g != "" {
-		f.add(run{text: "\uFFFC", style: st&^(mono|sup|sub) | glyph, glyph: g})
-		f.space, f.glue = true, true // the mark keeps its own room before the words
+		f.mark = &run{text: "\uFFFC", style: st&^(mono|sup|sub) | glyph, href: href, glyph: g}
 	}
 }
 
-// hasWords reports whether n holds words, rather than only a picture.
+// afterWord reports whether the open paragraph ends in a letter or a figure, which a mark put next to it would touch:
+// not white space, punctuation (a Chinese mark keeps its own room) or nothing.
+func (f *flow) afterWord() bool {
+	if f.space || f.para == nil || len(f.para.runs) == 0 {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(f.para.runs[len(f.para.runs)-1].text)
+	return unicode.IsLetter(last) || unicode.IsDigit(last)
+}
+
+// hasWords reports whether n holds words, a letter or a figure, rather than only a picture or signs (a footnote's ↩):
+// a link of words takes a mark.
 func hasWords(n *node) bool {
 	if n.Type == "text" {
-		return strings.TrimSpace(n.Value) != ""
+		return strings.IndexFunc(n.Value, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0
 	}
 	for _, ch := range n.Children {
 		if hasWords(ch) {
@@ -394,17 +446,32 @@ func (f *flow) node(n *node, st style, href string) {
 		return
 	}
 	f.flush()
+	// The anchors waiting for the container's first piece (its own id, an empty element's before this) go with the
+	// first block this one makes, or wait on when it makes none.
+	waiting, first := f.tmpl.ids, len(f.out)
+	if f.tmpl.anchor != "" {
+		waiting = append(waiting, f.tmpl.anchor)
+	}
+	f.tmpl.anchor, f.tmpl.ids = "", nil
+	defer func() {
+		if len(f.out) > first {
+			f.out[first].ids = append(f.out[first].ids, waiting...)
+		} else {
+			f.tmpl.ids = append(waiting, f.tmpl.ids...)
+		}
+	}()
 	unit := n.prop("dataReaderUnit")
 	if unit == "" {
 		unit = f.tmpl.unit
 	}
 	id := n.prop("id")
 	sub := func(t block) {
-		t.unit, t.anchor = unit, id
+		t.unit, t.anchor, t.ids = unit, id, nil // the ids waiting in f stay there, as its anchor does
 		g := &flow{b: f.b, tmpl: t}
 		g.nodes(n.Children, 0, "")
 		g.flush()
 		f.out = append(f.out, g.out...)
+		f.left(g)
 	}
 	switch tag {
 	case "p":
@@ -471,11 +538,7 @@ var creditLine = regexp.MustCompile(`(?i)^(?:(?:photo|photos|photograph|photogra
 
 // isCredit reports whether a caption's words are a credit line (creditLine), short as one is.
 func isCredit(runs []run) bool {
-	var sb strings.Builder
-	for _, r := range runs {
-		sb.WriteString(r.text)
-	}
-	text := strings.TrimSpace(sb.String())
+	text := strings.TrimSpace(wordsOf(runs))
 	return text != "" && utf8.RuneCountInString(text) <= 200 && creditLine.MatchString(text)
 }
 
@@ -486,9 +549,7 @@ func captionOf(bs []*block) string {
 	var sb strings.Builder
 	for _, b := range bs {
 		if b.kind == Caption {
-			for _, r := range b.runs {
-				sb.WriteString(r.text)
-			}
+			sb.WriteString(wordsOf(b.runs))
 		}
 	}
 	return strings.TrimSpace(sb.String())
@@ -507,12 +568,29 @@ func captionPictures(bs []*block, caption string) {
 func (f *flow) child(n *node, unit string) []*block {
 	g := &flow{b: f.b, tmpl: block{kind: Paragraph, unit: unit}}
 	g.nodes(n.Children, 0, "")
-	return g.done()
+	out := g.done()
+	f.left(g)
+	return out
+}
+
+// left takes the anchors a container's flow g was left with, no piece of it after them (an empty paragraph's, one
+// that holds only an empty anchor): they wait in f for the block that comes next.
+func (f *flow) left(g *flow) {
+	f.tmpl.ids = append(f.tmpl.ids, g.tmpl.ids...)
+	if g.tmpl.anchor != "" {
+		f.tmpl.ids = append(f.tmpl.ids, g.tmpl.anchor)
+	}
 }
 
 func (f *flow) inline(n *node, st style, href string) {
+	if id := n.prop("id"); id != "" && n.Tag != "img" {
+		f.id(id)
+	}
 	switch n.Tag {
 	case "br":
+		if f.mark != nil {
+			href = "" // a break a link opens with is no word of it: it goes before the link's mark
+		}
 		f.add(run{text: "\n", style: st, href: href})
 		f.space = true
 		return
@@ -521,6 +599,13 @@ func (f *flow) inline(n *node, st style, href string) {
 	case "img":
 		f.flush()
 		pic := f.b.picture(n, f.tmpl.unit)
+		// Its own id is a place #links go to; nothing before it in the block, it is the first piece and takes the
+		// anchors waiting for one.
+		pic.anchor, pic.ids = n.prop("id"), f.tmpl.ids
+		if f.tmpl.anchor != "" {
+			pic.ids = append(pic.ids, f.tmpl.anchor)
+		}
+		f.tmpl.anchor, f.tmpl.ids = "", nil
 		// The picture stands on a line of the paragraph around it, as an
 		// inline image does: the paragraph's margins, and under the picture
 		// the line's room below its baseline.
@@ -542,11 +627,13 @@ func (f *flow) inline(n *node, st style, href string) {
 	case "code", "kbd", "samp", "tt":
 		st |= mono
 	case "a":
-		if h := link(n.prop("href")); h != "" {
+		if h := link(n.prop("href")); h != "" && hasWords(n) {
+			f.markLink(h, st)
+			f.nodes(n.Children, st, h)
+			f.mark = nil // words the flow does not read as text (an svg's) take no mark
+			return
+		} else if h != "" {
 			href = h
-			if hasWords(n) {
-				f.mark(h, st)
-			}
 		}
 	}
 	f.nodes(n.Children, st, href)
@@ -716,9 +803,7 @@ func headRows(rows [][]*cell) int {
 func cellText(cl *cell) string {
 	var b strings.Builder
 	walkBlocks(cl.blocks, func(bl *block) {
-		for _, rn := range bl.runs {
-			b.WriteString(rn.text)
-		}
+		b.WriteString(wordsOf(bl.runs))
 	})
 	return b.String()
 }
@@ -760,7 +845,7 @@ func parseHTML(s string) []*node {
 	names := map[string]string{"id": "id", "href": "href", "src": "src", "alt": "alt", "title": "title",
 		"width": "width", "height": "height", "colspan": "colSpan", "rowspan": "rowSpan", "start": "start",
 		"data-reader-unit": "dataReaderUnit", "data-callout": "dataCallout", "class": "className",
-		"data-reader-film": "dataReaderFilm"}
+		"data-reader-film": "dataReaderFilm", "data-reader-figure": "dataReaderFigure"}
 	var conv func(h *html.Node) *node
 	conv = func(h *html.Node) *node {
 		n := &node{}

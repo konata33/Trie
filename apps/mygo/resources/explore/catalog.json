@@ -310,16 +310,6 @@
     "section": "英文设计工程师、前端 / UI 工程师与界面设计师"
   },
   {
-    "id": "thetype-com",
-    "name": "The Type",
-    "kind": "blog",
-    "homeURL": "https://www.thetype.com",
-    "host": "thetype.com",
-    "feedURL": "https://www.thetype.com/feed/",
-    "intro": "中文字体与排印的专业写作（字体史、地图设计中的文字等）",
-    "section": "设计写作 / Newsletter"
-  },
-  {
     "id": "blog-justfont-com",
     "name": "justfont blog",
     "kind": "blog",
@@ -630,7 +620,16 @@
     "section": "设计灵感画廊（有可用 RSS）",
     "kinds": [
       {
-        "kind": "motion"
+        "kind": "motion",
+        "feed": "https://tympanus.net/codrops/category/tutorials/"
+      },
+      {
+        "kind": "motion",
+        "feed": "https://tympanus.net/codrops/category/playground/"
+      },
+      {
+        "kind": "motion",
+        "feed": "https://tympanus.net/codrops/tag/case-study/"
       }
     ]
   },

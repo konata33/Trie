@@ -11,7 +11,7 @@
   <p>English · <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
-Trie is an open-source RSS reader for the Mac, built for design. It ships with hand-picked design blogs and galleries, shows articles and work in full, and turns any web page into material an agent can build from.
+Trie is an open-source RSS reader for the Mac, built for design. It ships with hand-picked design blogs and galleries, shows articles and work in full, and hands your favorites to your coding agent to build from.
 
 ![Trie's Home page: today's gallery pick across the top, with articles left halfway below](docs/images/home-en.jpg)
 
@@ -41,11 +41,22 @@ Just the text, with code, tables and images intact. Adjustable size and width, w
 
 ![The reader: an article with a section heading and highlighted code](docs/images/reader-en.jpg)
 
-### Capture
+### Agents
 
-Save the work or article you are looking at: its text, original images, films and palette, or a featured site in full with its fonts, with a brief an agent can work from. Trie never calls an AI itself.
+Connect your coding agent once, and it uses your favorites in full: text, original images, film stills and palettes. Trie prepares each favorite when your agent asks for it and keeps no copy, so leave Trie open while you work. Trie never calls an AI itself.
 
-![Captures: six web pages saved in full](docs/images/capture-en.jpg)
+Claude Code and Codex connect in one click from Settings › Integrations. For other MCP clients, add Trie as a server:
+
+```json
+{
+  "mcpServers": {
+    "trie": {
+      "command": "/Applications/Trie.app/Contents/MacOS/Trie",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
 ## Install
 
@@ -62,9 +73,9 @@ The app is built to `apps/mygo/build/darwin-arm64/Trie.app`. Move it to Applicat
 ## Privacy
 
 - All data stays on your Mac, in `~/Library/Application Support/Trie`. No account, no analytics.
-- Network access is limited to feeds, articles, images and captures, and to public addresses only.
+- Network access is limited to feeds, articles and images, and to public addresses only.
 - Explore loads a digest from Trie's website, refreshed every three hours, and falls back to the sites themselves.
-- The reader renders extracted text only and never runs page scripts. Captures and site previews load pages in a hidden window.
+- The reader renders extracted text only and never runs page scripts.
 
 ## Project status
 

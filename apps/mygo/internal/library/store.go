@@ -29,10 +29,16 @@ type Store struct {
 	mu   sync.Mutex
 	db   *sql.DB
 	conn *sql.Conn // the one connection, so BEGIN and COMMIT reach the same session
+	// works is whether each read kept is a gallery's work, as Works told it, until the read changes.
+	works map[string]bool
 }
 
 var bg = context.Background()
 
+// schema is the tables earlier versions wrote. clips holds the passages they
+// kept: the table stays for libraries that already have clips, and nothing
+// reads or adds one; a clip only follows its article when the article moves
+// (mergeMoved), since it names the article.
 const schema = `
         CREATE TABLE IF NOT EXISTS metadata (
           singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
@@ -201,7 +207,8 @@ func (s *Store) refreshPreview(id string) error {
 	row, err := s.get(`SELECT json_extract(a.data, '$.title') AS title, json_extract(a.data, '$.url') AS url,
       CASE WHEN json_extract(c.data, '$.status') = 'ready' THEN json_extract(c.data, '$.html') END AS content,
       CASE WHEN json_extract(c.data, '$.status') = 'ready' THEN json_extract(c.data, '$.work') END AS work,
-      json_extract(f.data, '$.html') AS feed, json_extract(f.data, '$.kind') AS kind, json_extract(f.data, '$.baseURL') AS baseURL
+      json_extract(f.data, '$.html') AS feed, json_extract(f.data, '$.kind') AS kind, json_extract(f.data, '$.baseURL') AS baseURL,
+      json_extract(a.data, '$.image') AS image
       FROM articles a LEFT JOIN article_content c ON c.articleID = a.id LEFT JOIN article_feed_content f ON f.articleID = a.id WHERE a.id = ?`, id)
 	if err != nil {
 		return err
@@ -215,7 +222,9 @@ func (s *Store) refreshPreview(id string) error {
 	if !ok {
 		html, ok = row[4].(string)
 	}
-	if !ok {
+	// A picture the feed attaches stands for a post whose body has none, or that has no body.
+	attached, _ := row[7].(string)
+	if !ok && attached == "" {
 		return drop()
 	}
 	base, ok := row[6].(string)
@@ -243,6 +252,9 @@ func (s *Store) refreshPreview(id string) error {
 		}
 	}
 	p := articlePreview(html, title, base, !fromContent && row[5] == "summary", work)
+	if attached != "" && len(p.Sources) == 0 {
+		p.Sources, p.HasImage, p.Gallery = []string{attached}, true, 1
+	}
 	data, err := s.rewrite("article_previews", "articleID", id, struct {
 		storedPreview
 		Version int `json:"version"`
@@ -301,6 +313,47 @@ func (s *Store) Picture(id string, index int) (string, error) {
 	return src, nil
 }
 
+// Works tells, of the articles ids the library keeps a read of, whether each was read as a gallery's work: its work
+// passes the check Content keeps it by (isGalleryWork). One it keeps no read of is left out. A work's read holds its
+// pictures, so what it tells of each is kept until the read changes (SaveContent, mergeMoved).
+func (s *Store) Works(ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ask []any
+	for _, id := range ids {
+		if work, ok := s.works[id]; ok {
+			out[id] = work
+		} else {
+			ask = append(ask, id)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	rows, err := s.all("SELECT articleID, CASE WHEN json_type(data, '$.work') = 'object' THEN json_extract(data, '$.work') END "+
+		"FROM article_content WHERE articleID IN (?"+strings.Repeat(", ?", len(ask)-1)+")", ask...)
+	if err != nil {
+		return nil, err
+	}
+	if s.works == nil {
+		s.works = map[string]bool{}
+	}
+	for _, r := range rows {
+		id, ok := r[0].(string)
+		if !ok {
+			continue
+		}
+		work := false
+		if text, isText := r[1].(string); isText {
+			v, err := parseJSON(text)
+			work = err == nil && isGalleryWork(v)
+		}
+		out[id], s.works[id] = work, work
+	}
+	return out, nil
+}
+
 // Library is the whole library.
 func (s *Store) Library() (LibraryState, error) {
 	s.mu.Lock()
@@ -317,7 +370,7 @@ func (s *Store) library() (LibraryState, error) {
 	if meta == nil {
 		return LibraryState{}, errors.New("Missing library metadata")
 	}
-	state := LibraryState{Version: 1, Sources: []Source{}, Articles: []Article{}, ReviewItems: []ReviewItem{}, Clips: []Clip{}}
+	state := LibraryState{Version: 1, Sources: []Source{}, Articles: []Article{}, ReviewItems: []ReviewItem{}}
 	rows, err := s.all(`SELECT s.data, s.displayName, s.subscribed, f.feedURL, f.fetchedAt, f.error, f.entryCount
       FROM sources s LEFT JOIN source_feeds f ON f.sourceID = s.id ORDER BY s.rowid`)
 	if err != nil {
@@ -418,15 +471,6 @@ func (s *Store) library() (LibraryState, error) {
 		}
 		state.ReviewItems = append(state.ReviewItems, review)
 	}
-	if rows, err = s.all("SELECT articleID, data FROM clips"); err != nil {
-		return LibraryState{}, err
-	}
-	for _, row := range rows {
-		if clip := clipJSON(row[1], row[0]); clip != nil {
-			state.Clips = append(state.Clips, *clip)
-		}
-	}
-	slices.SortStableFunc(state.Clips, func(a, b Clip) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	if state.AsOf = f.str(meta[1]); f.err == nil {
 		state.Revision = f.count(meta[0])
 	}
@@ -507,21 +551,6 @@ func checkAction(action LibraryAction) error {
 		return id(a.ID)
 	case SetSubscription:
 		return id(a.ID)
-	case AddClip:
-		return checkClip(a.Clip)
-	case UpdateClipNote:
-		if !clipID(a.ID) {
-			return errors.New(locales.ErrorInvalidClipID())
-		}
-		if web.JSLen(a.Note) > 4000 {
-			return errors.New(locales.ErrorNoteTooLong())
-		}
-		return nil
-	case DeleteClip:
-		if !clipID(a.ID) {
-			return errors.New(locales.ErrorInvalidClipID())
-		}
-		return nil
 	case Keep:
 		// Both the article's ID and its address are addresses, as a feed's are.
 		for _, u := range []string{a.Article.ID, a.Article.URL} {
@@ -551,11 +580,12 @@ func unique(ids []string) bool {
 func (s *Store) apply(action LibraryAction) error {
 	switch a := action.(type) {
 	case ToggleFavorite:
-		if err := s.articleExists(a.ID); err != nil {
+		id, err := s.current(a.ID)
+		if err != nil {
 			return err
 		}
 		// SET reads the old row, so the time is stamped only on the way in and cleared on the way out.
-		return s.exec("UPDATE articles SET favorite = 1 - favorite, favoritedAt = CASE favorite WHEN 0 THEN ? ELSE NULL END WHERE id = ?", web.Now(), a.ID)
+		return s.exec("UPDATE articles SET favorite = 1 - favorite, favoritedAt = CASE favorite WHEN 0 THEN ? ELSE NULL END WHERE id = ?", web.Now(), id)
 	case SetFavorites:
 		ids := make([]string, len(a.Items))
 		for i, item := range a.Items {
@@ -564,40 +594,47 @@ func (s *Store) apply(action LibraryAction) error {
 		if len(ids) == 0 || len(ids) > 5000 || !unique(ids) {
 			return errors.New("Favourites batch requires 1 to 5000 unique article IDs")
 		}
-		for _, item := range a.Items {
-			if err := s.articleExists(item.ID); err != nil {
+		at := make([]string, len(a.Items))
+		for i, item := range a.Items {
+			id, err := s.current(item.ID)
+			if err != nil {
 				return err
 			}
+			at[i] = id
 			if item.FavoritedAt != nil && !dateOK(*item.FavoritedAt) {
 				return errors.New("Invalid favourite time")
 			}
 		}
-		for _, item := range a.Items {
-			favorite, at := 0, (*string)(nil)
+		for i, item := range a.Items {
+			favorite, when := 0, (*string)(nil)
 			if item.FavoritedAt != nil {
 				ms, _ := web.JSDateParse(*item.FavoritedAt)
-				favorite, at = 1, ptr(web.ISOTime(ms))
+				favorite, when = 1, ptr(web.ISOTime(ms))
 			}
-			if err := s.exec("UPDATE articles SET favorite = ?, favoritedAt = ? WHERE id = ?", favorite, at, item.ID); err != nil {
+			if err := s.exec("UPDATE articles SET favorite = ?, favoritedAt = ? WHERE id = ?", favorite, when, at[i]); err != nil {
 				return err
 			}
 		}
 		return nil
 	case MarkRead:
-		if err := s.articleExists(a.ID); err != nil {
+		id, err := s.current(a.ID)
+		if err != nil {
 			return err
 		}
-		return s.exec("UPDATE articles SET read = ? WHERE id = ?", a.Read, a.ID)
+		return s.exec("UPDATE articles SET read = ? WHERE id = ?", a.Read, id)
 	case SetReadBatch:
 		if len(a.IDs) > 5000 || !unique(a.IDs) {
 			return errors.New("Batch requires at most 5000 unique article IDs")
 		}
-		for _, id := range a.IDs {
-			if err := s.articleExists(id); err != nil {
+		at := make([]string, len(a.IDs))
+		for i, id := range a.IDs {
+			cur, err := s.current(id)
+			if err != nil {
 				return err
 			}
+			at[i] = cur
 		}
-		for _, id := range a.IDs {
+		for _, id := range at {
 			if err := s.exec("UPDATE articles SET read = ? WHERE id = ?", a.Read, id); err != nil {
 				return err
 			}
@@ -619,69 +656,6 @@ func (s *Store) apply(action LibraryAction) error {
 		return s.exec("UPDATE sources SET subscribed = ? WHERE id = ?", a.Subscribed, a.ID)
 	case Keep:
 		return s.keep(a)
-	case AddClip:
-		input := a.Clip
-		row, err := s.get("SELECT a.data, s.displayName FROM articles a JOIN sources s ON s.id = a.sourceID WHERE a.id = ?", input.ArticleID)
-		if err != nil {
-			return err
-		}
-		if row == nil {
-			return errors.New("Unknown article ID")
-		}
-		exists, err := s.get("SELECT 1 FROM clips WHERE id = ?", input.ID)
-		if err != nil {
-			return err
-		}
-		if exists != nil {
-			return errors.New("Clip already exists")
-		}
-		article, err := articleJSON(row[0])
-		if err != nil {
-			return err
-		}
-		var f fields
-		at := web.Now()
-		clip := Clip{ID: input.ID, ArticleID: input.ArticleID, Text: input.Text, Note: input.Note, UnitID: input.UnitID,
-			ContentRevision: input.ContentRevision, CreatedAt: input.CreatedAt, UpdatedAt: at, Pictures: input.Pictures,
-			Citation: Citation{Title: article.Title, URL: article.URL, SourceName: f.str(row[1]), Authors: article.Authors, PublishedAt: article.PublishedAt}}
-		if clip.CreatedAt == "" {
-			clip.CreatedAt = at
-		}
-		if f.err != nil {
-			return f.err
-		}
-		data, err := stringify(clip)
-		if err != nil {
-			return err
-		}
-		return s.exec("INSERT INTO clips(id, articleID, data) VALUES (?, ?, ?)", clip.ID, clip.ArticleID, data)
-	case UpdateClipNote:
-		row, err := s.get("SELECT articleID, data FROM clips WHERE id = ?", a.ID)
-		if err != nil {
-			return err
-		}
-		var clip *Clip
-		if row != nil {
-			clip = clipJSON(row[1], row[0])
-		}
-		if clip == nil {
-			return errors.New("Unknown clip ID")
-		}
-		if web.JSLen(a.Note) > 4000 {
-			return errors.New("Clip note must contain at most 4000 characters")
-		}
-		// The stored clip with its note and time replaced, with any field this
-		// package does not know kept.
-		return s.exec("UPDATE clips SET data = json_set(?, '$.note', ?, '$.updatedAt', ?) WHERE id = ?", row[1], a.Note, web.Now(), clip.ID)
-	case DeleteClip:
-		result, err := s.conn.ExecContext(bg, "DELETE FROM clips WHERE id = ?", a.ID)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return errors.New("Unknown clip ID")
-		}
-		return nil
 	}
 	return errors.New("Unsupported library action")
 }
@@ -745,6 +719,55 @@ func (s *Store) articleExists(id string) error {
 	return err
 }
 
+// current is the article that stands for id now: id itself, the one a post moved to, which keeps id as an alias
+// (mergeMoved), or the one kept by another spelling of id's address (with or without www., a slash: web.URLKey), as a
+// post opened from Explore may be; so a page still open on it goes on keeping, reading and placing it. An unknown id
+// is an error.
+func (s *Store) current(id string) (string, error) {
+	row, err := s.get("SELECT 1 FROM articles WHERE id = ?", id)
+	if err != nil || row != nil {
+		return id, err
+	}
+	row, err = s.get("SELECT a.id FROM articles a, json_each(a.data, '$.aliases') e WHERE e.value = ? ORDER BY a.id LIMIT 1", id)
+	if err != nil {
+		return "", err
+	}
+	var f fields
+	if row != nil {
+		moved := f.str(row[0])
+		return moved, f.err
+	}
+	// ponytail: a scan of every article, only for an id the library does not hold as written.
+	if key, err := web.URLKey(id); err == nil {
+		rows, err := s.all("SELECT id, json_extract(data, '$.url'), json_extract(data, '$.aliases') FROM articles ORDER BY id")
+		if err != nil {
+			return "", err
+		}
+		for _, r := range rows {
+			at, _ := r[0].(string)
+			url, _ := r[1].(string)
+			var aliases []string
+			if text, ok := r[2].(string); ok {
+				_ = json.Unmarshal([]byte(text), &aliases)
+			}
+			for _, u := range append([]string{at, url}, aliases...) {
+				if k, err := web.URLKey(u); err == nil && k == key && at != "" {
+					return at, nil
+				}
+			}
+		}
+	}
+	return "", errors.New("Unknown article ID")
+}
+
+// Current is the ID the library keeps article id by now (current): id, the article a post moved into, or the one of
+// another spelling of its address.
+func (s *Store) Current(id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current(id)
+}
+
 func (s *Store) sourceExists(id string) error {
 	row, err := s.get("SELECT 1 FROM sources WHERE id = ?", id)
 	if err == nil && row == nil {
@@ -753,37 +776,37 @@ func (s *Store) sourceExists(id string) error {
 	return err
 }
 
-// Clips are the named clips, in the order asked.
-func (s *Store) Clips(ids []string) ([]Clip, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state, err := s.library()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Clip, 0, len(ids))
-	for _, id := range ids {
-		i := slices.IndexFunc(state.Clips, func(c Clip) bool { return c.ID == id })
-		if i < 0 {
-			return nil, errors.New("Unknown clip ID")
-		}
-		out = append(out, state.Clips[i])
-	}
-	return out, nil
-}
-
 // SaveReadingPosition keeps where the reader is in an article. It does not
 // change the library's revision.
 func (s *Store) SaveReadingPosition(p ReadingPositionInput) error {
+	return s.SaveReadingPositionAt(p, web.Now())
+}
+
+// SaveReadingPositionAt is SaveReadingPosition dated at, the time the reader asked for it: saves queued one after
+// another carry the order they were asked in, whenever each is written.
+func (s *Store) SaveReadingPositionAt(p ReadingPositionInput, at string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := checkPosition(p); err != nil {
 		return err
 	}
-	if err := s.articleExists(p.ArticleID); err != nil {
+	id, err := s.current(p.ArticleID)
+	if err != nil {
 		return err
 	}
-	data, err := s.rewrite("article_reading_positions", "articleID", p.ArticleID, ReadingPosition{p, web.Now()})
+	p.ArticleID = id
+	// One asked for before the place kept is older news, written late (a queue cut short by quitting): it stays out.
+	// A damaged row has no time, and is written over.
+	row, err := s.get("SELECT CASE WHEN json_valid(data) THEN json_extract(data, '$.updatedAt') END FROM article_reading_positions WHERE articleID = ?", id)
+	if err != nil {
+		return err
+	}
+	if row != nil {
+		if kept, _ := row[0].(string); kept > at {
+			return nil
+		}
+	}
+	data, err := s.rewrite("article_reading_positions", "articleID", p.ArticleID, ReadingPosition{p, at})
 	if err != nil {
 		return err
 	}
@@ -882,6 +905,12 @@ func (s *Store) content(id string) (*ArticleContent, error) {
 	if v, ok := value("feedVersion").(string); ok {
 		c.FeedVersion = &v
 	}
+	if v, ok := value("triedFeedVersion").(string); ok {
+		c.TriedFeedVersion = &v
+	}
+	if v, ok := value("byline").(string); ok {
+		c.Byline = v
+	}
 	return c, f.err
 }
 
@@ -909,6 +938,58 @@ func rawObject(value any) (map[string]json.RawMessage, error) {
 func (s *Store) SaveContent(content ArticleContent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveContent(content)
+}
+
+// SaveFirstContent saves content as its article's read only while the library keeps none, looked at and written in
+// one step, and tells whether it did: a body brought in as a post is first kept does not replace one read meanwhile.
+func (s *Store) SaveFirstContent(content ArticleContent) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now, err := s.content(content.ArticleID); err != nil || now != nil {
+		return false, err
+	}
+	return true, s.saveContent(content)
+}
+
+// SaveContentOver is SaveContent for a read made to replace kept, the body cached when it began: it saves content only
+// while kept is still the cached read (fetched at the same time, from the same kind of source, its work's pictures as
+// they were: none fetched late meanwhile), looked at and written in one step, and tells whether it did.
+func (s *Store) SaveContentOver(content, kept ArticleContent) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now, err := s.keptStill(kept); now == nil || !bytes.Equal(now.Work, kept.Work) {
+		return false, err
+	}
+	return true, s.saveContent(content)
+}
+
+// TriedFeed notes on kept, while it is still the cached read and version is still the body the article's feed
+// carries, the version of the feed's body a read tried and did not keep (ArticleContent.TriedFeedVersion); a read of
+// an older version that ends later leaves the note of a newer one. Only the note is written.
+func (s *Store) TriedFeed(kept ArticleContent, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now, err := s.keptStill(kept); now == nil {
+		return err
+	}
+	if feed, err := s.feedContent(kept.ArticleID); feed == nil || feed.Version != version {
+		return err
+	}
+	return s.exec("UPDATE article_content SET data = json_set(data, '$.triedFeedVersion', ?) WHERE articleID = ?", version, kept.ArticleID)
+}
+
+// keptStill is the read cached for kept's article while it is kept's read (fetched at the same time, from the same kind
+// of source); nil when another read replaced it.
+func (s *Store) keptStill(kept ArticleContent) (*ArticleContent, error) {
+	now, err := s.content(kept.ArticleID)
+	if err != nil || now == nil || now.FetchedAt != kept.FetchedAt || now.SourceKind != kept.SourceKind {
+		return nil, err
+	}
+	return now, nil
+}
+
+func (s *Store) saveContent(content ArticleContent) error {
 	if err := s.articleExists(content.ArticleID); err != nil {
 		return err
 	}
@@ -925,6 +1006,7 @@ func (s *Store) SaveContent(content ArticleContent) error {
 	if len(data) > 64*1024*1024 {
 		return errors.New("Article cache size limit exceeded")
 	}
+	delete(s.works, content.ArticleID)
 	if err := s.exec(`INSERT INTO article_content(articleID, data) VALUES (?, ?)
       ON CONFLICT(articleID) DO UPDATE SET data = excluded.data`, content.ArticleID, data); err != nil {
 		return err
@@ -1063,13 +1145,22 @@ func (s *Store) ImportFeed(sourceID string, feed ParsedFeed, resubscribe bool, i
 			return err
 		}
 		fetched, fetchedOK := web.JSDateParse(feed.FetchedAt)
+		moves, reused, err := movesIn(before, sourceID, feed.Articles, known)
+		if err != nil {
+			return err
+		}
 		given := map[string]ArticleSnapshot{} // the articles the feed gives now, by id
-		for _, entry := range feed.Articles {
+		ids := make([]string, len(feed.Articles))
+		wrote := map[string]bool{} // the articles this read wrote the feed's body of
+		for i, entry := range feed.Articles {
 			entryKey, err := web.URLKey(entry.URL)
 			if err != nil {
 				return err
 			}
 			old, isOld := known[entryKey]
+			if reused[entryKey] {
+				old, isOld = ArticleSnapshot{}, false // an address a moved post left, another post's now
+			}
 			id := entry.ID
 			if isOld && old.ID != "" {
 				id = old.ID
@@ -1078,18 +1169,42 @@ func (s *Store) ImportFeed(sourceID string, feed ParsedFeed, resubscribe bool, i
 			if err != nil {
 				return err
 			}
-			aliases := append(slices.Clone(old.Aliases), entry.Aliases...)
+			// An address another post took (reused) is no longer this one's.
+			aliases := slices.DeleteFunc(append(slices.Clone(old.Aliases), entry.Aliases...), func(u string) bool {
+				k, err := web.URLKey(u)
+				return err == nil && reused[k]
+			})
 			if entryKey != idKey {
 				aliases = append(aliases, entry.URL)
 			}
-			aliases = dedupe(aliases)
 			owns := !isOld || old.SourceID == sourceID
-			article := ArticleSnapshot{ID: id, URL: or(old.URL, entry.URL), SourceID: or(old.SourceID, sourceID), Title: entry.Title,
-				Authors: entry.Authors, PublishedAt: orPtr(entry.PublishedAt, old.PublishedAt), ModifiedAt: orPtr(entry.ModifiedAt, old.ModifiedAt),
-				Aliases: aliases, BodyStatus: "not_extracted", VerificationLabel: "来自 RSS/Atom 订阅", Kinds: old.Kinds}
+			// What the entry leaves out stays as it was (base): for one of this feed's own posts moved here, as the post
+			// was, whatever feed brought the address in first; the entry is the post's own.
+			base, src := old, or(old.SourceID, sourceID)
+			m, moved := moves[i]
+			ownMove := moved && m.SourceID == sourceID
+			if ownMove {
+				base, src, owns = m.ArticleSnapshot, sourceID, true
+			}
+			// The post's own feed gives its address as the site writes it now (with or without www., a slash); the
+			// address kept before stays known as an alias. An entry known by an address the post moved from, a feed
+			// slow to follow, leaves it where it is now.
+			url := or(old.URL, entry.URL)
+			if owns && entry.URL != "" && unanchored(entry.URL) != unanchored(url) {
+				if key, err := web.URLKey(url); err == nil && key == entryKey {
+					url, aliases = entry.URL, append(aliases, url)
+				}
+			}
+			aliases = dedupe(aliases)
+			article := ArticleSnapshot{ID: id, URL: url, SourceID: src, Title: entry.Title,
+				Authors: entry.Authors, PublishedAt: orPtr(entry.PublishedAt, base.PublishedAt), ModifiedAt: orPtr(entry.ModifiedAt, base.ModifiedAt),
+				Aliases: aliases, BodyStatus: "not_extracted", VerificationLabel: "来自 RSS/Atom 订阅", Kinds: base.Kinds, Image: base.Image}
+			if owns && entry.Image.Set {
+				article.Image = entry.Image.Value
+			}
 			if len(entry.Authors) == 0 {
-				article.Authors = old.Authors
-				if !isOld {
+				article.Authors = base.Authors
+				if article.Authors == nil {
 					article.Authors = []string{}
 				}
 			}
@@ -1122,10 +1237,17 @@ func (s *Store) ImportFeed(sourceID string, feed ParsedFeed, resubscribe bool, i
 			if err != nil {
 				return err
 			}
-			oldBody, err := s.feedContent(id)
+			// The body the entry's is weighed against: the post's own as its feed gave it, for one moved here.
+			bodyOf := id
+			if ownMove {
+				bodyOf = m.ID
+			}
+			oldBody, err := s.feedContent(bodyOf)
 			if err != nil {
 				return err
 			}
+			// A new attached picture shows in the lists at once (refreshPreview), as a new body does.
+			pictured := !samePtr(old.Image, article.Image)
 			if body := entry.FeedBody; owns && body != nil && !(oldBody != nil && oldBody.Kind == "body" && body.Kind == "summary") {
 				changed := oldBody == nil || oldBody.Version != body.Version
 				if linked != nil && changed {
@@ -1136,18 +1258,24 @@ func (s *Store) ImportFeed(sourceID string, feed ParsedFeed, resubscribe bool, i
 					err = s.exec("INSERT INTO article_feed_content VALUES(?,?) ON CONFLICT(articleID) DO UPDATE SET data=excluded.data", id, data)
 				}
 				if err == nil && changed {
-					err = s.refreshPreview(id)
+					err, pictured = s.refreshPreview(id), false
 				}
 				if err != nil {
+					return err
+				}
+				wrote[id] = true
+			}
+			if pictured {
+				if err := s.refreshPreview(id); err != nil {
 					return err
 				}
 			}
 			if err := remember(article, append([]string{id, article.URL}, aliases...)...); err != nil {
 				return err
 			}
-			given[id] = article
+			given[id], ids[i] = article, id
 		}
-		moved, err := s.mergeMoved(before, sourceID, given)
+		moved, err := s.mergeMoved(before, sourceID, moves, ids, given, wrote)
 		if err != nil {
 			return err
 		}
@@ -1167,41 +1295,137 @@ func (s *Store) ImportFeed(sourceID string, feed ParsedFeed, resubscribe bool, i
 	return SubscriptionResult{Library: state, SourceID: sourceID, ImportedCount: len(imported), UpdatedCount: len(updated)}, err
 }
 
-// mergeMoved makes one article of a post its site moved to another address:
-// the feed gives it as a new entry, and the article kept at its old address
-// is no longer in the feed. Both are sourceID's, with the same title and the
-// same time of publishing to the second (a post given again under another
-// title, or two talks of one name, stay apart). The one the feed gives now
-// stays, at its address; it takes the old one's favourite, its place unless
-// its own is newer, and its clips, and keeps the old address as an alias;
-// the old one goes. It returns the ids that took one in.
-func (s *Store) mergeMoved(before LibraryState, sourceID string, given map[string]ArticleSnapshot) ([]string, error) {
-	sign := func(a ArticleSnapshot) string {
-		if a.SourceID != sourceID || a.Title == "" || a.PublishedAt == nil || *a.PublishedAt == "" {
-			return ""
-		}
-		return a.Title + "\x00" + *a.PublishedAt
+// signOf is how a moved post is known again: its title and the second it was published, whatever fraction a feed
+// writes; "" for one without either.
+func signOf(title string, published *string) string {
+	if title == "" || published == nil || *published == "" {
+		return ""
 	}
-	now := map[string][]string{} // ids given now, by signature
-	for id, a := range given {
-		if k := sign(a); k != "" {
-			now[k] = append(now[k], id)
+	if at, ok := web.JSDateParse(*published); ok {
+		return title + "\x00" + strconv.FormatInt(at-((at%1000)+1000)%1000, 10)
+	}
+	return title + "\x00" + *published
+}
+
+// movesIn finds, on the library as it was before a read of sourceID's feed (before, known by address), the posts it
+// lists that moved to another address in entries: the article kept at the old address, which the feed listed and no
+// longer gives, and an entry with the same title and second of publishing as the feed gives them now, at an address
+// neither this feed nor the post's own feed listed before (new, or brought in first by another feed), each the only
+// one of its side so. A post given again under another title, two talks of one name, an entry a feed listed already
+// (another post, however like the one gone) stay apart. moves is by entry index.
+//
+// It finds too the addresses a moved post left that another post took (reused, by address key): an entry known only
+// by an old address of an article whose own address the feed gives too, under another title or second.
+func movesIn(before LibraryState, sourceID string, entries []FeedEntry, known map[string]ArticleSnapshot) (moves map[int]Article, reused map[string]bool, err error) {
+	keys := make([]string, len(entries))
+	at := map[string]int{} // the first entry at an address, by its key
+	for i, e := range entries {
+		if keys[i], err = web.URLKey(e.URL); err != nil {
+			return nil, nil, err
+		}
+		if _, ok := at[keys[i]]; !ok {
+			at[keys[i]] = i
 		}
 	}
+	reused = map[string]bool{}
+	for i, e := range entries {
+		old, ok := known[keys[i]]
+		if !ok || old.ID == "" {
+			continue
+		}
+		own := false
+		for _, u := range []string{old.ID, old.URL} {
+			if k, err := web.URLKey(u); err == nil && k == keys[i] {
+				own = true
+			}
+		}
+		for _, u := range []string{old.ID, old.URL} {
+			k, err := web.URLKey(u)
+			if j, given := at[k]; !own && err == nil && given && j != i &&
+				signOf(e.Title, e.PublishedAt) != signOf(entries[j].Title, entries[j].PublishedAt) {
+				reused[keys[i]] = true
+			}
+		}
+	}
+	ids := make([]string, len(entries)) // each entry's article, as the read will take it
+	given := map[string]bool{}
+	for i, e := range entries {
+		ids[i] = e.ID
+		if old, ok := known[keys[i]]; ok && old.ID != "" && !reused[keys[i]] {
+			ids[i] = old.ID
+		}
+		given[ids[i]] = true
+	}
+	lists := func(a Article, source string) bool {
+		return a.SourceID == source || slices.Contains(a.SourceIDs, source)
+	}
+	kept := map[string]Article{}
+	gone := map[string][]Article{} // the articles the feed listed and no longer gives, by signature
+	for _, a := range before.Articles {
+		kept[a.ID] = a
+		if k := signOf(a.Title, a.PublishedAt); k != "" && !given[a.ID] && lists(a, sourceID) {
+			gone[k] = append(gone[k], a)
+		}
+	}
+	now := map[string][]int{} // the entries a gone post can have moved to, by signature
+	for i, e := range entries {
+		k := signOf(e.Title, e.PublishedAt)
+		if prev, had := kept[ids[i]]; k == "" || had && lists(prev, sourceID) ||
+			slices.ContainsFunc(now[k], func(j int) bool { return ids[j] == ids[i] }) {
+			continue
+		}
+		now[k] = append(now[k], i)
+	}
+	moves = map[int]Article{}
+	for k, olds := range gone {
+		is := now[k]
+		if len(olds) != 1 || len(is) != 1 {
+			continue
+		}
+		// An address the post's own feed lists already is another post of that feed's.
+		if dest, had := kept[ids[is[0]]]; had && lists(dest, olds[0].SourceID) {
+			continue
+		}
+		moves[is[0]] = olds[0]
+	}
+	return moves, reused, nil
+}
+
+// mergeMoved makes one article of each post that moved to another address (moves, by the index of the entry it moved
+// to; ids, each entry's article; movesIn). The one at the new address stays, its owner's: the feed the old one's was,
+// as that feed gives it, its body and attached picture too (this read's own when its feed is the one read, else as it
+// gave them last, or none). It takes the old one's favourite, its place unless its own is newer, its clips, its read
+// unless it has one of its own, its read mark (whole for an address new to the library, one marked unread staying so),
+// and the other feeds that list it, and keeps the old address as an alias; the old one goes. wrote is the articles
+// this read wrote the feed's body of. It returns the ids that took one in.
+func (s *Store) mergeMoved(before LibraryState, sourceID string, moves map[int]Article, ids []string, given map[string]ArticleSnapshot, wrote map[string]bool) ([]string, error) {
 	kept := map[string]Article{}
 	for _, a := range before.Articles {
 		kept[a.ID] = a
 	}
 	var merged []string
-	for _, old := range before.Articles {
-		ids := now[sign(old.ArticleSnapshot)]
-		if _, still := given[old.ID]; still || len(ids) != 1 || sign(old.ArticleSnapshot) == "" {
+	for i := range ids {
+		old, ok := moves[i]
+		id := ids[i]
+		if !ok || id == old.ID {
 			continue
 		}
-		id, to := ids[0], given[ids[0]]
+		to := given[id]
+		// Another feed read reports the owner's post moved: it stays as its owner's feed gave it.
+		cross := old.SourceID != to.SourceID
+		if cross {
+			to.SourceID, to.Title, to.Authors, to.PublishedAt, to.ModifiedAt, to.VerificationLabel =
+				old.SourceID, old.Title, old.Authors, old.PublishedAt, old.ModifiedAt, old.VerificationLabel
+			to.Image = old.Image
+		}
 		cur, had := kept[id]
 		if old.Favorite && !(had && cur.Favorite) {
 			if err := s.exec("UPDATE articles SET favorite=1, favoritedAt=? WHERE id=?", old.FavoritedAt, id); err != nil {
+				return nil, err
+			}
+		}
+		if !had || old.Read {
+			if err := s.exec("UPDATE articles SET read=? WHERE id=?", old.Read, id); err != nil {
 				return nil, err
 			}
 		}
@@ -1217,6 +1441,8 @@ func (s *Store) mergeMoved(before LibraryState, sourceID string, given map[strin
 				return nil, err
 			}
 		}
+		// The clips table stays for libraries that already have clips. A clip names its article, and the old one
+		// cannot go while one does: its clips go to the one that stays, citing its address.
 		err := s.exec("UPDATE clips SET data=json_set(data, '$.citation.url', ?) WHERE articleID=? AND json_type(data, '$.citation') = 'object'", to.URL, old.ID)
 		if err == nil {
 			err = s.exec("UPDATE clips SET articleID=?, data=json_set(data, '$.articleID', ?) WHERE articleID=?", id, id, old.ID)
@@ -1227,7 +1453,25 @@ func (s *Store) mergeMoved(before LibraryState, sourceID string, given map[strin
 		to.Aliases = dedupe(append(append(to.Aliases, old.ID, old.URL), old.Aliases...))
 		data, err := s.rewrite("articles", "id", id, to)
 		if err == nil {
-			err = s.exec("UPDATE articles SET data=? WHERE id=?", data, id)
+			err = s.exec("UPDATE articles SET sourceID=?, data=? WHERE id=?", to.SourceID, data, id)
+		}
+		delete(s.works, old.ID)
+		delete(s.works, id)
+		// The old one's read, which its place belongs to, goes to the one that stays when that one has none of its own.
+		if err == nil {
+			err = s.exec(`UPDATE article_content SET articleID=?, data=json_set(data, '$.articleID', ?)
+          WHERE articleID=? AND NOT EXISTS(SELECT 1 FROM article_content WHERE articleID=?)`, id, id, old.ID, id)
+		}
+		// The other feeds that list the old one list the one that stays.
+		if err == nil {
+			err = s.exec("INSERT OR IGNORE INTO article_sources(articleID, sourceID) SELECT ?, sourceID FROM article_sources WHERE articleID=?", id, old.ID)
+		}
+		// Its body is the one its own feed gave this read, else the one it gave last, or none.
+		if err == nil && !(old.SourceID == sourceID && wrote[id]) {
+			err = s.exec("DELETE FROM article_feed_content WHERE articleID=?", id)
+			if err == nil {
+				err = s.exec("UPDATE article_feed_content SET articleID=? WHERE articleID=?", id, old.ID)
+			}
 		}
 		for _, table := range []string{"article_content", "article_feed_content", "article_previews", "article_reading_positions", "article_sources"} {
 			if err == nil {
@@ -1236,6 +1480,9 @@ func (s *Store) mergeMoved(before LibraryState, sourceID string, given map[strin
 		}
 		if err == nil {
 			err = s.exec("DELETE FROM articles WHERE id=?", old.ID)
+		}
+		if err == nil {
+			err = s.refreshPreview(id)
 		}
 		if err != nil {
 			return nil, err
@@ -1264,6 +1511,9 @@ func orPtr(a, b *string) *string {
 }
 
 func samePtr(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
+
+// unanchored is an address without its fragment: a feed's #more is no new spelling of a post.
+func unanchored(url string) string { u, _, _ := strings.Cut(url, "#"); return u }
 
 func dedupe(list []string) []string {
 	out := []string{}

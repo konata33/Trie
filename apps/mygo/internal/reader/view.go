@@ -3,15 +3,13 @@ package reader
 import (
 	"cmp"
 	"fmt"
+	"image"
 	"maps"
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"trie/internal/locales"
 	"trie/internal/motion"
@@ -46,6 +44,13 @@ type Reader struct {
 	// OnRetry is 重试 under a picture that did not load; without it the
 	// button does not show.
 	OnRetry func()
+	// LinkMenu gives a link of the body to another page its context menu
+	// (the app's: 在浏览器打开, 复制链接), which shows while *open; links
+	// have none without it.
+	LinkMenu func(c *ui.Context, link ui.Element, href string, open *bool)
+	// SiteIcon is the icon kept of a site a link of the body goes to, by its host (LinkHosts), which the mark before
+	// the link's words shows; without it, or while none is kept, the mark is the web page mark.
+	SiteIcon func(host string) (image.Image, bool)
 
 	// Width is the column's width, Column when zero.
 	Width float32
@@ -101,13 +106,10 @@ type Reader struct {
 
 	Scroll ui.ScrollState
 
-	clips []*Clip
 	// A move the reader was sent on (the saved place, a heading, a link's
 	// target) rather than one it was scrolled on, and whether a build has
 	// seen where it went.
 	sending, landed bool
-	marks           []*Clip // the library's clips, found by their words (SetMarks)
-	markKey         string
 	restore         *Position
 	jump            string // the anchor a #link asked for
 	copied          string // the code whose button shows 已复制
@@ -126,6 +128,11 @@ type Reader struct {
 	top      float32 // where the body starts in the scrolled content
 	endGap   float32 // between the body and what follows it
 	selected []ui.SelectedText
+	sel      selState            // the selection as the reader paints it (selection.go)
+	bodyKeys bool                // the keys are in the body
+	bodyRef  ui.Handle           // the body, to tell whether the keys are in it
+	menus    map[uint64]*bool    // whether each link's context menu shows, by the link's ID
+	marks    map[string]keptMark // the sites' icons as their marks draw them, by host (siteMark)
 	row      int
 	// The top-level blocks' boxes and the hidden picture's box, as the frame
 	// before laid them out.
@@ -190,11 +197,12 @@ type para struct {
 	b   *block
 	sep string // the line breaks innerText gives it: "\n\n" for a p, "\n" for other blocks
 	row int    // a table cell's row, whose cells a tab separates; 0 for none
-	// Where the frame before laid it out, and how its text is set, to find
-	// the selection's place in it (SelectionBox).
+	// Where the frame before laid it out, and how its text is set, to flow
+	// it to a new width (flow.go).
 	box   ui.Rect
 	segs  []segment
 	font  ui.Font
+	shape ui.TextShape // its lines' alignment and breaking, to lay it out as the body does (selection.go)
 	color ui.Color
 }
 
@@ -247,6 +255,7 @@ func (r *Reader) View(c *ui.Context) {
 		r.sending = false
 	}
 	r.restoreNow(c)
+	r.followClick(c) // on the paragraphs the last build laid out
 	r.landed = r.sending && !r.Scroll.Scrolling()
 	r.hidden = ui.Rect{}
 	// A flow whose time is up ends before the body is built, so that this frame shows the words and the pictures
@@ -319,8 +328,10 @@ func (r *Reader) View(c *ui.Context) {
 					}
 				}
 				first, last = first*em, last*em
-				body := ui.Column(c.Key(r.gen)).Selectable().SelectionColor(theme.AccentSoft).CopyData(r.copyData).
-					Font(r.face().Family).FontSize(r.textSize()).LineHeight(r.face().LineHeight).TextColor(theme.Text)
+				// The reader paints the selection itself, under the words (selection.go): MyGo's draws in no colour.
+				body := ui.Column(c.Key(r.gen)).Selectable().SelectionColor(ui.Transparent).CopyData(r.copyData).
+					Font(r.face().Family).FontSize(r.textSize()).LineHeight(r.face().LineHeight).TextColor(theme.Text).
+					Draw(r.paintSelection).ObserveInput(r.observe).Bind(&r.bodyRef)
 				if r.fl != nil {
 					body.DrawOver(r.paintFlow) // the words on their way (flow.go)
 				}
@@ -353,6 +364,7 @@ func (r *Reader) View(c *ui.Context) {
 					r.children(c, bs[:at], true, tc, build)
 					// The insert is not the body's words: none of it is selected.
 					in := ui.Column(c.Key("insert")).Unselectable()
+					r.cutAt(in.LayoutBounds())
 					var top, bottom float32
 					in.Children(func() { top, bottom = r.Insert() })
 					above, below := float32(0), bottom
@@ -379,6 +391,8 @@ func (r *Reader) View(c *ui.Context) {
 				})
 				body.Margin(max(gap, first), 0, 0, 0)
 				r.selected = body.SelectedTexts()
+				r.bodyKeys = r.bodyRef.FocusWithin(c)
+				r.trackSelection(c, sc)
 				r.endGap = max(48, last)
 				if r.Below != nil {
 					r.Below()
@@ -415,7 +429,7 @@ func (r *Reader) View(c *ui.Context) {
 	r.exitInstant = r.Instant
 	if r.jump != "" {
 		if top, ok := r.anchors[r.jump]; ok && r.body.H > 0 {
-			r.Scroll.ScrollTo(0, max(0, r.bodyTop()+top-70), ui.Smooth)
+			r.Scroll.ScrollTo(0, max(0, r.bodyTop()+top-70), motion.Scroll)
 			r.sending, r.landed = true, false
 		}
 		r.jump = ""
@@ -440,7 +454,7 @@ func (r *Reader) bodyTop() float32 {
 func (r *Reader) reflow(c *ui.Context) {
 	now := c.Now()
 	if f := &r.flow; f.on && f.measured {
-		if end := f.at.Add(motion.ReflowOut); now.Before(end) {
+		if end := f.at.Add(motion.FadeOut); now.Before(end) {
 			c.After(end.Sub(now))
 		} else {
 			if f.shift != 0 {
@@ -626,9 +640,11 @@ func (r *Reader) HeadingView(c *ui.Context, id string) (ui.Element, bool) {
 	if headingStyles[max(2, min(6, b.level))].quiet {
 		color = theme.Text2
 	}
-	sp := spans(r.segments(b), f.Size)
+	segs := r.segments(b)
+	inkLinks(segs, color)
+	sp := spans(segs, f.Size)
 	return ui.RichText(c, sp...).Font(f.Family).FontSize(f.Size).LineHeight(f.LineHeight).
-		FontWeight(f.Weight).TextColor(color).DrawObjects(drawGlyphs(sp, color)), true
+		FontWeight(f.Weight).TextColor(color).DrawObjects(r.drawGlyphs(sp)).Label(wordsOf(b.runs)), true
 }
 
 // HeadingFont is how the body sets a heading of level (2 to 6, as the body
@@ -643,7 +659,7 @@ func (r *Reader) HeadingFont(level int) ui.Font {
 func (r *Reader) Jump(id string, smooth bool) {
 	if y, ok := r.AnchorY(id); ok && r.body.H > 0 {
 		if smooth {
-			r.Scroll.ScrollTo(0, max(0, y-70), ui.Smooth)
+			r.Scroll.ScrollTo(0, max(0, y-70), motion.Scroll)
 		} else {
 			r.Scroll.Y = max(0, min(r.Scroll.MaxY, y-70))
 		}
@@ -659,75 +675,18 @@ func (r *Reader) Sent() bool { return r.sending }
 
 // Headline is the article's title as the reader sets it (DESIGN.md
 // Headline), width wide, balanced, in the face of its own language: the
-// page it flies in from knows the title, not the body.
+// page it flies in from knows the title, not the body. It is one text, for
+// the title to fly in from the row it was opened from, its characters
+// moving (MyGo's Morph).
 func Headline(c *ui.Context, title string, width float32) ui.Element {
-	// At 32 in any face: the title flies in at the ratio of 32 to the size
-	// it left.
-	return Lines(c, title, width, ui.Font{Family: titleFace(title).Family, Size: theme.Headline, Weight: 600, LineHeight: 1.3}, -0.012*theme.Headline, true)
-}
-
-type linesKey struct {
-	text    string
-	width   float32
-	font    ui.Font
-	spacing float32
-	balance bool
-}
-
-// lines keeps how texts broke into lines, by text and width.
-var lines = struct {
-	sync.Mutex
-	m map[linesKey][]ui.TextLine
-}{m: map[linesKey][]ui.TextLine{}}
-
-// Lines sets text in lines exactly f.LineHeight high, as Chrome sets a
-// line-height: MyGo lets no line be lower than its fonts reach, and PingFang
-// SC reaches 1.4 em, which would set a Chinese headline (1.3) 3.2 lower a
-// line. Each line is its own text, as high as Chrome's line, its baseline
-// where Chrome's is: the half-leading of the first font's own height. Before
-// the width is known, the text shows whole.
-func Lines(c *ui.Context, text string, width float32, f ui.Font, spacing float32, balance bool) ui.Element {
-	lh := f.LineHeight * f.Size
-	style := func(e ui.Element) ui.Element {
-		e.FontSize(f.Size).FontWeight(f.Weight).LetterSpacing(spacing)
-		if f.Family != "" {
-			e.Font(f.Family)
-		}
-		return e
+	t := ui.Text(c, title).FontSize(theme.Headline).FontWeight(600).LineHeight(1.3).LetterSpacing(-0.012 * theme.Headline).Balance()
+	if f := titleFace(title).Family; f != "" {
+		t.Font(f)
 	}
-	if width <= 0 {
-		return style(ui.Text(c, text)).LineHeight(f.LineHeight)
+	if width > 0 {
+		t.MaxWidth(width)
 	}
-	key := linesKey{text, width, f, spacing, balance}
-	lines.Lock()
-	ls, ok := lines.m[key]
-	lines.Unlock()
-	if !ok {
-		// Shaping is the costly part: done once a text and a width.
-		l := ui.ShapeRichTextWith([]ui.Span{{Text: text, LetterSpacing: spacing}}, f, ui.TextShape{Width: width, Balance: balance})
-		ls = l.Lines()
-		lines.Lock()
-		if len(lines.m) > 256 {
-			clear(lines.m)
-		}
-		lines.m[key] = ls
-		lines.Unlock()
-	}
-	primary := ui.Font{Family: "system-ui", Size: f.Size, Weight: f.Weight}.Metrics()
-	baseline := (lh-primary.Ascent-primary.Descent)/2 + primary.Ascent
-	units := utf16.Encode([]rune(text))
-	box := ui.Column(c).Label(text)
-	return box.Children(func() {
-		for i, ln := range ls {
-			part := string(utf16.Decode(units[min(ln.Start, len(units)):min(ln.End, len(units))]))
-			part = strings.TrimRight(part, " ")
-			shift := baseline - (ln.Baseline - ln.Rect.Y)
-			t := style(ui.Text(c.Key(i), part)).LineHeight(f.LineHeight).NoWrap().Height(lh).AccessHidden(true)
-			if shift != 0 {
-				t.Translate(0, shift)
-			}
-		}
-	})
+	return t
 }
 
 func (r *Reader) header(c *ui.Context) {
@@ -869,7 +828,7 @@ func (r *Reader) children(c *ui.Context, bs []*block, collapse bool, tc textCtx,
 		if h := r.held; h != nil && b == h.block {
 			r.heldTop, r.heldFound = e.LayoutBounds().Y, true
 		}
-		if b.unit != "" || b.anchor != "" {
+		if b.unit != "" || b.anchor != "" || len(b.ids) > 0 {
 			y := e.LayoutBounds().Y
 			if b.unit != "" && (len(r.units) == 0 || r.units[len(r.units)-1].id != b.unit) {
 				r.units = append(r.units, unitTop{b.unit, y})
@@ -877,6 +836,11 @@ func (r *Reader) children(c *ui.Context, bs []*block, collapse bool, tc textCtx,
 			if b.anchor != "" {
 				r.anchors[b.anchor] = y
 				r.anchorH[b.anchor] = e.LayoutBounds().H
+			}
+			// The elements in its words with an id are at its top, as far as a jump goes.
+			for _, id := range b.ids {
+				r.anchors[id] = y
+				r.anchorH[id] = e.LayoutBounds().H
 			}
 		}
 	}
@@ -905,7 +869,9 @@ func (r *Reader) block(c *ui.Context, b *block, tc textCtx) ui.Element {
 	case Table:
 		return r.table(c, b, tc)
 	case Picture:
-		return r.picture(c, b)
+		e := r.picture(c, b)
+		r.cutAt(e.LayoutBounds()) // not words: the selection does not cover it
+		return e
 	case Rule:
 		// A break between parts: a short rule in the middle, 64 wide.
 		return ui.Box(c).Height(1).Width(64).AlignSelf(ui.Center).Background(theme.Faint)
@@ -975,6 +941,13 @@ func (r *Reader) paragraph(c *ui.Context, b *block, tc textCtx) ui.Element {
 		}
 	}
 	segs := r.segments(b)
+	inkLinks(segs, color)
+	// How the body lays the paragraph out, for its links' lines and the selection (selection.go).
+	font := ui.Font{Family: r.face().Family, Size: size, Weight: weight, LineHeight: lh}
+	if tc.numbers {
+		font.Features = theme.Numbers
+	}
+	shape := ui.TextShape{Align: tc.align, Pretty: b.kind == Paragraph && !hasWide(b.runs)}
 	var e ui.Element
 	switch {
 	case r.fl != nil:
@@ -984,7 +957,10 @@ func (r *Reader) paragraph(c *ui.Context, b *block, tc textCtx) ui.Element {
 		e = ui.RichText(c, spans(segs, size)...)
 	default:
 		links, li := linkSpans(segs), 0
-		e = ui.RichText(c).Children(func() {
+		e = ui.RichText(c)
+		// The stretch of the paragraph the selection holds, under which a lit link's line gives way.
+		sel, shown, _ := r.selectedIn(e.ID())
+		e.Children(func() {
 			for i := 0; i < len(segs); {
 				j := i + 1
 				for j < len(segs) && segs[j].href == segs[i].href {
@@ -993,26 +969,20 @@ func (r *Reader) paragraph(c *ui.Context, b *block, tc textCtx) ui.Element {
 				if segs[i].href == "" {
 					ui.RichText(c, spans(segs[i:j], size)...)
 				} else {
-					links[li].k = r.link(c, segs[i:j], size, color)
+					s := links[li]
+					pressed := r.sel.held && r.sel.pressLink == linkRef{s.href, b, s.start}
+					r.link(c, segs[i:j], size, color, pressed, [2]int{sel[0] - s.start, sel[1] - s.start}, shown)
 					li++
 				}
 				i = j
 			}
 		})
-		sp := spans(segs, size)
+		if r.sel.held && r.sel.pressLink.href != "" && r.sel.pressLink.para == b {
+			e.Cursor(ui.CursorPointer) // a press on a link, which lets the pointer through to its words, stays a click
+		}
 		if hasGlyph(segs) {
-			e.DrawObjects(drawGlyphs(sp, color))
+			e.DrawObjects(r.drawGlyphs(spans(segs, size)))
 		}
-		// The links' light, under their words: the paragraph laid out as the body lays it out.
-		font := ui.Font{Family: r.face().Family, Size: size, Weight: weight, LineHeight: lh}
-		if tc.numbers {
-			font.Features = theme.Numbers
-		}
-		shape := ui.TextShape{Align: tc.align, Pretty: b.kind == Paragraph && !hasWide(b.runs)}
-		text := utf16Of(sp)
-		e.Draw(func(pt *ui.Painter, box ui.Rect) {
-			paintMarkers(pt, box.X, box.Y, b.markerLayout(box.W, size, sp, font, shape), text, size, links)
-		})
 	}
 	e.FontSize(size).LineHeight(lh).TextColor(color)
 	if weight > 0 {
@@ -1036,108 +1006,93 @@ func (r *Reader) paragraph(c *ui.Context, b *block, tc textCtx) ui.Element {
 	if r.fl != nil {
 		e.TextColor(ui.Transparent) // its words flow over it (flow.go)
 	}
-	r.paras[e.ID()] = &para{b: b, sep: sep, row: tc.row, box: e.LayoutBounds(), segs: segs, color: color,
-		font: ui.Font{Family: r.face().Family, Size: size, Weight: weight, LineHeight: lh}}
+	if hasGlyph(segs) {
+		e.Label(wordsOf(b.runs)) // its words, for assistive technology: the sites' marks are no words
+	}
+	r.paras[e.ID()] = &para{b: b, sep: sep, row: tc.row, box: e.LayoutBounds(), segs: segs, color: color, font: font, shape: shape}
 	return e
 }
 
-// link builds a link of the body and returns how far it is lit, 0 to 1: pointed at or focused, the light under it
-// rises over its words and deepens, and settles again as it is left (paintMarkers). From the keys and under less
-// motion it changes at once.
-func (r *Reader) link(c *ui.Context, segs []segment, size float32, color ui.Color) float32 {
+// link builds a link of the body, its site's mark and its words in amber (theme.LinkInk of its paragraph's colour):
+// pointed at, its mark too, pressed, focused or its menu open, its words brighten (theme.LinkLit) and a line lies under
+// them (litSpans), and they settle again as it is left. From the keys and under less motion it changes at once. The
+// line is the focus's mark: no ring is drawn round it. sel is the stretch of its text the selection holds, in UTF-16,
+// under which the line gives way as far as the selection shows (shown). While the pointer's button is down it lets the
+// pointer through to the words, so that a press on it starts a selection; a click on it comes as the body's
+// (selection.go), the keys' Enter as its own; a right-click opens the app's menu for it (LinkMenu).
+func (r *Reader) link(c *ui.Context, segs []segment, size float32, color ui.Color, pressed bool, sel [2]int, shown float32) {
 	href := segs[0].href
-	url := href
-	if r.OnLink != nil || strings.HasPrefix(href, "#") {
-		url = "" // the app decides what a click does
+	up := func(float32, float32, ui.Rect) bool { return !r.sel.down }
+	// A text marked as a link rather than MyGo's Link, which, pointed at, underlines its words through the descenders.
+	l := ui.RichText(c).Focusable().Role(ui.RoleLink).Cursor(ui.CursorPointer).FocusRing(false).HitTest(up)
+	// Its context menu, while it shows, keeps it lit: the link it acts on.
+	var open *bool
+	menu := r.LinkMenu != nil && !strings.HasPrefix(href, "#")
+	if menu {
+		if r.menus == nil {
+			r.menus = map[uint64]*bool{}
+		}
+		if open = r.menus[l.ID()]; open == nil {
+			open = new(bool)
+			r.menus[l.ID()] = open
+		}
 	}
-	// Its light marks it (paintMarkers): the underline a link takes pointed at is drawn in no colour.
-	l := ui.Link(c, "", url).Children(func() { ui.RichText(c, spans(segs, size)...) }).TextColor(color).DecorationColor(ui.Transparent)
-	on := l.Hovered() || l.FocusVisible()
+	on := l.Hovered() || l.FocusVisible() || pressed || open != nil && *open
 	target := map[bool]float32{true: 1, false: 0}[on]
 	var k float32
 	switch {
 	case r.Instant || c.Preferences().ReduceMotion:
 		k = l.Jump("sweep", target)
 	case on:
-		k = l.AnimateTo("sweep", target, ui.Animation{Duration: motion.State, Ease: motion.Ease})
+		k = l.AnimateTo("sweep", target, ui.Animation{Duration: motion.FadeIn, Ease: motion.Ease})
 	default:
-		k = l.AnimateTo("sweep", target, ui.Animation{Duration: motion.Hover, Ease: motion.Ease})
+		k = l.AnimateTo("sweep", target, ui.Animation{Duration: motion.FadeIn, Ease: motion.Ease})
+	}
+	ink := theme.LinkInk(color).Mix(theme.LinkLit, k)
+	sp := litSpans(spans(segs, size), ink, k, size, sel, shown)
+	l.Children(func() { ui.RichText(c, sp...).HitTest(up) }).TextColor(ink)
+	if hasGlyph(segs) {
+		// Its words, for assistive technology, without its mark and the joiner keeping the mark with them.
+		var words strings.Builder
+		for i, sg := range segs {
+			words.WriteString(sg.word(i > 0 && segs[i-1].style&glyph != 0))
+		}
+		l.Label(words.String())
+	}
+	if menu {
+		r.LinkMenu(c, l, href, open)
 	}
 	if l.Clicked() {
-		switch {
-		case strings.HasPrefix(href, "#"):
-			r.jump = href[1:]
-			if s, err := urlUnescape(r.jump); err == nil {
-				r.jump = s
-			}
-		case r.OnLink != nil:
-			r.OnLink(href)
-		}
+		r.follow(c, href)
 	}
-	return k
 }
 
-// segment is a run, or the part of one a clip covers.
+// segment is a run as the body sets it.
 type segment struct {
 	run
-	marked  bool
-	cjkFont string // the face its Chinese and Japanese are drawn in (Face.CJK)
+	cjkFont string   // the face its Chinese and Japanese are drawn in (Face.CJK)
+	ink     ui.Color // a link's words' colour at rest (inkLinks); none for other words
 }
 
-// segments cuts a paragraph's runs where the clips made in this session
-// begin and end.
-func (r *Reader) segments(b *block) []segment {
-	var marks [][2]int
-	for _, cl := range append(r.clips[:len(r.clips):len(r.clips)], r.marks...) {
-		for _, p := range cl.parts {
-			if p.b == b {
-				marks = append(marks, [2]int{p.from, p.to})
-			}
+// inkLinks gives the links of segs, a paragraph's set in color, their words' colour at rest (theme.LinkInk), which the
+// flow keeps as it paints them.
+func inkLinks(segs []segment, color ui.Color) {
+	ink := theme.LinkInk(color)
+	for i := range segs {
+		if segs[i].href != "" {
+			segs[i].ink = ink
 		}
 	}
+}
+
+// segments are a paragraph's runs, each with the face its Chinese and Japanese are drawn in.
+func (r *Reader) segments(b *block) []segment {
 	out := make([]segment, 0, len(b.runs))
-	at, cjkFont := 0, r.face().CJK
+	cjkFont := r.face().CJK
 	for _, rn := range b.runs {
-		n := utf8.RuneCountInString(rn.text)
-		if len(marks) == 0 {
-			out = append(out, segment{run: rn, cjkFont: cjkFont})
-			at += n
-			continue
-		}
-		cuts := []int{0, n}
-		for _, m := range marks {
-			for _, x := range m {
-				if x-at > 0 && x-at < n {
-					cuts = append(cuts, x-at)
-				}
-			}
-		}
-		sortInts(cuts)
-		runes := []rune(rn.text)
-		for i := 0; i+1 < len(cuts); i++ {
-			if cuts[i] == cuts[i+1] {
-				continue
-			}
-			piece := rn
-			piece.text = string(runes[cuts[i]:cuts[i+1]])
-			mid := at + cuts[i]
-			marked := false
-			for _, m := range marks {
-				marked = marked || (mid >= m[0] && mid < m[1])
-			}
-			out = append(out, segment{run: piece, marked: marked, cjkFont: cjkFont})
-		}
-		at += n
+		out = append(out, segment{run: rn, cjkFont: cjkFont})
 	}
 	return out
-}
-
-func sortInts(s []int) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }
 
 func hasLink(segs []segment) bool {
@@ -1164,10 +1119,10 @@ func spans(segs []segment, size float32) []ui.Span {
 	out := make([]ui.Span, 0, len(segs))
 	for _, sg := range segs {
 		if sg.style&glyph != 0 {
-			out = append(out, glyphSpan(sg.glyph, size))
+			out = append(out, glyphSpan(sg.glyph, size, sg.style&apart != 0))
 			continue
 		}
-		s := ui.Span{Text: sg.text}
+		s := ui.Span{Text: sg.text, Color: sg.ink}
 		st := sg.style
 		if st&bold != 0 {
 			s.Weight = 700
@@ -1193,17 +1148,12 @@ func spans(segs []segment, size float32) []ui.Span {
 		// place. A raising BaselineShift draws below the baseline in MyGo
 		// 0.8.3 (a lowering one is right), so none is used.
 		switch {
-		case st&sup != 0 && asciiWord(sg.text):
+		case st&sup != 0 && asciiWord(strings.TrimPrefix(sg.text, "\u2060")):
 			s.Features = "sups"
-		case st&sub != 0 && asciiWord(sg.text):
+		case st&sub != 0 && asciiWord(strings.TrimPrefix(sg.text, "\u2060")):
 			s.Features = "subs"
 		case st&(sup|sub) != 0:
 			s.Size = at * 0.83
-		}
-		if sg.marked {
-			// A passage already clipped: the accent-soft ground with an
-			// accent line under it (DESIGN.md Clip Card).
-			s.Background, s.Underline, s.DecorationColor, s.DecorationThickness, s.UnderlineOffset = theme.AccentSoft, true, theme.Accent, 1.5, size*0.3
 		}
 		out = append(out, s)
 	}
@@ -1212,7 +1162,9 @@ func spans(segs []segment, size float32) []ui.Span {
 
 func (r *Reader) code(c *ui.Context, b *block) ui.Element {
 	cv := b.code
-	return ui.Column(c).Background(theme.CodeBackground).Radius(10).Border(1, theme.LineSoft).Children(func() {
+	card := ui.Column(c).Background(theme.CodeBackground).Radius(10).Border(1, theme.LineSoft)
+	r.cutAt(card.LayoutBounds()) // the body's selection stops at the card: the code marks its own
+	return card.Children(func() {
 		if cv.label != "" {
 			ui.Row(c).Height(32).Padding(0, 4, 0, 16).BorderWidth(0, 0, 1, 0).BorderColor(theme.LineSoft).Unselectable().Children(func() {
 				label := cv.label
@@ -1227,8 +1179,8 @@ func (r *Reader) code(c *ui.Context, b *block) ui.Element {
 			side := ui.ScrollHorizontal(c).TrackScroll(&cv.side)
 			side.Children(func() {
 				size := theme.Body * r.Size / theme.ReadingSize
-				e := ui.RichText(c, cv.spans...).Font(theme.Mono).FontSize(size).LineHeight(1.75).NoWrap().TabSize(2).
-					TextColor(theme.CodeText).Padding(16)
+				e := ui.RichText(c, b.code.spans...).Font(theme.Mono).FontSize(size).LineHeight(1.75).NoWrap().TabSize(2).
+					TextColor(theme.CodeText).Padding(16).SelectionColor(theme.TextSelection)
 				if len(cv.marks) > 0 {
 					// A marked line's ground across the whole block, a 2-wide rule at its start.
 					width := r.width()
@@ -1254,7 +1206,7 @@ func (r *Reader) code(c *ui.Context, b *block) ui.Element {
 
 func (r *Reader) copyButton(c *ui.Context, cv *codeView) {
 	label, name, copied := locales.CommonCopy(), locales.ReaderCopyCode(), false
-	if left := 1400*time.Millisecond - c.Now().Sub(r.copiedAt); r.copied == cv.id && left > 0 {
+	if left := motion.Copied - c.Now().Sub(r.copiedAt); r.copied == cv.id && left > 0 {
 		label, name, copied = locales.CommonCopied(), locales.CommonCopied(), true
 		c.After(left)
 	}
@@ -1270,7 +1222,7 @@ func (r *Reader) copyButton(c *ui.Context, cv *codeView) {
 	if btn.Clicked() {
 		c.Services().WriteClipboard(cv.code)
 		r.copied, r.copiedAt = cv.id, c.Now()
-		c.After(1400 * time.Millisecond)
+		c.After(motion.Copied)
 	}
 }
 
@@ -1488,12 +1440,7 @@ func (r *Reader) picture(c *ui.Context, b *block) ui.Element {
 	if rad > 0 {
 		e.Radius(rad)
 	}
-	e.DrawOver(func(pt *ui.Painter, box ui.Rect) {
-		if len(p.texts) > 0 {
-			drawSVGTexts(pt, box, p)
-		}
-		pictureEdge(pt, box, rad)
-	})
+	e.DrawOver(func(pt *ui.Painter, box ui.Rect) { pictureEdge(pt, box, rad) })
 	// A button that shows it large, whose place stays empty while it does.
 	if r.OnPicture != nil {
 		name := locales.ReaderViewLarger()
@@ -1517,10 +1464,10 @@ func (r *Reader) picture(c *ui.Context, b *block) ui.Element {
 const tallPicture = 0.8
 
 // fit is how wide picture p shows: its own width, at most the column's, narrower when that would make it taller than
-// tallPicture of the reader's height; narrowed, it stands in the middle of the column.
+// tallPicture of the reader's height, but for a figure's (picture.figure); narrowed, it stands in the middle of the column.
 func (r *Reader) fit(p *picture) (w float32, narrowed bool) {
 	w = min(p.w, r.width())
-	if limit := r.view.H * tallPicture; limit > 0 && p.w > 0 && p.h > 0 && w*p.h/p.w > limit {
+	if limit := r.view.H * tallPicture; !p.figure && limit > 0 && p.w > 0 && p.h > 0 && w*p.h/p.w > limit {
 		return limit * p.w / p.h, true
 	}
 	return w, false
@@ -1571,6 +1518,15 @@ type Pic struct {
 	img     ui.ImageSource
 }
 
+// Src is where a picture of the body is read from, as the body gives it: its address, or the data the page holds; ""
+// for the app's own (NewPic).
+func (p Pic) Src() string {
+	if p.pic == nil {
+		return ""
+	}
+	return p.pic.src
+}
+
 // NewPic is a picture of the app's to show large, as a work's shot.
 func NewPic(id int, img ui.ImageSource, alt, caption string) Pic {
 	w, h := ui.ImageSize(img)
@@ -1602,16 +1558,10 @@ func (p Pic) View(c *ui.Context) ui.Element {
 	if pc.img == nil {
 		return ui.Box(c).Background(theme.Surface) // a film's place, before its first frame
 	}
-	var e ui.Element
 	if pc.player != nil {
-		e = ui.Video(c, pc.player)
-	} else {
-		e = ui.Image(c, pc.img)
+		return ui.Video(c, pc.player)
 	}
-	if len(pc.texts) > 0 {
-		e.DrawOver(func(pt *ui.Painter, box ui.Rect) { drawSVGTexts(pt, box, pc) })
-	}
-	return e
+	return ui.Image(c, pc.img)
 }
 
 // HiddenBox is where the page leaves the picture of Hide empty, as the
@@ -1648,7 +1598,7 @@ func (r *Reader) missing(c *ui.Context, p *picture) ui.Element {
 			e.Width(w).AlignSelf(ui.Center)
 		}
 	}
-	if r.view.H > 0 {
+	if r.view.H > 0 && !p.figure {
 		e.MaxHeight(r.view.H * tallPicture)
 	}
 	return e.Children(func() {
@@ -1670,24 +1620,6 @@ func (r *Reader) missing(c *ui.Context, p *picture) ui.Element {
 			r.OnRetry()
 		}
 	})
-}
-
-// drawSVGTexts draws an SVG's text over it, where the SVG places it.
-func drawSVGTexts(pt *ui.Painter, box ui.Rect, p *picture) {
-	sx, sy := box.W/p.vb[2], box.H/p.vb[3]
-	for _, t := range p.texts {
-		s := ui.Span{Text: t.text, Size: t.size * sy, Color: t.color, Weight: t.weight, Font: t.family}
-		w, _ := pt.MeasureText(0, s)
-		x := box.X + (t.x-p.vb[0])*sx
-		switch t.anchor {
-		case "middle":
-			x -= w / 2
-		case "end":
-			x -= w
-		}
-		ascent := ui.Font{Family: t.family, Size: s.Size, Weight: t.weight}.Metrics().Ascent
-		pt.RichText(x, box.Y+(t.y-p.vb[1])*sy-ascent, 0, s)
-	}
 }
 
 // metaDate is the reader's date: 11月4日 this year, 2025年11月4日 before,

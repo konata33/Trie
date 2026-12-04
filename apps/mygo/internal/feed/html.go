@@ -59,8 +59,17 @@ func plain(value string) string {
 	return units(web.JSTrim(spaces.ReplaceAllString(b.String(), " ")), 300)
 }
 
+// literal is text as plain gives it, its angle brackets kept: text that is not markup.
+func literal(value string) string {
+	return units(web.JSTrim(spaces.ReplaceAllString(units(value, 4000), " ")), 300)
+}
+
 func document(page string) *html.Node {
-	doc, _ := html.ParseWithOptions(strings.NewReader(page), html.ParseOptionEnableScripting(false))
+	doc, err := html.ParseWithOptions(strings.NewReader(page), html.ParseOptionEnableScripting(false))
+	if err != nil {
+		// A page the parser refuses, its elements nested past its limit, holds nothing to read.
+		return &html.Node{Type: html.DocumentNode}
+	}
 	return doc
 }
 

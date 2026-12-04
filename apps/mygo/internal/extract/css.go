@@ -10,7 +10,8 @@ import (
 // getComputedStyle(element).display and .visibility, as jsdom 30 cascades them, reduced to what removeHidden reads:
 // the user-agent rules that set display on the elements it checks, then the document's <style> sheets in order (rules at
 // top level and in @media lists naming all or screen; other at-rules are skipped, external sheets never load), then the
-// style attribute. A later rule wins at equal or higher specificity, !important wins over both, and visibility inherits.
+// style attribute. !important wins over the rest, between two alike a later rule at equal or higher specificity, and
+// visibility inherits.
 // ponytail: selectors are cascadia's, not dom-selector's (no :is or :where, which drop their rule here), and values are
 // checked against keyword lists rather than the CSS grammar.
 
@@ -118,20 +119,17 @@ func (c *cascade) resolve(n *html.Node, prop string) string {
 	return value
 }
 
-// cascaded is the declared value that wins for n: rules in order, a later one at equal or higher specificity, any
-// !important over the rest, then the style attribute over what is not !important.
+// cascaded is the declared value that wins for n: rules in order, !important over the rest, and between two alike a
+// later one at equal or higher specificity; then the style attribute over what is not !important.
 func (c *cascade) cascaded(n *html.Node, prop string) string {
 	var winner declaration
 	var spec cascadia.Specificity
 	found := false
 	apply := func(d declaration, s cascadia.Specificity) {
-		switch {
-		case d.important:
-			winner = d
-		case winner.important:
-		case !found || !s.Less(spec):
-			winner, spec, found = d, s, true
+		if found && (winner.important && !d.important || winner.important == d.important && s.Less(spec)) {
+			return
 		}
+		winner, spec, found = d, s, true
 	}
 	for _, r := range userAgent {
 		if d, ok := r.decls[prop]; ok && r.match(n) {

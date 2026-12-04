@@ -271,56 +271,6 @@ func TestPictureRetry(t *testing.T) {
 	}
 }
 
-// Selecting words shows the bar over them; 摘录 keeps them in the library and
-// marks them; selected again, the bar takes them back.
-func TestClip(t *testing.T) {
-	a, store := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 850)
-	settle(tt)
-	must(t, tt.Click("Innei"))
-	settle(tt)
-	must(t, tt.Click(lobeTitle))
-	settle(tt)
-	before := len(a.lib.Clips)
-	// The first paragraph's first line, from its start to its middle.
-	tt.Press(440, 290)
-	tt.Move(700, 290)
-	tt.Release(700, 290)
-	tt.Advance(400 * time.Millisecond)
-	acc, ok := tt.AccessByRole(ui.RoleToolbar, "选中文字的工具条")
-	if !ok {
-		t.Fatalf("no clip bar over the selection: %q", tt.Texts())
-	}
-	bar := acc.Bounds
-	if bar.Y+bar.H > 290 || bar.Y < 200 {
-		t.Errorf("the bar is at %v, not over the selection at 290", bar)
-	}
-	tt.ClickAt(bar.X+bar.W/2, bar.Y+bar.H/2)
-	settle(tt)
-	lib, err := store.Library()
-	must(t, err)
-	if len(lib.Clips) != before+1 || len(a.lib.Clips) != before+1 {
-		t.Fatalf("clips %d → %d (app %d)", before, len(lib.Clips), len(a.lib.Clips))
-	}
-	if _, ok := tt.AccessByRole(ui.RoleToolbar, "选中文字的工具条"); ok {
-		t.Error("the bar stays once the clip is kept")
-	}
-	// Selecting inside the clip offers to take it back.
-	tt.Press(460, 290)
-	tt.Move(600, 290)
-	tt.Release(600, 290)
-	tt.Advance(400 * time.Millisecond)
-	acc, ok = tt.AccessByRole(ui.RoleToolbar, "摘录工具条")
-	if !ok {
-		t.Fatalf("no 取消摘录 inside the clip: %q", tt.Texts())
-	}
-	tt.ClickAt(acc.Bounds.X+acc.Bounds.W/2, acc.Bounds.Y+acc.Bounds.H/2)
-	settle(tt)
-	if len(a.lib.Clips) != before || !tt.HasText("已删除摘录") {
-		t.Errorf("taking the clip back: %d clips, notice %v", len(a.lib.Clips), tt.HasText("已删除摘录"))
-	}
-}
-
 // Resting the pointer touches no site, nothing being read before the click: a row is read ahead only
 // when its article is already in the library, and a page laid out unseen asks for no pictures.
 func TestRestingFetchesNothing(t *testing.T) {

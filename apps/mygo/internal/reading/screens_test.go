@@ -25,45 +25,28 @@ func pngData(t *testing.T, w, h int) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-// A whole page in one picture is cut into 16:10 screens covering all of it, at most as many as asked, a sliver at the
-// foot joining the screen above, or into its first screen alone; a picture no taller than a page's first screens is
-// left whole.
-func TestScreens(t *testing.T) {
-	heights := func(cut []string) (hs []int) {
-		for _, s := range cut {
-			_, enc, _ := strings.Cut(s, ";base64,")
-			data, _ := base64.StdEncoding.DecodeString(enc)
-			c, format, err := image.DecodeConfig(bytes.NewReader(data))
-			if err != nil || format != "jpeg" || c.Width != 160 {
-				t.Fatalf("a screen is a JPEG as wide as the page: %v %s %d", err, format, c.Width)
-			}
-			hs = append(hs, c.Height)
+// A work's whole page is kept whole, one picture, however long: only one taller than can be drawn at once is scaled
+// down to maxPageTall, as wide as keeps its shape. A picture that is no picture stays as it is.
+func TestWholePage(t *testing.T) {
+	size := func(p *string) (int, int, string) {
+		_, enc, _ := strings.Cut(*p, ";base64,")
+		data, _ := base64.StdEncoding.DecodeString(enc)
+		c, format, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
 		}
-		return hs
+		return c.Width, c.Height, format
 	}
-	sum := func(hs []int) (n int) {
-		for _, h := range hs {
-			n += h
-		}
-		return n
+	long := pngData(t, 160, 4000)
+	if got := wholePage(&long); got != &long {
+		t.Error("a page that can be drawn at once was changed")
 	}
-	// 160 wide: screens of 100; 1010 tall leaves a foot of 10, under a quarter, joined to the last.
-	long := pngData(t, 160, 1010)
-	hs := heights(screens(long, maxScreens))
-	if len(hs) != 10 || hs[0] != 100 || hs[9] != 110 || sum(hs) != 1010 {
-		t.Fatalf("screens of a page: %v", hs)
+	tall := pngData(t, 40, maxPageTall+4000)
+	if w, h, f := size(wholePage(&tall)); h != maxPageTall || w != 40*maxPageTall/(maxPageTall+4000) || f != "jpeg" {
+		t.Errorf("a page too tall to draw: %d×%d %s", w, h, f)
 	}
-	// 160×4000 needs more than thirteen 16:10 screens: thirteen taller ones; with room for four, four.
-	if hs := heights(screens(pngData(t, 160, 4000), maxScreens)); len(hs) != 13 || sum(hs) != 4000 {
-		t.Fatalf("a very long page: %v", hs)
-	}
-	if hs := heights(screens(pngData(t, 160, 4000), 4)); len(hs) != 4 || sum(hs) != 4000 {
-		t.Fatalf("a page with room for four screens: %v", hs)
-	}
-	if hs := heights(screens(long, 1)); len(hs) != 1 || hs[0] != 100 {
-		t.Fatalf("a page's first screen: %v", hs)
-	}
-	if screens(pngData(t, 160, 400), maxScreens) != nil || screens("data:image/png;base64,!!", maxScreens) != nil || screens(long, 0) != nil {
-		t.Fatal("a picture that is no whole page, no picture, or no room, stays as it is")
+	bad := "data:image/png;base64,!!"
+	if wholePage(&bad) != &bad || wholePage(nil) != nil {
+		t.Error("no picture was changed")
 	}
 }

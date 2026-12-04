@@ -105,10 +105,8 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 			through, _ = strconv.ParseInt(m[2], 10, 64)
 		}
 	}
-	// part reads the film from at on, at most relayChunk of it (relayFirst at from), up to through. One that fails is
-	// asked for again after each of relayPauses while the player waits: a server or a proxy on the way drops a
-	// connection now and then, and a player answered with an error gives the film up without a word.
-	part := func(at int64) (res *Response, err error) {
+	// last is where the part from at ends: at most relayChunk of the film (relayFirst at from), up to through.
+	last := func(at int64) int64 {
 		end := at + relayChunk - 1
 		if at == from {
 			end = at + relayFirst - 1
@@ -116,8 +114,14 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 		if through >= 0 && through < end {
 			end = through
 		}
+		return end
+	}
+	// part reads the film's part from at on. One that fails is asked for again after each of relayPauses while the
+	// player waits: a server or a proxy on the way drops a connection now and then, and a player answered with an
+	// error gives the film up without a word.
+	part := func(at int64) (res *Response, err error) {
 		for try := 0; ; try++ {
-			res, err = r.get()(WithRange(req.Context(), at, end), remote, func(string) bool { return true }, relayWhole)
+			res, err = r.get()(WithRange(req.Context(), at, last(at)), remote, func(string) bool { return true }, relayWhole)
 			if err == nil || try == len(relayPauses) {
 				return res, err
 			}
@@ -137,9 +141,13 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 	h.Set("Accept-Ranges", "bytes")
 	h.Set("Content-Type", cmpOr(res.Type, "video/mp4"))
 	var total int64
-	switch m := contentRange.FindStringSubmatch(res.Range); {
-	case res.Status == 206 && m != nil && m[1] == strconv.FormatInt(from, 10):
-		total, _ = strconv.ParseInt(m[3], 10, 64)
+	switch {
+	case res.Status == 206:
+		// Not a part from where it was asked, it fails the answer, as a part that fails does.
+		if total = partOf(res, from); total < 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 	case res.Status == 200:
 		// A server that keeps no ranges sent the film whole: the part asked for is cut from it.
 		total = int64(len(res.Body))
@@ -183,10 +191,27 @@ func (r *Relay) serve(w http.ResponseWriter, req *http.Request) {
 		if at > through || res.Status == 200 {
 			return
 		}
-		if res, err = part(at); err != nil || res.Status != 206 {
+		if res, err = part(at); err != nil || partOf(res, at) != total {
 			return // the answer ends short; the player asks again from where it stopped
 		}
 	}
+}
+
+// partOf is the size of the film res is a part of, when it is a part from at: a 206 whose Content-Range starts at at
+// and ends within the film, and whose body holds all it says; -1 otherwise. It may end before or after where it was
+// asked to (a server that sends less at once, or the rest of the film): the next part is asked from where it ends.
+func partOf(res *Response, at int64) int64 {
+	m := contentRange.FindStringSubmatch(res.Range)
+	if res.Status != 206 || m == nil {
+		return -1
+	}
+	first, err1 := strconv.ParseInt(m[1], 10, 64)
+	final, err2 := strconv.ParseInt(m[2], 10, 64)
+	total, err3 := strconv.ParseInt(m[3], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || first != at || final < first || final >= total || int64(len(res.Body)) != final-first+1 {
+		return -1
+	}
+	return total
 }
 
 // cmpStatus is an upstream status to pass on, a server error for none.

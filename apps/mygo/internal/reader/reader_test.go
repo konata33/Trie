@@ -3,7 +3,6 @@ package reader
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"image"
 	"image/color"
 	"image/gif"
@@ -107,17 +106,18 @@ func TestPicturesOfTheFixtureDecode(t *testing.T) {
 	}
 }
 
-// A drag selects across paragraphs, a heading and a list; Copy and a clip
-// take the same text, broken as the browser breaks it.
+// A drag selects across paragraphs, a heading and a list; Copy takes the
+// text, broken as the browser breaks it.
 func TestSelectionCrossesBlocks(t *testing.T) {
-	r, tt := open(t, "Async, Sync, in Between", 724, 2400)
+	_, tt := open(t, "Async, Sync, in Between", 724, 2400)
 	from := box(t, tt, "The Coloring Problem")
 	to := box(t, tt, "This restriction forces developers")
 	tt.Press(from.X+1, from.Y+from.H/2)
 	tt.Move(to.X+60, to.Y+to.H-8)
 	tt.Release(to.X+60, to.Y+to.H-8)
-	cl, ok := r.Selection()
-	if !ok {
+	tt.Key(ui.Cmd, ui.KeyC)
+	text := strings.TrimSpace(tt.Clipboard())
+	if text == "" {
 		t.Fatal("nothing selected")
 	}
 	for _, s := range []string{
@@ -125,16 +125,12 @@ func TestSelectionCrossesBlocks(t *testing.T) {
 		"freely.\n\nFor instance, in JavaScript:\n\nAn async function can call both sync and other async functions.\nA sync function, however,",
 		"to async.\n\nThis restriction",
 	} {
-		if !strings.Contains(cl.Text, s) {
-			t.Errorf("selection lacks %q:\n%s", s, cl.Text)
+		if !strings.Contains(text, s) {
+			t.Errorf("the copy lacks %q:\n%s", s, text)
 		}
 	}
-	if cl.UnitID == nil || *cl.UnitID != "reader-unit-63920ee94b29b239966abc90" {
-		t.Errorf("unit %v, want the heading's", cl.UnitID)
-	}
-	tt.Key(ui.Cmd, ui.KeyC)
-	if got := tt.Clipboard(); strings.TrimSpace(got) != cl.Text {
-		t.Errorf("Copy wrote %q, the clip has %q", got, cl.Text)
+	if !strings.HasPrefix(text, "The Coloring Problem") {
+		t.Errorf("the copy does not start at the heading:\n%s", text)
 	}
 }
 
@@ -195,64 +191,23 @@ func TestSelectionCrossesTablesPicturesAndCode(t *testing.T) {
 			tt.Press(from.X+1, from.Y+8)
 			tt.Move(to.X+40, to.Y+8)
 			tt.Release(to.X+40, to.Y+8)
-			cl, ok := r.Selection()
-			if !ok {
+			text := strings.TrimSpace(r.join(r.selected))
+			if text == "" {
 				t.Fatal("nothing selected")
 			}
-			if !strings.HasPrefix(cl.Text, strings.TrimSpace(before)) {
-				t.Errorf("the selection does not start with the paragraph before:\n%s", cl.Text)
+			if !strings.HasPrefix(text, strings.TrimSpace(before)) {
+				t.Errorf("the selection does not start with the paragraph before:\n%s", text)
 			}
-			if tc.want != nil && !strings.Contains(cl.Text, tc.want(bs[1])) {
-				t.Errorf("the selection lacks %q:\n%s", tc.want(bs[1]), cl.Text)
+			if tc.want != nil && !strings.Contains(text, tc.want(bs[1])) {
+				t.Errorf("the selection lacks %q:\n%s", tc.want(bs[1]), text)
 			}
-			if tc.kind == Picture && !strings.Contains(cl.Text, strings.TrimSpace(before)+"\n\n") {
-				t.Errorf("the picture put text in the selection:\n%s", cl.Text)
+			if tc.kind == Picture && !strings.Contains(text, strings.TrimSpace(before)+"\n\n") {
+				t.Errorf("the picture put text in the selection:\n%s", text)
 			}
-			if n := len([]rune(after)); !strings.Contains(cl.Text, string([]rune(after)[:min(2, n)])) {
-				t.Errorf("the selection does not reach the paragraph after:\n%s", cl.Text)
+			if n := len([]rune(after)); !strings.Contains(text, string([]rune(after)[:min(2, n)])) {
+				t.Errorf("the selection does not reach the paragraph after:\n%s", text)
 			}
 		})
-	}
-}
-
-// ⌘E's clip is what the store's add-clip takes, marked in the body; the
-// selection lets go.
-func TestKeepMakesAClip(t *testing.T) {
-	r, tt := open(t, "十个月，给 LobeHub", 724, 900)
-	p := box(t, tt, "我入职 LobeHub 的第一个月做了一轮性能优化")
-	tt.Press(p.X+1, p.Y+8)
-	tt.Move(p.X+300, p.Y+40)
-	tt.Release(p.X+300, p.Y+40)
-	cl, ok := r.Keep(time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC))
-	if !ok {
-		t.Fatal("no clip")
-	}
-	data, _ := json.Marshal(cl)
-	var input map[string]any
-	json.Unmarshal(data, &input)
-	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	if !uuid.MatchString(cl.ID) || input["articleID"] != r.Article.ID || input["note"] != "" ||
-		input["createdAt"] != "2026-11-09T12:00:00.000Z" || !strings.HasPrefix(cl.Text, "我入职 LobeHub") {
-		t.Errorf("clip %s", data)
-	}
-	if rev, _ := input["contentRevision"].(string); !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(rev) || rev != r.Body.Revision {
-		t.Errorf("contentRevision %v, want the document's %s", input["contentRevision"], r.Body.Revision)
-	}
-	if unit, _ := input["unitID"].(string); !strings.HasPrefix(unit, "reader-unit-") || cl.Start.UnitID != unit || cl.Start.Offset != 0 {
-		t.Errorf("unitID %v, start %+v", input["unitID"], cl.Start)
-	}
-	tt.Frame()
-	if _, ok := r.Selection(); ok {
-		t.Error("the selection stayed after the clip was kept")
-	}
-	marked := 0
-	for _, s := range r.segments(cl.parts[0].b) {
-		if s.marked {
-			marked += len([]rune(s.text))
-		}
-	}
-	if marked != cl.parts[0].to-cl.parts[0].from {
-		t.Errorf("%d runes marked, the clip holds %d", marked, cl.parts[0].to-cl.parts[0].from)
 	}
 }
 
@@ -412,9 +367,6 @@ func TestPictureFormats(t *testing.T) {
 		if (p.alt == "gif") != (p.player != nil) {
 			t.Errorf("%s: player %v", p.alt, p.player != nil)
 		}
-		if p.alt == "svg" && (len(p.texts) != 1 || p.texts[0].text != "标签 Label" || p.texts[0].x != 100 || p.texts[0].anchor != "middle") {
-			t.Errorf("svg texts %+v", p.texts)
-		}
 	}
 	r := NewReader(&Article{ID: "formats", Title: "formats"}, &Content{Status: "ready"}, body)
 	r.OnRetry = func() {}
@@ -523,5 +475,13 @@ func TestCreditLines(t *testing.T) {
 		if got := isCredit([]run{{text: text}}); got != want {
 			t.Errorf("isCredit(%q) = %v", text, got)
 		}
+	}
+	// The marks before linked names are not words.
+	body := Prepare(&Content{Status: "ready", HTML: `<figure><img src="https://example.com/a.jpg"><figcaption>` +
+		`<a href="https://unsplash.com/@jane">Jane Doe</a> on <a href="https://unsplash.com">Unsplash</a></figcaption></figure>`})
+	credited := false
+	walkBlocks(body.blocks, func(b *block) { credited = credited || b.kind == Caption && b.credit })
+	if !credited {
+		t.Error("a credit line naming its linked sources is not a credit")
 	}
 }

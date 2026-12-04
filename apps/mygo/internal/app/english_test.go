@@ -34,7 +34,7 @@ func TestEnglish(t *testing.T) {
 		}
 	}
 
-	shows("home", "Home", "Favorites", "Explore", "Clips")
+	shows("home", "Home", "Favorites", "Explore", "Directions")
 	named("home", "Settings", "Follow a Blog…", "Refresh", "Sidebar")
 
 	tt.Key(ui.Cmd, ui.KeyComma)

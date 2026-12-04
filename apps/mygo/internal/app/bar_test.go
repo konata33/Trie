@@ -145,6 +145,8 @@ func TestBarStartsOver(t *testing.T) {
 // keyboard too, where nothing moves on its own to build frames between.
 func TestBarCountsTheScrollAfterASend(t *testing.T) {
 	a, tt, rp := openLobehub(t)
+	tt.Move(700, 500) // the pointer rests where it scrolls: a touchpad's scroll does not move it
+	tt.Frame()
 	a.kbd = true
 	rp.r.Jump(rp.content.Headings[3].ID, false)
 	tt.Frame()
@@ -160,7 +162,7 @@ func TestBarCountsTheScrollAfterASend(t *testing.T) {
 }
 
 // Scrolled from the keyboard, the article opened with the pointer, the bar
-// goes and comes at once (DESIGN.md: 键盘触发的动作不加动画): the reader
+// goes and comes at once: the reader
 // has the focus, so the keys are seen as the keyboard's.
 func TestBarKeyboard(t *testing.T) {
 	a, tt, rp := openLobehub(t)

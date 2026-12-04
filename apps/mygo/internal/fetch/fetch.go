@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -247,10 +248,46 @@ func classicHello(config *tls.Config) *tls.Config {
 
 type pinKey struct{}
 
+type sendKey struct{}
+
+// sends is a request's sending, which the transport does again when a kept connection turns out dead (HTTP/1) or the
+// server took nothing of it (HTTP/2): each time takes one of the client's requests, the first the one Fetch took, and
+// one past the limit is not sent. A time the transport gave up before writing anything counts as well. paid is
+// whether the time under way has its request.
+type sends struct {
+	c    *Client
+	stop context.CancelCauseFunc
+	paid bool
+}
+
+// pay takes a request for the time under way, unless it has one; past the client's limit it stops the request.
+func (s *sends) pay() bool {
+	if !s.paid {
+		if s.paid = s.c.take(); !s.paid {
+			s.stop(errBudget())
+		}
+	}
+	return s.paid
+}
+
+// sent is the transport's GotConn: the request goes now, and a next time takes another. Over HTTP/2, whose times
+// the transport's Proxy does not all see, one past the limit is stopped before its headers are written.
+func (s *sends) sent(httptrace.GotConnInfo) {
+	s.pay()
+	s.paid = false
+}
+
 func newTransport(config *tls.Config, dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Transport {
 	return &http.Transport{
-		// No proxy from the environment: the connection goes to the checked address.
-		Proxy: nil,
+		// No proxy, from the environment or any: the connection goes to the checked address. The transport asks
+		// before each time it sends a request over HTTP/1, its own retries included: one past the limit is not sent
+		// (sends).
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			if s, ok := req.Context().Value(sendKey{}).(*sends); ok && !s.pay() {
+				return nil, errBudget()
+			}
+			return nil, nil
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			// The address checked for this request's host, never a fresh lookup (DNS rebinding).
 			ip, ok := ctx.Value(pinKey{}).(netip.Addr)
@@ -278,6 +315,14 @@ func redirect(status int) bool {
 	return status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
+// take counts a request about to be sent; false once the client has sent its limit.
+func (c *Client) take() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requests++
+	return c.requests <= c.limit
+}
+
 // Fetch reads value within the client's request limit.
 func (c *Client) Fetch(ctx context.Context, value string, scope func(string) bool, maxBytes int) (*Response, error) {
 	u, err := PublicURL(value)
@@ -291,11 +336,7 @@ func (c *Client) Fetch(ctx context.Context, value string, scope func(string) boo
 			return nil, errScope()
 		}
 		seen[href] = true
-		c.mu.Lock()
-		c.requests++
-		over := c.requests > c.limit
-		c.mu.Unlock()
-		if over {
+		if !c.take() {
 			return nil, errBudget()
 		}
 		addrs, err := c.lookup(ctx, unbracket(u.Hostname()))
@@ -362,6 +403,8 @@ func (c *Client) lookup(ctx context.Context, host string) ([]netip.Addr, error) 
 func (c *Client) get(ctx context.Context, u *web.URL, ip netip.Addr, maxBytes int) (*Response, string, error) {
 	ctx, cancel := context.WithCancelCause(context.WithValue(ctx, pinKey{}, ip))
 	defer cancel(nil)
+	s := &sends{c: c, stop: cancel, paid: true}
+	ctx = httptrace.WithClientTrace(context.WithValue(ctx, sendKey{}, s), &httptrace.ClientTrace{GotConn: s.sent})
 	// The timeout is for a stalled connection; a slow one still delivering bytes may run up to four times as long.
 	idle := time.AfterFunc(c.timeout, func() { cancel(errTimeout()) })
 	defer idle.Stop()

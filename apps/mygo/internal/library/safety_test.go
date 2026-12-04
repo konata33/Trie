@@ -8,10 +8,30 @@ import (
 	"testing"
 )
 
+// A work kept with as many screenshots as a gallery rule gives (Land-book: 16 sections, its phone page and its share
+// picture) is read back with its work.
+func TestWorkScreenshotsKept(t *testing.T) {
+	s := mustOpen(t, libraryPath(t), previewSnapshot())
+	importFeed(t, s, "writer", previewFeed("<p>"+strings.Repeat("Feed words here. ", 20)+"</p>", "body", "v1"))
+	shots := make([]string, 18)
+	for i := range shots {
+		shots[i] = `{"name":"Shot","image":null,"source":null}`
+	}
+	content := pageContent("<p>" + strings.Repeat("Page words here. ", 20) + "</p>")
+	content.Work = json.RawMessage(`{"name":"W","designer":null,"site":null,"host":null,"builtWith":null,"facts":[],"sections":[` +
+		strings.Join(shots, ",") + `],"poster":null,"video":null}`)
+	if err := s.SaveContent(content); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Content(previewBase)
+	if err != nil || got == nil || len(got.Work) == 0 {
+		t.Fatalf("a work of 18 screenshots read back without its work: %v", err)
+	}
+}
+
 // Every path that rewrites a row keeps the JSON keys this package does not
-// model, at the top level and (for a clip, whose note is patched in place)
-// inside nested objects; keys it does model are written as earlier versions
-// write them, so a body read again without a work page loses its old one.
+// model; keys it does model are written as earlier versions write them, so a
+// body read again without a work page loses its old one.
 func TestRewritesKeepUnknownKeys(t *testing.T) {
 	path := libraryPath(t)
 	s := mustOpen(t, path, previewSnapshot())
@@ -24,17 +44,13 @@ func TestRewritesKeepUnknownKeys(t *testing.T) {
 	if err := s.SaveReadingPosition(ReadingPositionInput{ArticleID: previewBase, ContentVersion: "v1"}); err != nil {
 		t.Fatal(err)
 	}
-	mutate(t, s, AddClip{Clip: clipInput(previewBase)})
 	before := lib(t, s)
 	db := raw(t, path)
-	tables := []string{"sources", "articles", "article_feed_content", "article_content", "article_reading_positions", "clips", "article_previews"}
+	tables := []string{"sources", "articles", "article_feed_content", "article_content", "article_reading_positions", "article_previews"}
 	for _, table := range tables {
 		if _, err := db.Exec(`UPDATE ` + table + ` SET data = json_set(data, '$.future', json('{"kept":[1,"two",null]}'))`); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err := db.Exec(`UPDATE clips SET data = json_set(data, '$.citation.page', 12)`); err != nil {
-		t.Fatal(err)
 	}
 	equal(t, lib(t, s), before, "unknown keys are not shown")
 
@@ -45,7 +61,6 @@ func TestRewritesKeepUnknownKeys(t *testing.T) {
 	if err := s.SaveReadingPosition(ReadingPositionInput{ArticleID: previewBase, ContentVersion: "v2", Progress: 0.5}); err != nil {
 		t.Fatal(err)
 	}
-	mutate(t, s, UpdateClipNote{ID: clipUUID, Note: "noted"})
 	for _, table := range tables {
 		var kept string
 		if err := db.QueryRow(`SELECT json_extract(data, '$.future') FROM ` + table).Scan(&kept); err != nil {
@@ -53,12 +68,7 @@ func TestRewritesKeepUnknownKeys(t *testing.T) {
 		}
 		equal(t, kept, `{"kept":[1,"two",null]}`, table)
 	}
-	var page int
-	var note, work, html string
-	if err := db.QueryRow(`SELECT json_extract(data, '$.citation.page'), json_extract(data, '$.note') FROM clips`).Scan(&page, &note); err != nil {
-		t.Fatal(err)
-	}
-	equal(t, []any{page, note}, []any{12, "noted"}, "patched clip")
+	var work, html string
 	if err := db.QueryRow(`SELECT coalesce(json_extract(data, '$.work'), 'none'), json_extract(data, '$.html') FROM article_content`).Scan(&work, &html); err != nil {
 		t.Fatal(err)
 	}
@@ -269,8 +279,6 @@ func TestActionJSON(t *testing.T) {
 	}{
 		{MarkRead{ID: "a", Read: false}, `{"type":"mark-read","id":"a","read":false}`},
 		{SetFavorites{Items: []FavoriteTime{{ID: "a"}}}, `{"type":"set-favorites","items":[{"id":"a","favoritedAt":null}]}`},
-		{AddClip{Clip: ClipInput{ID: "c", ArticleID: "a", Text: "t"}}, `{"type":"add-clip","clip":{"id":"c","articleID":"a","text":"t","note":"","unitID":null,"contentRevision":null}}`},
-		{DeleteClip{ID: "c"}, `{"type":"delete-clip","id":"c"}`},
 	} {
 		equal(t, string(must[[]byte](t)(json.Marshal(c.action))), c.want, "action JSON")
 	}

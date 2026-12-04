@@ -28,6 +28,16 @@ type roughOptions struct {
 	seed                                                   float64
 	disableMultiStroke, disableMultiStrokeFill, preserveVx bool
 	random                                                 *roughRandom
+	work                                                   *int // what the scene's drawing may still take (whiteboardWork); nil for no end
+}
+
+// spend takes n from what the drawing may still take and reports whether there was that much.
+func spend(work *int, n int) bool {
+	if work == nil {
+		return true
+	}
+	*work -= n
+	return *work >= 0
 }
 
 func defaultRough() roughOptions {
@@ -251,7 +261,7 @@ func ellipsePoints(increment, cx, cy, rx, ry, offset, overlap float64, o *roughO
 	if o.roughness == 0 {
 		increment /= 4
 		all = append(all, at(0, 0, 1, -increment))
-		for angle := 0.0; angle <= jsPI*2; angle += increment {
+		for angle := 0.0; angle <= jsPI*2 && spend(o.work, drawnWork); angle += increment {
 			p := at(0, 0, 1, angle)
 			core, all = append(core, p), append(all, p)
 		}
@@ -267,7 +277,7 @@ func ellipsePoints(increment, cx, cy, rx, ry, offset, overlap float64, o *roughO
 	rad := o.offsetOpt(0.5, 1) - jsPI/2
 	all = append(all, jitter(0.9, rad-increment))
 	end := float64(jsPI*2) + rad - 0.01
-	for angle := rad; angle < end; angle += increment {
+	for angle := rad; angle < end && spend(o.work, drawnWork); angle += increment {
 		p := jitter(1, angle)
 		core, all = append(core, p), append(all, p)
 	}
@@ -421,13 +431,13 @@ func svgPath(segments []pathSegment, o *roughOptions) opSet {
 }
 
 // pointsOnPath is points-on-path's pointsOnPath(d, 1, distance).
-func pointsOnPath(segments []pathSegment, tolerance, distance float64) [][]point {
+func pointsOnPath(segments []pathSegment, tolerance, distance float64, work *int) [][]point {
 	var sets [][]point
 	var current, pending []point
 	start := point{}
 	appendCurve := func() {
 		if len(pending) >= 4 {
-			current = append(current, pointsOnBezierCurves(pending, tolerance)...)
+			current = append(current, pointsOnBezierCurves(pending, tolerance, work)...)
 		}
 		pending = nil
 	}
@@ -488,24 +498,27 @@ func flatness(p []point, i int) float64 {
 	return math.Max(ux, vx) + math.Max(uy, vy)
 }
 
-func bezierSplit(p []point, i int, tolerance float64, out []point) []point {
-	if flatness(p, i) < tolerance {
+// bezierSplit halves the curve at p[i] until it is flat, or the drawing has taken what it may. A curve whose flatness
+// is no finite number (its points so far out that the sums overflow) counts as flat: halving it would never make one.
+func bezierSplit(p []point, i int, tolerance float64, out []point, work *int) []point {
+	if f := flatness(p, i); f < tolerance || math.IsInf(f, 0) || math.IsNaN(f) || !spend(work, 1) {
 		if len(out) == 0 || math.Sqrt(distanceSq(out[len(out)-1], p[i])) > 1 {
 			out = append(out, p[i])
 		}
+		spend(work, drawnWork)
 		return append(out, p[i+3])
 	}
 	q1, q2, q3 := lerp(p[i], p[i+1], .5), lerp(p[i+1], p[i+2], .5), lerp(p[i+2], p[i+3], .5)
 	r1, r2 := lerp(q1, q2, .5), lerp(q2, q3, .5)
 	red := lerp(r1, r2, .5)
-	out = bezierSplit([]point{p[i], q1, r1, red}, 0, tolerance, out)
-	return bezierSplit([]point{red, r2, q3, p[i+3]}, 0, tolerance, out)
+	out = bezierSplit([]point{p[i], q1, r1, red}, 0, tolerance, out, work)
+	return bezierSplit([]point{red, r2, q3, p[i+3]}, 0, tolerance, out, work)
 }
 
-func pointsOnBezierCurves(p []point, tolerance float64) []point {
+func pointsOnBezierCurves(p []point, tolerance float64, work *int) []point {
 	var out []point
 	for i := 0; i < (len(p)-1)/3; i++ {
-		out = bezierSplit(p, i*3, tolerance, out)
+		out = bezierSplit(p, i*3, tolerance, out, work)
 	}
 	return out
 }
@@ -616,7 +629,7 @@ func polygonHachureLines(polygons [][]point, o *roughOptions) [][2]point {
 	if skip == 0 {
 		skip = 1
 	}
-	return hachureLines(polygons, gap, o.hachureAngle+90, skip)
+	return hachureLines(polygons, gap, o.hachureAngle+90, skip, o.work)
 }
 
 func rotatePoints(points []point, degrees float64) {
@@ -630,14 +643,14 @@ func rotatePoints(points []point, degrees float64) {
 }
 
 // hachureLines rotates the polygons in place and back, as hachure-fill does, so a second fill sees the same points.
-func hachureLines(polygons [][]point, gap, angle, step float64) [][2]point {
+func hachureLines(polygons [][]point, gap, angle, step float64, work *int) [][2]point {
 	gap = math.Max(gap, 0.1)
 	if angle != 0 {
 		for _, p := range polygons {
 			rotatePoints(p, angle)
 		}
 	}
-	lines := straightHachureLines(polygons, gap, step)
+	lines := straightHachureLines(polygons, gap, step, work)
 	if angle != 0 {
 		for _, p := range polygons {
 			rotatePoints(p, -angle)
@@ -650,7 +663,9 @@ func hachureLines(polygons [][]point, gap, angle, step float64) [][2]point {
 	return lines
 }
 
-func straightHachureLines(polygons [][]point, gap, step float64) [][2]point {
+// straightHachureLines scans the polygons from top to bottom, step by step, and draws every gap-th line across them;
+// each step and line takes from work.
+func straightHachureLines(polygons [][]point, gap, step float64, work *int) [][2]point {
 	type edge struct{ ymin, ymax, x, islope float64 }
 	var edges []*edge
 	for _, polygon := range polygons {
@@ -698,7 +713,7 @@ func straightHachureLines(polygons [][]point, gap, step float64) [][2]point {
 	type active struct{ e *edge }
 	var actives []active
 	y := edges[0].ymin
-	for iteration := 0; len(actives) > 0 || len(edges) > 0; iteration++ {
+	for iteration := 0; (len(actives) > 0 || len(edges) > 0) && spend(work, 1); iteration++ {
 		if len(edges) > 0 {
 			ix := -1
 			for i, e := range edges {
@@ -720,7 +735,7 @@ func straightHachureLines(polygons [][]point, gap, step float64) [][2]point {
 			return int((a.e.x - b.e.x) / math.Abs(a.e.x-b.e.x))
 		})
 		if step != 1 || math.Mod(float64(iteration), gap) == 0 {
-			for i := 0; i+1 < len(actives); i += 2 {
+			for i := 0; i+1 < len(actives) && spend(work, drawnWork); i += 2 {
 				lines = append(lines, [2]point{{jsRound(actives[i].e.x), y}, {jsRound(actives[i+1].e.x), y}})
 			}
 		}
@@ -877,7 +892,7 @@ func roughPath(d string, o *roughOptions) []opSet {
 	d = minusSpace.ReplaceAllString(d, "-")
 	segments := parsePath(d)
 	hasFill := o.fill != "" && o.fill != "transparent" && o.fill != "none"
-	sets := pointsOnPath(segments, 1, (1+o.roughness)/2)
+	sets := pointsOnPath(segments, 1, (1+o.roughness)/2, o.work)
 	shape := svgPath(segments, o)
 	var out []opSet
 	if hasFill {

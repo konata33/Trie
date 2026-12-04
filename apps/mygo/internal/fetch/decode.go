@@ -8,22 +8,112 @@ import (
 
 	"trie/internal/web"
 
+	"golang.org/x/net/html"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/unicode"
 )
 
-var charset = regexp.MustCompile(`charset[` + web.Space + `]*=[` + web.Space + `]*["']?([\w-]+)`)
+var (
+	// A Content-Type names its charset in its charset parameter; a <meta>'s content anywhere in it, as a browser's
+	// prescan reads it.
+	parameter = regexp.MustCompile(`;[` + web.Space + `]*charset[` + web.Space + `]*=[` + web.Space + `]*["']?([\w-]+)`)
+	charset   = regexp.MustCompile(`charset[` + web.Space + `]*=[` + web.Space + `]*["']?([\w-]+)`)
+	// An XML declaration names its document's encoding, white space allowed around its equals sign.
+	xmlEncoding = regexp.MustCompile(`<\?xml[^>]*encoding[` + web.Space + `]*=[` + web.Space + `]*["']([\w-]+)`)
+)
 
-// Charset is the charset a Content-Type names, read with
-// /charset\s*=\s*["']?([\w-]+)/i; "" when it names none. Labels
-// are case-insensitive, so the lowered spelling is returned.
+// FeedCharset is the charset a feed is read in: the known one its Content-Type names (Charset); else the encoding
+// its XML declaration names within its first 200 bytes; "" for neither, UTF-8.
+func FeedCharset(contentType string, body []byte) string {
+	if label := Charset(contentType); label != "" {
+		return label
+	}
+	// The cut at 200 bytes may split a character, which the pattern never needs.
+	return named(xmlEncoding, string(body[:min(len(body), 200)]))
+}
+
+// Charset is the charset a Content-Type's charset parameter names, read with
+// /;\s*charset\s*=\s*["']?([\w-]+)/i; "" when it names none, or a label the
+// WHATWG Encoding Standard does not know, so that the body's byte order mark
+// or its own declaration decides. Labels are case-insensitive, so the lowered
+// spelling is returned.
 func Charset(contentType string) string {
-	if m := charset.FindStringSubmatch(strings.Map(web.LowerASCII, contentType)); m != nil {
+	label := named(parameter, contentType)
+	if _, err := htmlindex.Get(label); err != nil {
+		return ""
+	}
+	return label
+}
+
+// named is the label re finds in s, lowered; "" for none.
+func named(re *regexp.Regexp, s string) string {
+	if m := re.FindStringSubmatch(strings.Map(web.LowerASCII, s)); m != nil {
 		return m[1]
 	}
 	return ""
+}
+
+// PageCharset is the charset an HTML page is read in: the known one its
+// Content-Type names (Charset); else the one its byte order mark gives; else, as a
+// browser's prescan finds it, the first known one a <meta charset>, or a
+// <meta http-equiv="Content-Type"> by its content, names within the page's
+// first 1,024 bytes (UTF-16 there reads as UTF-8, the markup having read as
+// ASCII, and x-user-defined as windows-1252); "" for none.
+func PageCharset(contentType string, body []byte) string {
+	if label := Charset(contentType); label != "" {
+		return label
+	}
+	switch {
+	case bytes.HasPrefix(body, []byte("\xef\xbb\xbf")):
+		return "utf-8"
+	case bytes.HasPrefix(body, []byte("\xfe\xff")):
+		return "utf-16be"
+	case bytes.HasPrefix(body, []byte("\xff\xfe")):
+		return "utf-16le"
+	}
+	z := html.NewTokenizer(bytes.NewReader(body[:min(len(body), 1024)]))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return ""
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, more := z.TagName()
+			if string(name) != "meta" {
+				continue
+			}
+			var label, content string
+			pragma := false
+			for more {
+				var k, v []byte
+				k, v, more = z.TagAttr()
+				switch string(k) {
+				case "charset":
+					label = string(v)
+				case "content":
+					content = named(charset, string(v))
+				case "http-equiv":
+					pragma = strings.EqualFold(string(v), "content-type")
+				}
+			}
+			if label == "" && pragma {
+				label = content
+			}
+			e, err := htmlindex.Get(label)
+			if err != nil {
+				continue
+			}
+			switch name, _ := htmlindex.Name(e); {
+			case strings.HasPrefix(name, "utf-16"):
+				return "utf-8"
+			case name == "x-user-defined":
+				return "windows-1252"
+			default:
+				return name
+			}
+		}
+	}
 }
 
 // Decode is new TextDecoder(label).decode(body), the WHATWG Encoding

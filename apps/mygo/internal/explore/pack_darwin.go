@@ -3,7 +3,7 @@ package explore
 import (
 	"errors"
 	"image"
-	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -18,9 +18,25 @@ import (
 // capture's 2880 × 1800, which the app's own frames wait for, and the PNG is then decoded again; this does neither,
 // and falls back to it only when the pixels come in a layout it does not read.
 func snapshot(win *mygo.Window) (image.Image, error) {
+	return shoot(win, nil, 10*time.Second, func() (image.Image, error) { return capturePNG(win) })
+}
+
+// SnapshotWebView is web view v's page as it shows now, read off the main thread as snapshot reads a window's, for
+// WebView.CapturePage encodes it as PNG on the main thread too: v found among the web views of its window by its page's
+// address, which starts with at, WebKit waited for most at the longest. Without a picture, an error.
+func SnapshotWebView(v *mygo.WebView, at string, most time.Duration) (image.Image, error) {
+	return shoot(v.Window(), func(web objc.ID) bool { return strings.HasPrefix(pageAddress(web), at) }, most, nil)
+}
+
+// shoot is the page of the web view in win that pick picks (the first, for nil) as snapshot takes it, WebKit waited for
+// most; fallback, nil for none, takes it as PNG where WebKit gives no picture or its pixels are not read.
+func shoot(win *mygo.Window, pick func(objc.ID) bool, most time.Duration, fallback func() (image.Image, error)) (image.Image, error) {
 	c, err := quartz()
 	if err != nil {
-		return capturePNG(win)
+		if fallback == nil {
+			return nil, err
+		}
+		return fallback()
 	}
 	type answer struct {
 		pic uintptr // a CGImage, retained, or 0
@@ -30,7 +46,7 @@ func snapshot(win *mygo.Window) (image.Image, error) {
 	gaveUp := false
 	got := make(chan answer, 1)
 	mygo.RunOnMain(func() {
-		web := webViewIn(objc.ID(win.NativeHandle()).Send(objc.RegisterName("contentView")))
+		web := webViewIn(objc.ID(win.NativeHandle()).Send(objc.RegisterName("contentView")), pick)
 		if web == 0 {
 			got <- answer{why: "no web view"}
 			return
@@ -58,20 +74,22 @@ func snapshot(win *mygo.Window) (image.Image, error) {
 	var a answer
 	select {
 	case a = <-got:
-	case <-time.After(10 * time.Second):
+	case <-time.After(most):
 		mu.Lock()
 		gaveUp = true
 		select {
 		case a = <-got: // it came as the wait ran out, retained
 		default:
-			a.why = "no answer in 10 s"
+			a.why = "no answer in " + most.String()
 		}
 		mu.Unlock()
 	}
 	if a.pic == 0 {
 		// WebKit's own capture, once more: what failed may have been a moment's.
-		if img, err := capturePNG(win); err == nil {
-			return img, nil
+		if fallback != nil {
+			if img, err := fallback(); err == nil {
+				return img, nil
+			}
 		}
 		return nil, errors.New("explore: WebKit took no picture of the page: " + a.why)
 	}
@@ -79,7 +97,10 @@ func snapshot(win *mygo.Window) (image.Image, error) {
 	if img := c.pixels(a.pic); img != nil {
 		return img, nil
 	}
-	return capturePNG(win)
+	if fallback == nil {
+		return nil, errors.New("explore: the page's pixels come in a layout not read")
+	}
+	return fallback()
 }
 
 // quartzCalls are the CoreGraphics and CoreFoundation functions a snapshot's pixels are read with.
@@ -173,107 +194,31 @@ func (c *quartzCalls) pixels(pic uintptr) image.Image {
 	return img
 }
 
-// keptFiles is what WebKit holds of win's page, as it saves a page as a web archive: the files it loaded and still
-// uses (style sheets, pictures, fonts, scripts), each with its address and type, read from memory and not asked for
-// again. A file a script loaded for itself, as a WebGL texture, is not among them. The archive is read off the main
-// thread, as one of a few hundred files takes tens of milliseconds the app's frames would wait for.
-func keptFiles(win *mygo.Window) ([]keptFile, error) {
-	var mu sync.Mutex
-	gaveUp := false
-	got := make(chan objc.ID, 1) // the archive's data, retained, or 0
-	mygo.RunOnMain(func() {
-		web := webViewIn(objc.ID(win.NativeHandle()).Send(objc.RegisterName("contentView")))
-		if web == 0 {
-			got <- 0
-			return
-		}
-		var blk objc.Block
-		blk = objc.NewBlock(func(_ objc.Block, data, _ objc.ID) {
-			defer blk.Release()
-			mu.Lock()
-			defer mu.Unlock()
-			if data == 0 || gaveUp {
-				got <- 0
-				return
-			}
-			got <- data.Send(objc.RegisterName("retain"))
-		})
-		web.Send(objc.RegisterName("createWebArchiveDataWithCompletionHandler:"), blk)
-	})
-	var data objc.ID
-	late := false
-	select {
-	case data = <-got:
-	case <-time.After(5 * time.Second):
-		mu.Lock()
-		gaveUp = true
-		select {
-		case data = <-got: // it came as the wait ran out, retained
-		default:
-			late = true
-		}
-		mu.Unlock()
-	}
-	if late {
-		return nil, errors.New("explore: WebKit did not give the page's files")
-	}
-	if data == 0 {
-		return nil, errors.New("explore: WebKit gave none of the page's files")
-	}
-	// Foundation's autoreleased objects go into a pool of this thread's, which the goroutine keeps until it is done.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(objc.RegisterName("new"))
-	defer pool.Send(objc.RegisterName("drain"))
-	defer data.Send(objc.RegisterName("release"))
-	return archived(data), nil
-}
-
-// webViewIn is the first WKWebView in view's tree, or 0.
-func webViewIn(view objc.ID) objc.ID {
+// webViewIn is the first WKWebView in view's tree that pick picks (any, for nil), or 0.
+func webViewIn(view objc.ID, pick func(objc.ID) bool) objc.ID {
 	if view == 0 {
 		return 0
 	}
 	if objc.Send[bool](view, objc.RegisterName("isKindOfClass:"), objc.ID(objc.GetClass("WKWebView"))) {
-		return view
+		if pick == nil || pick(view) {
+			return view
+		}
+		return 0
 	}
 	subs := view.Send(objc.RegisterName("subviews"))
 	for i := range objc.Send[uint](subs, objc.RegisterName("count")) {
-		if web := webViewIn(subs.Send(objc.RegisterName("objectAtIndex:"), i)); web != 0 {
+		if web := webViewIn(subs.Send(objc.RegisterName("objectAtIndex:"), i), pick); web != 0 {
 			return web
 		}
 	}
 	return 0
 }
 
-// archived is the files a web archive holds besides the page itself (its WebSubresources), read while the archive's
-// data is held and an autorelease pool is in place.
-func archived(data objc.ID) []keptFile {
-	if data == 0 {
-		return nil
+// pageAddress is the address of the page in web, a WKWebView; "" for none.
+func pageAddress(web objc.ID) string {
+	u := web.Send(objc.RegisterName("URL"))
+	if u == 0 {
+		return ""
 	}
-	list := objc.ID(objc.GetClass("NSPropertyListSerialization")).Send(objc.RegisterName("propertyListWithData:options:format:error:"), data, uint(0), uintptr(0), uintptr(0))
-	key := func(dict objc.ID, k string) objc.ID {
-		return dict.Send(objc.RegisterName("objectForKey:"), objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), k))
-	}
-	text := func(s objc.ID) string {
-		if s == 0 {
-			return ""
-		}
-		return objc.Send[string](s, objc.RegisterName("UTF8String"))
-	}
-	subs := key(list, "WebSubresources")
-	var out []keptFile
-	for i := range objc.Send[uint](subs, objc.RegisterName("count")) {
-		r := subs.Send(objc.RegisterName("objectAtIndex:"), i)
-		body := key(r, "WebResourceData")
-		n := objc.Send[uint](body, objc.RegisterName("length"))
-		if n == 0 || n > packFileBytes {
-			continue
-		}
-		f := keptFile{URL: text(key(r, "WebResourceURL")), Type: text(key(r, "WebResourceMIMEType")), Data: make([]byte, n)}
-		body.Send(objc.RegisterName("getBytes:length:"), unsafe.Pointer(&f.Data[0]), n)
-		out = append(out, f)
-	}
-	return out
+	return objc.Send[string](u.Send(objc.RegisterName("absoluteString")), objc.RegisterName("UTF8String"))
 }

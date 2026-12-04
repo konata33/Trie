@@ -5,13 +5,8 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -48,24 +43,26 @@ const (
 	wallColumn = 240 // the narrowest a column of sheets is
 	paperRest  = 3   // titles under the newest on a writer's sheet
 	articles   = "articles"
-	captures   = "captures" // the block of pages captured (PAGES.md 拓本)
 )
 
 // mapBlock is one block of the map: a kind's designs or a gallery's (g),
-// the articles, by writer, or the pages captured (packs).
+// or the articles, by writer.
 type mapBlock struct {
 	key     string
 	g       *favGroup
 	writers []*favGroup
-	packs   []*packItem
 	n       int
 }
 
-// mapMatch is a block's identity across the map and its strip; tileMatch a
-// keep's in a block, across its tile and its place zoomed in.
+// mapMatch is a block's identity across the map and its strip, and tabMatch
+// its tab's; tileMatch a keep's in a block, across its tile on the map and
+// its place zoomed in; railMatch the same across its tile in the strip and
+// its place zoomed in.
 type (
 	mapMatch  struct{ key string }
+	tabMatch  struct{ key string }
 	tileMatch struct{ block, key string }
+	railMatch struct{ block, key string }
 )
 
 // mapBlocks are the map's blocks in an order that holds as keeps come and
@@ -94,39 +91,9 @@ func mapBlocks(groups []*favGroup) []mapBlock {
 	return out
 }
 
-// blocks are the map's blocks as query finds them: mapBlocks, then the
-// pages captured.
-func (a *App) blocks(groups []*favGroup, query string) []mapBlock {
-	out := mapBlocks(groups)
-	if ps := a.shelved(query); len(ps) > 0 {
-		out = append(out, mapBlock{key: captures, packs: ps, n: len(ps)})
-	}
-	return out
-}
-
-// shelved are the pages captured, newest first, from the moment each is
-// pressed: being taken, waiting, taken, or not taken; those whose name or
-// address hold what is typed.
-func (a *App) shelved(query string) []*packItem {
-	q := strings.ToLower(strings.TrimSpace(query))
-	var out []*packItem
-	for _, it := range a.capture.items {
-		if it.gone {
-			continue
-		}
-		if q == "" || strings.Contains(strings.ToLower(it.Name), q) || strings.Contains(strings.ToLower(it.URL), q) {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
-// blockName is what a block is: its kind, its gallery, the articles or the
-// pages captured.
+// blockName is what a block is: its kind, its gallery or the articles.
 func blockName(b mapBlock) string {
 	switch {
-	case b.packs != nil:
-		return locales.FavoritesCaptures()
 	case b.g == nil:
 		return locales.FavoritesArticles()
 	case b.g.kind != "":
@@ -263,38 +230,59 @@ func mapRows(rs []float32, w, h, gap float32) []ui.Rect {
 }
 
 // zoomTo zooms the map into block k, or ("") out to the whole of it. From
-// the keys, the focus goes to the first keep in, or back to the block.
+// the keys it just changes, what goes too, and the focus goes to the first
+// keep in, or back to the block.
 func (a *App) zoomTo(c *ui.Context, k string) {
 	fs := a.favs()
 	if fs.kind == k {
 		return
 	}
 	if a.kbd {
+		c.DisableAnimations()
 		fs.focus = favFirst
 		if k == "" {
 			fs.focus = "m:" + fs.kind
 		}
 	}
-	fs.kind, fs.turned, fs.railFor = k, c.Now(), ""
+	fs.from, fs.kind, fs.turned, fs.railFor = fs.kind, k, c.Now(), ""
 	fs.shelves.ScrollTo(0, 0, ui.Animation{})
 }
 
-// mapTr is how a block or a keep moves: zooming, it flies from where the
-// other side showed it (a tile growing into its place, a block folding into
-// the strip); otherwise as keeps come and go (listMove), still matched so
-// that the next zoom finds it.
+// mapTr is how a block, a keep or a writer's sheet moves: as keeps come and
+// go (listMove), and, zooming in or out, from where the other of its match
+// showed it (a tile growing into its place, a block folding into the
+// strip), both drawn at each size on the way, the one coming over the one
+// going as they cross. Under less motion places and sizes change at once,
+// and what comes and goes fades where it is.
 func (a *App) mapTr(c *ui.Context, match any, quiet bool) ui.ElementTransition {
-	fs := a.favs()
-	if match != nil && c.Now().Sub(fs.turned) < crossingTime {
-		d := motion.Deep
-		if fs.kind == "" {
-			d = motion.Back
-		}
-		return a.tr(c, d.Crossing().Shared(match))
+	spring := motion.Carry
+	t := ui.ElementTransition{Animation: &spring, Position: true, Size: true, ExitDuration: motion.FollowFor, ExitEase: motion.Ease,
+		Enter: &ui.Motion{Scale: shrunk}, Exit: &ui.Motion{Scale: shrunk}, Match: match, Fly: match != nil}
+	switch {
+	case quiet:
+		return motion.Instant(t)
+	case a.still(c):
+		t.Position, t.Size, t.Colors = false, false, true
 	}
-	t := a.listMove(c, quiet)
-	t.Match = match
+	return a.tr(c, t)
+}
+
+// railTr is what holds a keep zoomed into, within its place: the same keep
+// as its tile in the strip, which it flies out of as its block is chosen
+// there, and back into as another is. It moves only as it flies; its place
+// moves it otherwise.
+func (a *App) railTr(c *ui.Context, block, key string, quiet bool) ui.ElementTransition {
+	t := a.mapTr(c, railMatch{block, key}, quiet)
+	t.Position, t.Size, t.Colors, t.Enter, t.Exit = false, false, true, nil, nil
 	return t
+}
+
+// laidIn places e at r in a box w×h, in fractions of it: drawn at each size
+// on its way, as a block folding into the strip, what it holds keeps its
+// place in it, a picture's cover and a tab's size their own.
+func laidIn(e ui.Element, r ui.Rect, w, h float32) ui.Element {
+	w, h = max(w, 1), max(h, 1)
+	return e.Absolute().LeftPercent(100 * r.X / w).TopPercent(100 * r.Y / h).WidthPercent(100 * r.W / w).HeightPercent(100 * r.H / h)
 }
 
 // favRail is the strip beside the block zoomed into, blocks[at]: the map in
@@ -303,10 +291,12 @@ func (a *App) mapTr(c *ui.Context, match any, quiet bool) ui.ElementTransition {
 func (a *App) favRail(c *ui.Context, blocks []mapBlock, at int, h float32, quiet bool, stop string, live bool) {
 	fs := a.favs()
 	rects, rh := railRects(blocks, h)
-	if live && fs.railFor != fs.kind {
-		fs.railFor = fs.kind
+	// Brought again wherever the strip changes under it: a search narrowing or cleared, blocks coming or going.
+	if live && (fs.railFor != fs.kind || fs.railAt != rects[at]) {
+		fs.railFor, fs.railAt = fs.kind, rects[at]
 		if r := rects[at]; r.Y < fs.rail.Y || r.Y+r.H > fs.rail.Y+h {
-			fs.rail.ScrollTo(0, max(0, min(rh-h, r.Y+r.H/2-h/2)), ui.Animation{})
+			// Set, not glided to: a glide stops where the strip reached before it grew this frame.
+			fs.rail.Y = max(0, min(rh-h, r.Y+r.H/2-h/2))
 		}
 	}
 	ui.Box(c.Key("rail")).Width(mapRail).Height(h).Shrink(0).Sticky().Top(24).Role(ui.RoleList).Label(locales.TabFavorites()).Children(func() {
@@ -326,28 +316,38 @@ func (a *App) favMap(c *ui.Context, p page, groups []*favGroup, blocks []mapBloc
 	fs := a.favs()
 	w := min(a.area.W, 1200) - 64
 	// While a search hides the block zoomed into, the map shows what it finds (favoritesPage).
+	// The map and the zoom fade where they stand as one gives way to the other: what flies between them (the
+	// blocks, the keeps) flies over that, and what does not fades. The map goes at once, but under less motion: all
+	// of it flies but the tab of the block zoomed into, which goes with the picture lifting off under it.
 	if fs.kind == "" || !slices.ContainsFunc(blocks, func(b mapBlock) bool { return b.key == fs.kind }) {
 		rects := mapRects(blocks, ui.Rect{W: w, H: h}, mapGap)
-		ui.Box(c.Key("map")).Width(w).Height(h).Margin(0, 0, 32, 0).Role(ui.RoleList).Label(locales.TabFavorites()).Children(func() {
-			for i, b := range blocks {
-				a.mapBlock(c, b, rects[i], false, quiet, stop, live)
-			}
-		})
+		fade := a.fades(c)
+		if !a.still(c) {
+			fade.ExitDuration = -1
+		}
+		ui.Box(c.Key("map")).Width(w).Height(h).Margin(0, 0, 32, 0).Role(ui.RoleList).Label(locales.TabFavorites()).Transition(fade).
+			Children(func() {
+				for i, b := range blocks {
+					a.mapBlock(c, b, rects[i], false, quiet, stop, live)
+				}
+			})
 		return
 	}
 	at := slices.IndexFunc(blocks, func(b mapBlock) bool { return b.key == fs.kind })
 	in := blocks[at]
-	ui.Row(c.Key("zoom")).FillWidth().Gap(24).AlignItems(ui.Start).Padding(0, 0, 64, 0).Children(func() {
+	zoom := ui.Row(c.Key("zoom")).FillWidth().Gap(24).AlignItems(ui.Start).Padding(0, 0, 64, 0).Transition(a.fades(c))
+	if len(fs.picked) > 0 && zoom.Clicked() && live {
+		fs.picked = nil // a click on no keep lets go of the ones chosen
+	}
+	zoom.Children(func() {
 		// A map of one block has no strip: it would only show that block cut down.
 		mw := w
 		if len(blocks) > 1 {
 			mw = w - mapRail - 24
 			a.favRail(c, blocks, at, h, quiet, stop, live)
 		}
-		ui.Column(c.Key("in:" + in.key)).Width(mw).Shrink(0).Children(func() {
+		ui.Column(c.Key("in:" + in.key)).Width(mw).Shrink(0).Transition(a.fades(c)).Children(func() {
 			switch {
-			case in.packs != nil:
-				a.mapPacks(c, in, mw, h, quiet, stop, live)
 			case in.g == nil:
 				a.mapPapers(c, p, in, mw, quiet, stop, live)
 			default:
@@ -365,10 +365,7 @@ func (a *App) mapBlock(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool, s
 	key := "m:" + b.key
 	in := fs.kind == b.key
 	label := locales.FavoritesWorkCount(blockName(b), b.n)
-	switch {
-	case b.packs != nil:
-		label = locales.FavoritesCaptureCount(blockName(b), b.n)
-	case b.g == nil:
+	if b.g == nil {
 		label = locales.FavoritesWriterCount(blockName(b), b.n)
 	}
 	radius := float32(12)
@@ -380,7 +377,7 @@ func (a *App) mapBlock(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool, s
 		FocusRing(false).KeyShortcuts(0, ui.KeyEnter)
 	var match any = mapMatch{b.key}
 	if mini && in {
-		// Its tiles grew into the page: the strip's own comes in as it does.
+		// Its keeps grew into the page: in the strip it comes and goes with the strip, where it stands.
 		match = nil
 	}
 	btn.Transition(a.mapTr(c, match, quiet))
@@ -401,13 +398,7 @@ func (a *App) mapBlock(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool, s
 		btn.FocusRing(true).FocusRingOffset(2)
 	}
 	lit := btn.Hovered() || focus || mini && in
-	if mini {
-		rest := float32(0.4)
-		if lit {
-			rest = 1
-		}
-		btn.Opacity(btn.AnimateTo("rest", rest, a.ease(motion.Hover)))
-	} else {
+	if !mini {
 		a.give(btn, 0.99)
 	}
 	if b.g != nil && !mini {
@@ -417,30 +408,109 @@ func (a *App) mapBlock(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool, s
 		fs.ctx = keepOpen(fs.ctx, key, ctx)
 	}
 	a.tip(c, btn, blockName(b), mini)
+	// Keeps flying are drawn whole over everything until they land. Just zoomed out of, the block's keeps fly back
+	// into it (landing): it stays lit, and its tab, which they would cover and then show at once, waits until they
+	// have landed. Just chosen in the strip, its keeps lift off over its tab (lifting): the tab goes with them, and
+	// comes back once they are clear.
+	since, flights := c.Now().Sub(fs.turned), !a.kbd && !a.still(c)
+	landing := flights && fs.from == b.key && !in && since < crossingTime
+	lifting := flights && mini && in && fs.from != "" && since < motion.FadeIn
+	// In the strip a block rests dim, lit while pointed at or zoomed into. Its keeps flying back into it are drawn
+	// whole over the strip until they land: it stays lit until then. A block folding in from the map dims on its way.
+	rest := a.ease(motion.FadeIn)
+	if mini && flights && !in && fs.from == "" && since < crossingTime {
+		if btn.LayoutBounds().W <= 0 {
+			btn.Jump("rest", 1)
+		}
+		rest = motion.Carry
+	}
+	dimmed, dim := btn, float32(1)
 	btn.Children(func() {
-		switch {
-		case b.packs != nil:
-			for i, t := range mosaic(len(b.packs), r.W, r.H, mapTileGap) {
-				it := b.packs[i]
-				if it.state != packTaken {
-					a.mapPackTile(c, b.key, it, t, mini, quiet)
-					continue
+		// What it holds. On the map, its keeps' tiles, the same keeps as their places zoomed in. In the strip,
+		// another block's are its keeps' tiles there, which they fly out of as it is chosen and back into as it is
+		// let go of; the block zoomed into holds its own, the same pictures sharing nothing, there as its keeps lift
+		// off and until they have landed back, so that its place in the strip never shows empty.
+		// Under less motion nothing flies, and the block zoomed into holds its tiles there as another does.
+		still := a.still(c)
+		hold := func() {
+			switch {
+			case !mini:
+				landing = a.mapHold(c, "map", b, r, false, lit, quiet) && landing
+			default:
+				if !in || still {
+					landing = a.mapHold(c, "rail", b, r, false, lit, quiet) && landing
 				}
-				a.mapTile(c, b.key, "p:"+it.ID, it.Name, a.packPic(it, t.W), t, lit, mini, quiet)
-			}
-		case b.g == nil:
-			a.mapWriters(c, b, r, mini, quiet)
-		default:
-			for i, t := range mosaic(len(b.g.list), r.W, r.H, mapTileGap) {
-				art := b.g.list[i]
-				a.mapTile(c, b.key, "k:"+art.ID, titleOf(art.Title), a.wallPic(art.ID), t, lit, mini, quiet)
+				if !still && (in || landing) {
+					a.mapHold(c, "in", b, r, true, lit, quiet)
+				}
+				ring := ui.Box(c.Key("ring")).Absolute().Fill().Radius(radius).IgnoreInput(true).InsetShadow(0, 0, 0, 1, theme.EdgeHover)
+				d := motion.FadeOut
+				if in {
+					d = motion.FadeIn
+				}
+				if v := ring.AnimateTo("on", pick(in, 1, 0), a.ease(d)); v < 1 {
+					ring.Opacity(v)
+				}
 			}
 		}
-		a.mapTab(c, b, mini, lit)
-		if mini && in {
-			ui.Box(c.Key("in")).Absolute().Fill().Radius(radius).IgnoreInput(true).InsetShadow(0, 0, 0, 1, theme.EdgeHover)
+		// The articles' words and the strip's bars for them never show through each other as the block flies
+		// between the map and the strip: it stands on the window's own ground, which its gaps show anyway, drawn
+		// over the side it leaves.
+		if b.g == nil {
+			ui.Box(c.Key("ground")).Absolute().Fill().Background(theme.Window).IgnoreInput(true)
+		}
+		// In the strip a block dims what it holds and its tab rather than itself: the articles' ground stays whole,
+		// and a tab flying on its own between the map and the strip dims on its way with the block, not as it lands.
+		if mini {
+			dimmed = ui.Box(c.Key("dim")).Absolute().Fill()
+			dimmed.Children(hold)
+			dim = btn.AnimateTo("rest", pick(lit || landing, 1, 0.4), rest)
+		} else {
+			hold()
+		}
+		a.mapTab(c, b, mini, lit, landing, lifting, dim, quiet)
+	})
+	if dim < 1 {
+		dimmed.Opacity(dim)
+	}
+}
+
+// mapHold is what block b holds, over r, as name: its designs' tiles or its
+// writers' sheets, sharing nothing when own (holdMatch). It reports whether
+// one may be on its way to its place (flies).
+func (a *App) mapHold(c *ui.Context, name string, b mapBlock, r ui.Rect, own, lit, quiet bool) (flying bool) {
+	mini := name != "map"
+	match := holdMatch(b.key, mini, own)
+	ui.Box(c.Key(name)).Absolute().Fill().Children(func() {
+		if b.g == nil {
+			flying = a.writerSheets(c, b, r, mini, own, quiet)
+			return
+		}
+		for i, t := range mosaic(len(b.g.list), r.W, r.H, mapTileGap) {
+			art := b.g.list[i]
+			flying = flies(a.mapTile(c, "k:"+art.ID, titleOf(art.Title), a.wallPic(art.ID), t, r, lit, mini, a.mapTr(c, match("k:"+art.ID), quiet))) || flying
 		}
 	})
+	return flying
+}
+
+// flies reports whether e, a tile or a sheet, may be on its way to its place:
+// new (not laid out yet, before a flight shows it) or moving.
+func flies(e ui.Element) bool { return e.LayoutBounds().W <= 0 || e.Transitioning() }
+
+// holdMatch is what the tile of a keep in block, by its key, shares with its
+// place zoomed into: on the map, tileMatch; in the strip, railMatch; the
+// block zoomed into's own in the strip, nothing.
+func holdMatch(block string, mini, own bool) func(string) any {
+	return func(k string) any {
+		switch {
+		case !mini:
+			return tileMatch{block, k}
+		case !own:
+			return railMatch{block, k}
+		}
+		return nil
+	}
 }
 
 // mapTab is a block's tab, cut into its top-left corner in the window's
@@ -448,7 +518,7 @@ func (a *App) mapBlock(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool, s
 // gallery's face, and how many it holds. The block's edges turn round into
 // it at either side as its own corner turns out, so that its outline runs
 // on around the tab rather than stopping at a patch laid over it.
-func (a *App) mapTab(c *ui.Context, b mapBlock, mini, lit bool) {
+func (a *App) mapTab(c *ui.Context, b mapBlock, mini, lit, landing, lifting bool, dim float32, quiet bool) {
 	r, size := float32(12), float32(28)
 	tab := ui.Row(c.Key("tab")).Absolute().Left(0).Top(0).Height(44).Gap(10).Padding(0, 16, 0, 12).AlignItems(ui.Center)
 	if mini {
@@ -456,14 +526,33 @@ func (a *App) mapTab(c *ui.Context, b mapBlock, mini, lit bool) {
 		tab.Height(24).Gap(0).Padding(0, 4, 0, 4)
 	}
 	tab.Background(theme.Window).Radius(0, 0, r, 0).ZIndex(2).IgnoreInput(true).AccessHidden(true)
+	// It goes between the map and the strip with its block, over the keeps flying, and the tab of the block zoomed
+	// into from its corner of the map into its place in the strip. Back on the map, that block's waits instead.
+	var match any = tabMatch{b.key}
+	if landing && !mini {
+		match = nil
+	}
+	tab.Transition(a.mapTr(c, match, quiet))
+	// Out of the way of keeps flying under it (mapBlock): gone with them as they lift off, waiting while they land.
+	var shown float32
+	switch {
+	case lifting:
+		shown = tab.Jump("shown", 0)
+	case landing:
+		shown = tab.AnimateTo("shown", 0, a.ease(motion.FadeOut))
+	default:
+		shown = tab.AnimateTo("shown", 1, a.ease(motion.FadeIn))
+	}
+	// Dimmed with its block in the strip, which dims what it holds rather than itself (mapBlock).
+	if shown *= dim; shown < 1 {
+		tab.Opacity(shown)
+	}
 	color := theme.Text2
 	if lit {
 		color = theme.Text
 	}
-	tab.TextColor(tab.AnimateColor("fg", color, a.ease(motion.Hover))).Children(func() {
+	tab.TextColor(tab.AnimateColor("fg", color, a.ease(motion.FadeIn))).Children(func() {
 		switch {
-		case b.packs != nil:
-			a.icon(c, "capture", size, lit)
 		case b.g == nil:
 			a.icon(c, kindGlyph(articles), size, lit)
 		case b.g.kind != "":
@@ -484,31 +573,12 @@ func (a *App) mapTab(c *ui.Context, b mapBlock, mini, lit bool) {
 	})
 }
 
-// mapPackTile is a page captured on its block while it is being taken, waits
-// or was not taken: its picture as it stands, as in the island.
-func (a *App) mapPackTile(c *ui.Context, block string, it *packItem, r ui.Rect, mini, quiet bool) {
-	key := "p:" + it.ID
-	t := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).ClipX().ClipY().Background(theme.Window).IgnoreInput(true)
-	if !mini {
-		t.Transition(a.mapTr(c, tileMatch{block, key}, quiet))
-	}
-	d := a.developingOf(c, t, it, c.Now(), a.still(c))
-	// The page's 16:10 covers the tile from its top, as its first screen will.
-	w, h := max(r.W, r.H*16/10), max(r.H, r.W*10/16)
-	t.Children(func() {
-		ui.Box(c).Absolute().Left((r.W-w)/2).Top(0).Size(w, h).Draw(func(p *ui.Painter, r ui.Rect) { paintDeveloping(p, r, d) })
-	})
-}
-
-// mapTile is a design or a page captured on a block, key: its picture pic
-// filling its tile, dimmed as pictures are on the wall of a page, whole while
+// mapTile is a design on a block in, key: its picture pic
+// filling its tile r, dimmed as pictures are on the wall of a page, whole while
 // its block is pointed at. One with no picture to be had shows its title.
-func (a *App) mapTile(c *ui.Context, block, key, title string, pic *favPic, r ui.Rect, lit, mini, quiet bool) {
-	t := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).ClipX().ClipY().Background(theme.Surface).IgnoreInput(true)
-	if !mini {
-		t.Transition(a.mapTr(c, tileMatch{block, key}, quiet))
-	}
-	t.Children(func() {
+func (a *App) mapTile(c *ui.Context, key, title string, pic *favPic, r, in ui.Rect, lit, mini bool, tr ui.ElementTransition) ui.Element {
+	t := laidIn(ui.Box(c.Key(key)), r, in.W, in.H).ClipX().ClipY().Background(theme.Surface).IgnoreInput(true).Transition(tr)
+	return t.Children(func() {
 		switch {
 		case pic == nil:
 			a.breathing(c, theme.Hover)
@@ -521,7 +591,7 @@ func (a *App) mapTile(c *ui.Context, block, key, title string, pic *favPic, r ui
 			if lit {
 				bright = 1
 			}
-			if v := 1 - t.AnimateTo("bright", bright, a.ease(motion.Lean)); v > 0.001 {
+			if v := 1 - t.AnimateTo("bright", bright, a.glow()); v > 0.001 {
 				ui.Box(c).Absolute().Fill().Background(theme.Darken).Opacity(v)
 			}
 		case !pic.done:
@@ -535,8 +605,21 @@ func (a *App) mapTile(c *ui.Context, block, key, title string, pic *favPic, r ui
 
 // mapWriters are the articles' block: each writer a sheet, as large as
 // they are kept from often, their face and name over their titles in the
-// articles' own face; in the strip, their face.
-func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool) {
+// articles' own face; in the strip, their face. It reports whether a sheet
+// may be on its way to its place (flies).
+func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool) bool {
+	return a.writerSheets(c, b, r, mini, mini && a.favs().kind == b.key, quiet)
+}
+
+// writerSheets is mapWriters; own, the strip's own sheets of the block
+// zoomed into (holdMatch). Each sheet's words keep the sheet's own width at
+// each size on the way, cut by it rather than wrapped anew.
+func (a *App) writerSheets(c *ui.Context, b mapBlock, r ui.Rect, mini, own, quiet bool) (flying bool) {
+	fs := a.favs()
+	match := holdMatch(b.key, mini, own)
+	// Coming in over the other side's words (wordsIn): on the map, as it opens again; in the strip, as the
+	// articles fold into it from the map or from their papers.
+	words := a.wordsIn(c, !mini && fs.kind == "" || mini && !own && fs.kind != articles && (fs.from == "" || fs.from == articles))
 	ws := make([]float32, len(b.writers))
 	for i, g := range b.writers {
 		ws[i] = float32(len(g.list))
@@ -545,7 +628,9 @@ func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool)
 	cut(ws, ui.Rect{W: r.W, H: r.H}, mapTileGap, 2.5, rs)
 	for i, g := range b.writers {
 		s := rs[i]
-		sheet := ui.Column(c.Key(g.src.ID)).Absolute().Left(s.X).Top(s.Y).Size(s.W, s.H).Background(theme.Surface).ClipX().ClipY().IgnoreInput(true)
+		sheet := laidIn(ui.Column(c.Key(g.src.ID)), s, r.W, r.H).Background(theme.Surface).ClipX().ClipY().IgnoreInput(true).
+			Transition(a.mapTr(c, match("a:"+g.src.ID), quiet))
+		flying = flies(sheet) || flying
 		if mini {
 			// Clear of the tab: under it, or beside it if the sheet is too short to be read under it.
 			top, left := float32(6), float32(6)
@@ -556,10 +641,15 @@ func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool)
 					left = 30
 				}
 			}
-			sheet.Padding(top, 6, 6, left).Gap(3).AlignItems(ui.Start).Children(func() { a.mapGreek(c, g, s.W-6-left, s.H-top-6) })
+			sheet.Padding(top, 6, 6, left).Children(func() {
+				bars := ui.Column(c.Key("words")).Gap(3).AlignItems(ui.Start).Shrink(0)
+				if words < 1 {
+					bars.Opacity(words)
+				}
+				bars.Children(func() { a.mapGreek(c, g, s.W-6-left, s.H-top-6) })
+			})
 			continue
 		}
-		sheet.Transition(a.mapTr(c, tileMatch{articles, "a:" + g.src.ID}, quiet))
 		// The sheet under the tab sets its face and name beside the tab, centred on it (44 tall, 12 + 28 + 10 +
 		// its count + 16 wide), and its titles from under it.
 		top, under, beside := float32(16), float32(2), float32(0)
@@ -575,37 +665,64 @@ func (a *App) mapWriters(c *ui.Context, b mapBlock, r ui.Rect, mini, quiet bool)
 		if s.W < 160 {
 			lines = 1
 		}
-		sheet.Padding(top, 16, 16, 16).Gap(10).Children(func() {
-			ui.Row(c.Key("by")).Gap(8).AlignItems(ui.Center).Margin(0, 0, under, beside).Children(func() {
-				a.face(c, a.iconOf(g.src), "face", 16)
-				ui.Text(c, nameOf(g.src)).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Text2).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-			for j, art := range g.list {
-				t := titleOf(art.Title)
-				if j > 0 {
-					ui.Text(c.Key(art.ID), t).Font(reader.TitleFont(t)).FontSize(theme.Item).LineHeight(22.0 / 15).FontWeight(500).TextColor(theme.Text2).
-						SingleLine().Ellipsis("…")
-					continue
-				}
-				ui.Text(c.Key(art.ID), t).Font(reader.TitleFont(t)).FontSize(lead).LineHeight(1.4).FontWeight(600).TextColor(theme.Text).
-					MaxLines(lines).Ellipsis("…")
-				// Under a writer kept from once or twice, how their newest opens, as many lines as the sheet
-				// holds over the rest: their face's line, the title's two and the other title's. Only then is the
-				// article read for it (sheetOpening), not for every writer on the map.
-				if lines := int((s.H - top - 16 - 24 - under - 2*lead*1.4 - 10 - float32(len(g.list)-1)*32) / 24); len(g.list) <= 2 && lines > 0 {
-					if paras := a.sheetOpening(art); len(paras) > 0 {
-						t := strings.Join(paras, "\n")
-						family, scale := reader.PassageFace(t)
-						ui.Text(c.Key("opening"), t).Font(family).FontSize(openingSize(scale)).LineHeight(24/openingSize(scale)).TextColor(theme.Text2).
-							MaxLines(lines).Ellipsis("…").Margin(0, 0, 6, 0)
-					}
-				}
+		sheet.Padding(top, 16, 16, 16).Children(func() {
+			w := ui.Column(c.Key("words")).Width(max(0, s.W-32)).Gap(10).Shrink(0)
+			if words < 1 {
+				w.Opacity(words)
 			}
+			w.Children(func() { a.sheetWords(c, g, s, top, under, beside, lead, lines) })
 			// What the sheet cannot hold fades into it rather than being cut.
 			ui.Box(c.Key("fade")).Absolute().Left(0).Right(0).Bottom(0).Height(32).LinearGradient(ui.LinearGradient{Angle: 180,
 				Stops: []ui.GradientStop{{Color: theme.Surface.Alpha(0), At: 0}, {Color: theme.Surface, At: 1}}})
 		})
 	}
+	return flying
+}
+
+// sheetWords are what a writer's sheet s on the map says: their face and
+// name, beside the tab if the sheet is under it, then their titles, the
+// newest at lead over lines and how it opens.
+func (a *App) sheetWords(c *ui.Context, g *favGroup, s ui.Rect, top, under, beside, lead float32, lines int) {
+	ui.Row(c.Key("by")).Gap(8).AlignItems(ui.Center).Margin(0, 0, under, beside).Children(func() {
+		a.face(c, a.iconOf(g.src), "face", 16)
+		ui.Text(c, nameOf(g.src)).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Text2).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	})
+	for j, art := range g.list {
+		t := titleOf(art.Title)
+		if j > 0 {
+			ui.Text(c.Key(art.ID), t).Font(reader.TitleFont(t)).FontSize(theme.Item).LineHeight(22.0 / 15).FontWeight(500).TextColor(theme.Text2).
+				SingleLine().Ellipsis("…")
+			continue
+		}
+		ui.Text(c.Key(art.ID), t).Font(reader.TitleFont(t)).FontSize(lead).LineHeight(1.4).FontWeight(600).TextColor(theme.Text).
+			MaxLines(lines).Ellipsis("…")
+		// Under a writer kept from once or twice, how their newest opens, as many lines as the sheet holds over
+		// the rest: their face's line, the title's two and the other title's. Only then is the article read for
+		// it (sheetOpening), not for every writer on the map.
+		if lines := int((s.H - top - 16 - 24 - under - 2*lead*1.4 - 10 - float32(len(g.list)-1)*32) / 24); len(g.list) <= 2 && lines > 0 {
+			if paras := a.sheetOpening(art); len(paras) > 0 {
+				t := strings.Join(paras, "\n")
+				family, scale := reader.PassageFace(t)
+				ui.Text(c.Key("opening"), t).Font(family).FontSize(openingSize(scale)).LineHeight(24/openingSize(scale)).TextColor(theme.Text2).
+					MaxLines(lines).Ellipsis("…").Margin(0, 0, 6, 0)
+			}
+		}
+	}
+}
+
+// wordsIn is how far in the words of a writer's sheet or paper are, or a
+// sheet's bars in the strip. Flying in over the other side's (a sheet
+// growing into its paper or back, the articles folding into the strip or
+// out of it), whose words go under its ground within motion.FadeOut as it
+// comes, they wait that long, then fade in: one set shows at a time, while
+// the ground moves from the first frame. coming says they fly in now.
+func (a *App) wordsIn(c *ui.Context, coming bool) float32 {
+	since := c.Now().Sub(a.favs().turned)
+	if !coming || a.kbd || a.still(c) || since >= motion.FadeOut+motion.FadeIn {
+		return 1
+	}
+	c.AnimationFrame()
+	return motion.Ease(clampf(float32(since-motion.FadeOut)/float32(motion.FadeIn), 0, 1))
 }
 
 // mapGreek is a writer's sheet in the strip, too small for words: their
@@ -737,21 +854,6 @@ func wallRects(rs []float32, w, most float32) (rects []ui.Rect, h float32) {
 	return rects, h
 }
 
-// mapPacks is the pages captured zoomed into: each its first screen at
-// 16:10, in rows as the designs are, grown out of its tile.
-func (a *App) mapPacks(c *ui.Context, b mapBlock, w, most float32, quiet bool, stop string, live bool) {
-	rs := make([]float32, len(b.packs))
-	for i := range rs {
-		rs[i] = 1.6
-	}
-	rects, h := wallRects(rs, w, most)
-	ui.Box(c.Key("packs")).Width(w).Height(h).Role(ui.RoleList).Label(blockName(b)).Children(func() {
-		for i, it := range b.packs {
-			a.wallPack(c, it, rects[i], quiet, stop, live)
-		}
-	})
-}
-
 // mapPapers is the articles zoomed into: each writer's sheet down the
 // shortest column, grown out of their part of the block.
 func (a *App) mapPapers(c *ui.Context, p page, b mapBlock, w float32, quiet bool, stop string, live bool) {
@@ -771,11 +873,20 @@ func (a *App) mapPapers(c *ui.Context, p page, b mapBlock, w float32, quiet bool
 		heights[k] += paperWeight(g, cw) + wallGap
 	}
 	from := len(fs.cards)
-	ui.Row(c.Key("papers")).FillWidth().Gap(wallGap).AlignItems(ui.Start).Role(ui.RoleList).Label(locales.FavoritesArticles()).Children(func() {
+	at := map[string]int{}
+	for i, col := range cols {
+		for _, g := range col {
+			at[g.src.ID] = i
+		}
+	}
+	papers := ui.Row(c.Key("papers")).FillWidth().Gap(wallGap).AlignItems(ui.Start).Role(ui.RoleList).Label(locales.FavoritesArticles())
+	moved, resized := sheetMoves(c, papers, at, w, live && !quiet && !a.still(c))
+	quiet = quiet || resized
+	papers.Children(func() {
 		for i, col := range cols {
 			ui.Column(c.Key(i)).Width(cw).Shrink(0).Gap(wallGap).Children(func() {
 				for _, g := range col {
-					a.wallPaper(c, p, g, quiet, stop, live)
+					a.wallPaper(c, p, g, cw, quiet, stop, live, moved[g.src.ID])
 				}
 			})
 		}
@@ -791,6 +902,41 @@ func (a *App) mapPapers(c *ui.Context, p page, b mapBlock, w float32, quiet bool
 		}
 		slices.SortStableFunc(fs.cards[from:], func(x, y favCard) int { return cmp.Compare(order[x.key], order[y.key]) })
 	}
+}
+
+// sheetCols is which column each writer's sheet stands in and how wide the block is, as this frame builds it (at, w)
+// and as the frame before did (was, wasW).
+type sheetCols struct {
+	at, was map[string]int
+	w, wasW float32
+	frame   int64
+}
+
+// sheetMoves tells, by writer, the sheets that are in another column in this frame than in the frame before, or come
+// in as the sheets stand: a sheet in another column is another element, which would fly across the others from where
+// it stood; it fades out there and in at its new place once that is clear instead (wallPaper, DESIGN.md 增删和重排).
+// at is each writer's column now, w how wide the block is; built again within the frame, the same. moving is whether
+// this frame animates. The block's width changing, as the window does, lays the sheets out anew at once (resized):
+// one in another column then shows there at once, with no copy of it left where it stood (DisableAnimations).
+func sheetMoves(c *ui.Context, papers ui.Element, at map[string]int, w float32, moving bool) (moved map[string]bool, resized bool) {
+	s := ui.Local(papers, "cols", func() sheetCols { return sheetCols{} })
+	if now := c.Now().UnixNano(); now != s.frame {
+		s.was, s.wasW, s.frame = s.at, s.w, now
+	}
+	s.at, s.w = at, w
+	resized = s.wasW > 0 && s.wasW != w
+	moved = map[string]bool{}
+	for id, i := range at {
+		j, ok := s.was[id]
+		switch {
+		case !moving || s.was == nil || ok && j == i:
+		case resized:
+			c.DisableAnimations()
+		default:
+			moved[id] = true
+		}
+	}
+	return moved, resized
 }
 
 // paperWeight guesses how tall a writer's sheet stands, cw wide.
@@ -811,81 +957,107 @@ func paperWeight(g *favGroup, cw float32) float32 {
 	return h
 }
 
-// wallPaper is a writer zoomed into: a sheet of paper, their face and name
-// at its head (which opens their page), the title kept from them last with
-// how it opens, the next three under hairlines, and the way to all.
-func (a *App) wallPaper(c *ui.Context, p page, g *favGroup, quiet bool, stop string, live bool) {
+// wallPaper is a writer zoomed into: a sheet of paper cw wide, their face
+// and name at its head (which opens their page), the title kept from them
+// last with how it opens, the next three under hairlines, and the way to all.
+// moved, it has just come into another column (sheetMoves).
+func (a *App) wallPaper(c *ui.Context, p page, g *favGroup, cw float32, quiet bool, stop string, live, moved bool) {
 	fs := a.favs()
 	id := g.src.ID
 	key := "a:" + id
-	cell := ui.Box(c.Key(key)).FillWidth().Transition(a.mapTr(c, tileMatch{articles, key}, quiet))
+	cell := ui.Box(c.Key(key)).FillWidth()
+	rail := a.railTr(c, articles, key, quiet)
+	if moved {
+		// Rather than fly here from where it stood, the paper with it, it comes in once its place is clear, while the
+		// one it was fades out there as its Exit has it (gridCell).
+		a.gridCell(c, cell, cellMove{late: true, in: cleared}, quiet, false)
+		rail.Match, rail.Fly = nil, false
+	} else {
+		cell.Transition(a.mapTr(c, tileMatch{articles, key}, quiet))
+	}
 	cell.Children(func() {
-		paper := ui.Column(c.Key("paper")).FillWidth().Padding(20, 20, 10, 20).Radius(10)
+		// As tall as its place, which is as tall as it at rest and goes between sizes as it flies, what it holds cut there.
+		paper := ui.Column(c.Key("paper")).FillWidth().FillHeight().ClipX().ClipY().Padding(20, 20, 10, 20).Radius(10).
+			Transition(rail)
 		hover := paper.Hovered()
 		edge := theme.LineSoft
 		if hover {
 			edge = theme.Line
 		}
-		paper.Background(theme.Surface).InsetShadow(0, 0, 0, 1, paper.AnimateColor("edge", edge, a.ease(motion.Hover)))
+		paper.Background(theme.Surface).InsetShadow(0, 0, 0, 1, paper.AnimateColor("edge", edge, a.ease(motion.FadeIn)))
 		ctx := fs.ctx == key
 		menu := ui.ContextMenuBase(c, paper, &ctx)
 		a.shelfMenu(c, menu, g, true)
 		fs.ctx = keepOpen(fs.ctx, key, ctx)
 		paper.Children(func() {
-			ui.Row(c.Key("head")).FillWidth().Height(28).Gap(4).AlignItems(ui.Center).Margin(0, 0, 12, 0).Children(func() {
-				b := ui.ButtonBase(c.Key("enter")).Label(locales.FavoritesWriterCount(nameOf(g.src), len(g.list))).Row().Height(28).Padding(0, 6).Gap(8).
-					Margin(0, 0, 0, -6).Radius(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).FocusRing(false).
-					KeyShortcuts(0, ui.KeyEnter).KeyShortcuts(ui.Cmd, ui.KeyBackspace)
-				a.card(b, key, stop, live)
-				if b.Clicked() && live {
-					fs.cursor = key
-					a.enterShelf(c, id)
-				}
-				if b.FocusVisible() {
-					b.FocusRing(true)
-				}
-				color := theme.Text2
-				if b.Hovered() {
-					color = theme.Text
-				}
-				b.Children(func() {
-					f := a.face(c, a.iconOf(g.src), "face", 20)
-					if live {
-						a.shelfFaces[id] = f.LayoutBounds()
-					}
-					if a.tripping("shelf:" + id) {
-						f.Opacity(0)
-					}
-					t := ui.Text(c.Key("name"), nameOf(g.src)).FontSize(theme.Body).LineHeight(20.0 / 13).FontWeight(600).
-						TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover))).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					a.share(c, t, p, favNameMatch{id}, live)
-				})
-				ui.Box(c).Grow(1)
-				a.moreMenu(c, "shelf:"+id, locales.FavoritesWriterActions(nameOf(g.src)), hover || paper.FocusWithin(), func(m ui.MenuParts) { a.shelfMenu(c, m, g, false) }).
-					Margin(-2, -8, -2, 0)
-			})
-			ui.Column(c.Key("titles")).FillWidth().Role(ui.RoleList).Label(locales.FavoritesFrom(nameOf(g.src))).Children(func() {
-				for i, art := range g.list[:min(1+paperRest, len(g.list))] {
-					a.paperTitle(c, p, art, i == 0, quiet, stop, live)
-				}
-			})
-			if len(g.list) > 1+paperRest {
-				all := ui.ButtonBase(c.Key("all")).Label(locales.FavoritesAllFrom(len(g.list))).Height(28).Margin(2, 0, 0, 0).AlignSelf(ui.Start).TabStop(false).FocusRing(false)
-				if all.Clicked() && live {
-					fs.cursor = key
-					a.enterShelf(c, id)
-				}
-				color := theme.Muted
-				if all.Hovered() {
-					color = theme.Text
-				}
-				all.Children(func() {
-					ui.Text(c, locales.FavoritesAllFrom(len(g.list))).FontSize(theme.Label).LineHeight(16.0 / 12).FontFeatures(theme.Numbers).
-						TextColor(all.AnimateColor("fg", color, a.ease(motion.Hover)))
-				})
+			// Its words keep the paper's own width at each size on the way, cut by it rather than wrapped anew;
+			// flying in, over its sheet's on the map or its bars in the strip, they come in once those have gone
+			// (wordsIn).
+			words := ui.Column(c.Key("words")).Width(max(0, cw-40)).Shrink(0)
+			if v := a.wordsIn(c, fs.kind == articles); v < 1 {
+				words.Opacity(v)
 			}
+			words.Children(func() { a.paperWords(c, p, g, key, hover, paper, quiet, stop, live) })
 		})
 	})
+}
+
+// paperWords are what a writer's paper says (wallPaper): their face and
+// name, which opens their page, their titles and the way to all.
+func (a *App) paperWords(c *ui.Context, p page, g *favGroup, key string, hover bool, paper ui.Element, quiet bool, stop string, live bool) {
+	fs, id := a.favs(), g.src.ID
+	ui.Row(c.Key("head")).FillWidth().Height(28).Gap(4).AlignItems(ui.Center).Margin(0, 0, 12, 0).Children(func() {
+		b := ui.ButtonBase(c.Key("enter")).Label(locales.FavoritesWriterCount(nameOf(g.src), len(g.list))).Row().Height(28).Padding(0, 6).Gap(8).
+			Margin(0, 0, 0, -6).Radius(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).FocusRing(false).
+			KeyShortcuts(0, ui.KeyEnter).KeyShortcuts(ui.Cmd, ui.KeyBackspace)
+		a.card(b, key, stop, live)
+		if b.Clicked() && live {
+			fs.cursor = key
+			a.enterShelf(c, id)
+		}
+		if b.FocusVisible() {
+			b.FocusRing(true)
+		}
+		color := theme.Text2
+		if b.Hovered() {
+			color = theme.Text
+		}
+		b.Children(func() {
+			f := a.face(c, a.iconOf(g.src), "face", 20)
+			if live {
+				a.shelfFaces[id] = f.LayoutBounds()
+			}
+			if a.tripping("shelf:" + id) {
+				f.Opacity(0)
+			}
+			t := ui.Text(c.Key("name"), nameOf(g.src)).FontSize(theme.Body).LineHeight(20.0 / 13).FontWeight(600).
+				TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn))).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			a.share(c, t, p, favNameMatch{id}, live)
+		})
+		ui.Box(c).Grow(1)
+		a.moreMenu(c, "shelf:"+id, locales.FavoritesWriterActions(nameOf(g.src)), hover || paper.FocusWithin(), func(m ui.MenuParts) { a.shelfMenu(c, m, g, false) }).
+			Margin(-2, -8, -2, 0)
+	})
+	ui.Column(c.Key("titles")).FillWidth().Role(ui.RoleList).Label(locales.FavoritesFrom(nameOf(g.src))).Children(func() {
+		for i, art := range g.list[:min(1+paperRest, len(g.list))] {
+			a.paperTitle(c, p, art, i == 0, quiet, stop, live)
+		}
+	})
+	if len(g.list) > 1+paperRest {
+		all := ui.ButtonBase(c.Key("all")).Label(locales.FavoritesAllFrom(len(g.list))).Height(28).Margin(2, 0, 0, 0).AlignSelf(ui.Start).TabStop(false).FocusRing(false)
+		if all.Clicked() && live {
+			fs.cursor = key
+			a.enterShelf(c, id)
+		}
+		color := theme.Muted
+		if all.Hovered() {
+			color = theme.Text
+		}
+		all.Children(func() {
+			ui.Text(c, locales.FavoritesAllFrom(len(g.list))).FontSize(theme.Label).LineHeight(16.0 / 12).FontFeatures(theme.Numbers).
+				TextColor(all.AnimateColor("fg", color, a.ease(motion.FadeIn)))
+		})
+	}
 }
 
 // paperTitle is one title on a writer's sheet, in the article's face: the
@@ -912,9 +1084,21 @@ func (a *App) paperTitle(c *ui.Context, p page, art *library.Article, lead, quie
 		}
 		a.card(b, key, stop, live)
 		r := b.LayoutBounds()
-		if b.Clicked() && live {
+		picked := slices.Contains(fs.picked, art.ID)
+		b.AccessSelected(picked)
+		switch {
+		case !b.Clicked() || !live:
+		case b.ClickModifiers()&ui.Cmd != 0:
+			fs.pick(art.ID) // 选几件新建方向
+		default:
 			fs.cursor = key
 			a.openAs(c, art.ID, r, style, size)
+		}
+		// Chosen, the title is ringed a little out from its words: above the newest's, around the rest's.
+		if lead {
+			a.pickRing(c, picked, -10, -8, 4, 8)
+		} else {
+			a.pickRing(c, picked, -10, 2, 2, 8)
 		}
 		a.layInto(p, art.ID, r)
 		focus := b.FocusVisible()
@@ -927,7 +1111,7 @@ func (a *App) paperTitle(c *ui.Context, p page, art *library.Article, lead, quie
 		}
 		b.Children(func() {
 			ui.Row(c.Key("line")).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				t := style(c, titleOf(art.Title)).TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover))).Shrink(1).MinWidth(0)
+				t := style(c, titleOf(art.Title)).TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn))).Shrink(1).MinWidth(0)
 				a.end(t, p, "title:"+art.ID)
 				a.looks[art.ID] = titleLook{style, size}
 				if inProgress(art) {
@@ -979,217 +1163,106 @@ func (a *App) wallPicture(c *ui.Context, p page, block string, art *library.Arti
 	if cell.InViewMargin(800, 0) || fs.pics["wall:"+art.ID] != nil {
 		pic = a.wallPic(art.ID)
 	}
+	// Its place flies from its tile on the map; what is in it, from its tile in the strip.
 	cell.Children(func() {
-		b := ui.ButtonBase(c.Key("open")).Label(titleOf(art.Title)).Absolute().Fill().Radius(10).ClipX().ClipY().Background(theme.Surface).
-			FocusRing(false).KeyShortcuts(0, ui.KeyEnter).KeyShortcuts(0, ui.KeyS).KeyShortcuts(0, ui.KeyDelete)
-		if a.crossing(c, live) {
-			b.Cache()
-		}
-		a.card(b, key, stop, live)
-		box := b.LayoutBounds()
-		if b.Clicked() && live {
-			fs.cursor = key
-			a.openAs(c, art.ID, box, wallCaption, theme.Body)
-		}
-		a.layInto(p, art.ID, box)
-		focus := b.FocusVisible()
-		if focus {
-			b.FocusRing(true).FocusRingOffset(2)
-		}
-		a.give(b, 0.99)
-		zoom := a.zoom(c, cell, hover)
-		bare := pic != nil && pic.done && pic.bmp == nil
-		b.Children(func() {
+		ui.Box(c.Key("in")).Absolute().Fill().Transition(a.railTr(c, block, key, quiet)).Children(func() {
+			b := ui.ButtonBase(c.Key("open")).Label(titleOf(art.Title)).Absolute().Fill().Radius(10).ClipX().ClipY().Background(theme.Surface).
+				FocusRing(false).KeyShortcuts(0, ui.KeyEnter).KeyShortcuts(0, ui.KeyS).KeyShortcuts(0, ui.KeyDelete)
+			if a.crossing(c, live) {
+				b.Cache()
+			}
+			a.card(b, key, stop, live)
+			box := b.LayoutBounds()
+			picked := slices.Contains(fs.picked, art.ID)
+			b.AccessSelected(picked)
 			switch {
-			case pic != nil && pic.bmp != nil:
-				img := ui.Image(c, pic.bmp).Fit(ui.Cover).ObjectPosition(0.5, 0).Absolute()
-				if fade := a.picFade(c, pic); fade < 1 {
-					img.Opacity(fade)
-				}
-				grown(img, w, h, zoom)
-				// Smaller than the page, a picture is dimmed less than one filling it: a white one rests at 0.83.
-				bright := 1 - (1-pic.rest)*0.4
-				if hover || focus {
-					bright = 1
-				}
-				if v := 1 - b.AnimateTo("bright", bright, a.ease(motion.Lean)); v > 0.001 {
-					ui.Box(c).Absolute().Fill().Background(theme.Darken).Opacity(v)
-				}
-			case !bare:
-				a.breathing(c, theme.Hover)
+			case !b.Clicked() || !live:
+			case b.ClickModifiers()&ui.Cmd != 0:
+				fs.pick(art.ID) // 选几件新建方向
+			default:
+				fs.cursor = key
+				a.openAs(c, art.ID, box, wallCaption, theme.Body)
 			}
-			show := float32(0)
-			if hover || focus || bare {
-				show = 1
+			a.layInto(p, art.ID, box)
+			focus := b.FocusVisible()
+			if focus {
+				b.FocusRing(true).FocusRingOffset(2)
 			}
-			capH := min(h, 72)
-			cap := ui.Box(c.Key("cap")).Absolute().Left(0).Right(0).Bottom(0).Height(capH).IgnoreInput(true)
-			cap.Opacity(cap.AnimateTo("show", show, a.ease(motion.Hover))).Children(func() {
-				if !bare {
-					ui.Box(c).Absolute().Fill().LinearGradient(bandScrim(min(1, 40/capH)))
+			a.give(b, 0.99)
+			zoom := a.zoom(c, cell, hover)
+			bare := pic != nil && pic.done && pic.bmp == nil
+			b.Children(func() {
+				switch {
+				case pic != nil && pic.bmp != nil:
+					img := ui.Image(c, pic.bmp).Fit(ui.Cover).ObjectPosition(0.5, 0).Absolute()
+					if fade := a.picFade(c, pic); fade < 1 {
+						img.Opacity(fade)
+					}
+					// grown, in shares of its place, so that it covers it at each size as it flies.
+					img.LeftPercent(-50 * (zoom - 1)).TopPercent(-50 * (zoom - 1)).WidthPercent(100 * zoom).HeightPercent(100 * zoom)
+					// Smaller than the page, a picture is dimmed less than one filling it: a white one rests at 0.83.
+					bright := 1 - (1-pic.rest)*0.4
+					if hover || focus {
+						bright = 1
+					}
+					if v := 1 - b.AnimateTo("bright", bright, a.glow()); v > 0.001 {
+						ui.Box(c).Absolute().Fill().Background(theme.Darken).Opacity(v)
+					}
+				case !bare:
+					a.breathing(c, theme.Hover)
 				}
-				ui.Column(c).Absolute().Left(14).Right(14).Bottom(12).Gap(2).Children(func() {
-					t := wallCaption(c, titleOf(art.Title))
-					a.end(t, p, "title:"+art.ID)
-					a.looks[art.ID] = titleLook{wallCaption, theme.Body}
-					ui.Text(c, nameOf(a.keeperOf(art))).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Text2).SingleLine().Ellipsis("…")
+				show := float32(0)
+				if hover || focus || bare {
+					show = 1
+				}
+				capH := min(h, 72)
+				cap := ui.Box(c.Key("cap")).Absolute().Left(0).Right(0).Bottom(0).Height(capH).IgnoreInput(true)
+				cap.Opacity(cap.AnimateTo("show", show, a.ease(motion.FadeIn))).Children(func() {
+					if !bare {
+						ui.Box(c).Absolute().Fill().LinearGradient(bandScrim(min(1, 40/capH)))
+					}
+					ui.Column(c).Absolute().Left(14).Right(14).Bottom(12).Gap(2).Children(func() {
+						t := wallCaption(c, titleOf(art.Title))
+						a.end(t, p, "title:"+art.ID)
+						// Coming back from the work, its title flies home only where it shows at rest; over a picture it
+						// shows under the pointer only, and goes with its page.
+						if bare {
+							a.looks[art.ID] = titleLook{wallCaption, theme.Body}
+						} else {
+							delete(a.looks, art.ID)
+						}
+						ui.Text(c, nameOf(a.keeperOf(art))).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Text2).SingleLine().Ellipsis("…")
+					})
 				})
 			})
-		})
-		edge := theme.LineSoft
-		if hover {
-			edge = theme.EdgeHover
-		}
-		ui.Box(c.Key("edge")).Absolute().Fill().Radius(10).IgnoreInput(true).AccessHidden(true).InsetShadow(0, 0, 0, 1, b.AnimateColor("hairline", edge, a.ease(motion.Hover)))
-		ctx := fs.ctx == key
-		menu := ui.ContextMenuBase(c, b, &ctx)
-		a.keepMenu(c, menu, p, art, true)
-		fs.ctx = keepOpen(fs.ctx, key, ctx)
-		a.moreMenu(c, key, locales.FavoritesArticleActions(titleOf(art.Title)), hover || cell.FocusWithin(), func(m ui.MenuParts) { a.keepMenu(c, m, p, art, false) }).
-			Absolute().Top(10).Right(10).ZIndex(1)
-	})
-}
-
-// wallPack is a page captured, zoomed into: its first screen in r, a little
-// dimmer the lighter it is and whole when pointed at, drifting closer; its
-// name and address rising at its foot. While it is being taken it is its
-// picture developing, how far it has come at its foot's right (排队中 while it
-// waits, 没拓成 once it failed). Its card grows out of it and goes back into
-// it; copied there, it says 已复制 at its foot for a while.
-func (a *App) wallPack(c *ui.Context, it *packItem, r ui.Rect, quiet bool, stop string, live bool) {
-	fs, h := a.favs(), &a.capture
-	key := "p:" + it.ID
-	w, ht := r.W, r.H
-	cell := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(w, ht).Role(ui.RoleListItem).Transition(a.mapTr(c, tileMatch{captures, key}, quiet))
-	hover := cell.Hovered()
-	var pic *favPic
-	if it.state == packTaken {
-		pic = a.packPic(it, w)
-	}
-	now := c.Now()
-	status := ""
-	switch it.state {
-	case packTaking:
-		status = percentText(it.percent(c, now))
-	case packWaiting:
-		status = locales.CaptureQueued()
-	case packFailed:
-		status = locales.CaptureNotTakenShort()
-	}
-	said := false
-	if h.copiedHome == homeShelf && h.copiedID == it.ID {
-		from, to := h.copiedNote()
-		said = !now.Before(from) && now.Before(to)
-		switch {
-		case now.Before(from):
-			c.After(from.Sub(now))
-		case said:
-			c.After(to.Sub(now))
-		}
-	}
-	cell.Children(func() {
-		b := ui.ButtonBase(c.Key("open")).Label(it.Name).Absolute().Fill().Radius(10).ClipX().ClipY().Background(theme.Surface).
-			FocusRing(false).KeyShortcuts(0, ui.KeyEnter)
-		a.card(b, key, stop, live)
-		if b.Clicked() && live {
-			fs.cursor = key
-			a.openPack(it, b.LayoutBounds(), homeShelf)
-		}
-		focus := b.FocusVisible()
-		if focus {
-			b.FocusRing(true).FocusRingOffset(2)
-		}
-		a.give(b, 0.99)
-		zoom := a.zoom(c, cell, hover)
-		b.Children(func() {
-			if pic != nil && pic.bmp != nil {
-				img := ui.Image(c, pic.bmp).Fit(ui.Cover).ObjectPosition(0.5, 0).Absolute()
-				if fade := a.picFade(c, pic); fade < 1 {
-					img.Opacity(fade)
-				}
-				grown(img, w, ht, zoom)
-				bright := 1 - (1-pic.rest)*0.4
-				if hover || focus {
-					bright = 1
-				}
-				if v := 1 - b.AnimateTo("bright", bright, a.ease(motion.Lean)); v > 0.001 {
-					ui.Box(c).Absolute().Fill().Background(theme.Darken).Opacity(v)
-				}
-			} else if pic == nil || !pic.done {
-				// Not taken yet, or its first screen still on its way: its picture as it stands.
-				d := a.developingOf(c, b, it, now, a.still(c))
-				ui.Box(c.Key("dots")).Absolute().Fill().Draw(func(p *ui.Painter, r ui.Rect) { paintDeveloping(p, r, d) })
+			edge := theme.LineSoft
+			if hover {
+				edge = theme.EdgeHover
 			}
-			// The foot's shade comes with the words, or with 已复制.
-			capH := min(ht, 72)
-			ease := a.ease(motion.Hover)
-			if a.kbd {
-				ease = ui.Animation{Duration: time.Nanosecond}
-			}
-			cap := ui.Box(c.Key("cap")).Absolute().Left(0).Right(0).Bottom(0).Height(capH).IgnoreInput(true)
-			cap.Opacity(cap.AnimateTo("show", map[bool]float32{true: 1}[hover || focus || said || status != ""], ease)).Children(func() {
-				ui.Box(c).Absolute().Fill().LinearGradient(bandScrim(min(1, 40/capH)))
-				note := locales.CommonCopied()
-				if status != "" {
-					note = status
-				}
-				right := float32(14)
-				if said || status != "" {
-					nw, _ := c.MeasureText(0, ui.Span{Text: note, Size: theme.Body})
-					right += nw + 12
-				}
-				words := ui.Column(c.Key("words")).Absolute().Left(14).Right(right).Bottom(12).Gap(2)
-				words.Opacity(words.AnimateTo("show", map[bool]float32{true: 1}[hover || focus], ease)).Children(func() {
-					wallCaption(c, it.Name)
-					ui.Text(c, hostOf(it.URL)).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Text2).SingleLine().Ellipsis("…")
-				})
-				if o := cap.AnimateTo("said", map[bool]float32{true: 1}[said || status != ""], ease); o > 0.01 {
-					ui.Text(c.Key("said"), note).FontSize(theme.Body).LineHeight(18.0 / 13).FontFeatures(theme.Numbers).TextColor(theme.Text).NoWrap().
-						Absolute().Right(12).Bottom(12).Opacity(o)
-				}
-			})
+			ui.Box(c.Key("edge")).Absolute().Fill().Radius(10).IgnoreInput(true).AccessHidden(true).InsetShadow(0, 0, 0, 1, b.AnimateColor("hairline", edge, a.ease(motion.FadeIn)))
+			a.pickRing(c, picked, 0, 0, 0, 10)
+			ctx := fs.ctx == key
+			menu := ui.ContextMenuBase(c, b, &ctx)
+			a.keepMenu(c, menu, p, art, true)
+			fs.ctx = keepOpen(fs.ctx, key, ctx)
+			a.moreMenu(c, key, locales.FavoritesArticleActions(titleOf(art.Title)), hover || cell.FocusWithin(), func(m ui.MenuParts) { a.keepMenu(c, m, p, art, false) }).
+				Absolute().Top(10).Right(10).ZIndex(1)
 		})
-		edge := theme.LineSoft
-		if hover {
-			edge = theme.EdgeHover
-		}
-		ui.Box(c.Key("edge")).Absolute().Fill().Radius(10).IgnoreInput(true).AccessHidden(true).InsetShadow(0, 0, 0, 1, b.AnimateColor("hairline", edge, a.ease(motion.Hover)))
 	})
 }
 
-// packPic is a page captured's first screen for 收藏, shown w wide: 720
-// pixels across, or 1440 or 2880 for a larger tile on a screen of twice the
-// points, never wider than the screen taken.
-func (a *App) packPic(it *packItem, w float32) *favPic {
-	px, key := 720, "pack:"+packKey(it)
-	for px < 2880 && w*2 > float32(px)*1.25 {
-		px *= 2
+// pickRing rings a keep chosen for a new direction in amber, with corners r: x out at the sides, top and bottom in from
+// the edges of what holds it. It comes and goes on the hover's timing.
+func (a *App) pickRing(c *ui.Context, on bool, x, top, bottom, r float32) {
+	v := float32(0)
+	if on {
+		v = 1
 	}
-	if px > 720 {
-		key += "@" + strconv.Itoa(px)
+	ring := ui.Box(c.Key("picked")).Absolute().Left(x).Right(x).Top(top).Bottom(bottom).Radius(r).IgnoreInput(true).AccessHidden(true).
+		InsetShadow(0, 0, 0, 2, theme.Accent)
+	if o := ring.AnimateTo("on", v, a.ease(motion.FadeIn)); o < 1 {
+		ring.Opacity(o)
 	}
-	dir := filepath.Join(a.capture.dir, it.ID)
-	return a.favPicture(key, func() image.Image {
-		// A live page's first screen, a content pack's first picture; an article of words alone, its proof.
-		data, err := os.ReadFile(packCover(dir))
-		if err != nil {
-			return proofImage(readProof(dir), px)
-		}
-		img := decodeAny(data)
-		if img == nil {
-			return nil
-		}
-		return screenTop(img, min(px, max(720, img.Bounds().Dx())))
-	})
-}
-
-// hostOf is the site a page is on, as one reads it: its host without www.
-func hostOf(page string) string {
-	u, err := url.Parse(page)
-	if err != nil || u.Hostname() == "" {
-		return page
-	}
-	return strings.TrimPrefix(u.Hostname(), "www.")
 }
 
 func wallCaption(c *ui.Context, s string) ui.Element {

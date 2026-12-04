@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"trie/internal/extract"
+	"trie/internal/feed"
 	"trie/internal/library"
 )
 
@@ -34,12 +35,7 @@ var Worker = Extractors{
 		return run(func() (extract.Extracted, error) { return extract.ExtractPage(html, url, trustedArticle), nil })
 	},
 	Feed: func(xml, url string, aliases []string) (*extract.Extracted, error) {
-		return run(func() (*extract.Extracted, error) {
-			if found, ok := extract.ExtractFeed(xml, url, aliases); ok {
-				return &found, nil
-			}
-			return nil, nil
-		})
+		return run(func() (*extract.Extracted, error) { return feedArticle(xml, url, aliases), nil })
 	},
 	Images: func(html string, images map[string]string) (string, error) {
 		return run(func() (string, error) { return extract.CacheImages(html, images), nil })
@@ -62,6 +58,34 @@ var Worker = Extractors{
 	Format: func(html string, snapshot *library.ReaderSourceSnapshot) (extract.Formatted, error) {
 		return run(func() (extract.Formatted, error) { return extract.FormatArticleHTML(html, snapshot) })
 	},
+}
+
+// feedArticle is the body a publisher's feed carries for one of the article's addresses, read as a subscription reads
+// the feed (feed.Parse) and its bodies (ExtractFeedBody): the entry is the article's by its address without www., a
+// fragment or a closing slash; its body, however short, is the text. nil when the feed is refused or unreadable, or
+// carries no body for them.
+func feedArticle(xml, feedURL string, articleURLs []string) *extract.Extracted {
+	parsed, err := feed.Parse(xml, feedURL)
+	if err != nil {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, u := range articleURLs {
+		if key, err := feed.CanonicalFeedURL(u); err == nil {
+			wanted[key] = true
+		}
+	}
+	for _, entry := range parsed.Articles {
+		if !wanted[entry.ID] {
+			continue
+		}
+		if entry.FeedBody == nil {
+			return nil
+		}
+		found := extract.ExtractFeedBody(entry.FeedBody.HTML, *entry.FeedBody.BaseURL, entry.FeedBody.Kind)
+		return &found
+	}
+	return nil
 }
 
 var (

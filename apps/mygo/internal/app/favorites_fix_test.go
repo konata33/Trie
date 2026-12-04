@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -49,6 +50,54 @@ func TestRailRects(t *testing.T) {
 			t.Fatalf("block %d is %v in a strip %v tall", i, r, h)
 		}
 	}
+}
+
+// In a grid of cards, one going a step along its row the way the rest go slides; one changing rows, or going the
+// other way, swaps rather than crossing the cards between; one coming in as the rest move comes in late. Either comes
+// in once its place is clear: of a card sliding out of it (cleared), or fading where it stood (FadeOut). Built again
+// within a frame, it says the same.
+func TestGridMoves(t *testing.T) {
+	ids, cols, moving := []string{"a", "b", "c", "d", "e"}, 3, true
+	var got []cellMove
+	tt := ui.NewTester(func(c *ui.Context) {
+		g := ui.Grid(c.Key(cols))
+		g.Children(func() { got = gridMoves(c, g, ids, cols, moving, false) })
+	}, 400, 300)
+	tt.Frame()
+	step := func(next []string, want string) {
+		t.Helper()
+		ids = next
+		tt.Advance(time.Second / 60)
+		tt.Frame()
+		tt.Frame() // the same frame's time: a second build of it
+		s := ""
+		for i, m := range got {
+			switch {
+			case m.now:
+				s += ids[i] + ":swap@" + m.in.String() + " "
+			case m.late:
+				s += ids[i] + ":late@" + m.in.String() + " "
+			}
+		}
+		if s != want {
+			t.Fatalf("%v: %q, want %q", next, s, want)
+		}
+	}
+	step([]string{"a", "c", "d", "e"}, "d:swap@200ms ")                   // b let go: d goes up a row, where c slides out
+	step([]string{"a", "b", "c", "d", "e"}, "b:late@200ms d:swap@200ms ") // b back: d goes down a row
+	step([]string{"b", "a", "c", "d", "e"}, "b:swap@200ms ")              // a and b trade places
+	step([]string{"e", "b", "a", "c", "d"}, "e:swap@200ms c:swap@200ms ") // e newest: c down a row, e across all
+	moving = false
+	step([]string{"a", "b", "c", "d", "e"}, "")
+	if got[0].run != 0 || got[3].run != 2 {
+		t.Fatalf("each swap is a run of its own: %+v", got)
+	}
+	// Two across: t back where a swaps out of, a into a place no card held.
+	ids, cols, moving = []string{"m", "t", "a"}, 2, true
+	tt.Advance(time.Second / 60)
+	tt.Frame()
+	step([]string{"m", "a"}, "a:swap@200ms ") // over t leaving, which fades as its Exit has it
+	step([]string{"m", "t", "a"}, "t:late@100ms a:swap@100ms ")
 }
 
 // Zoomed into a block, letting go of its last keep shows the map; 撤销

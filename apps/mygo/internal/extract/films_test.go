@@ -10,7 +10,8 @@ import (
 )
 
 // TestFilmsKept: a body's video whose film is an mp4 is kept as a picture with the film's address, its poster saved as a
-// picture, through extraction, saving and the reader's document; a YouTube player, a WebM-only video and a blob: one go.
+// picture, through extraction, saving and the reader's document; a YouTube player is a link to its film; a WebM-only
+// video and a blob: one go.
 func TestFilmsKept(t *testing.T) {
 	const poster = "https://tympanus.net/codrops/wp-content/uploads/2026/11/poster-showreel.jpg"
 	const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -38,9 +39,10 @@ func TestFilmsKept(t *testing.T) {
 	}
 	must(t, strings.Join(films, " ") == "https://tympanus.net/codrops/wp-content/uploads/2026/11/PRPG_REEL_V11-1-optimized.mp4 "+
 		"https://fls.laravel.cloud/articles/2026/11/Carnilove-Ashfall-Studio-16.mp4 https://example.com/a-h264.mp4", "films %q\n%s", films, x.HTML)
-	for _, gone := range []string{"youtube", ".webm", "blob:", "m3u8", "Your browser"} {
+	for _, gone := range []string{"youtube.com/embed", ".webm", "blob:", "m3u8", "Your browser"} {
 		must(t, !strings.Contains(x.HTML, gone), "%s kept:\n%s", gone, x.HTML)
 	}
+	must(t, strings.Contains(x.HTML, `<a href="https://www.youtube.com/watch?v=abc">YouTube</a>`), "the YouTube embed is no link to its film:\n%s", x.HTML)
 	first := query(frag, "img["+filmKey+"]")
 	must(t, attr(first, "src") == poster && attr(first, "width") == "1920" && attr(first, "height") == "1080", "first film %v", first.Attr)
 	// The poster is fetched like any picture; a film without one has nothing to fetch, and so nothing missing.
@@ -58,6 +60,12 @@ func TestFilmsKept(t *testing.T) {
 	// A document holding a film anywhere but an img, or one that is not a web address, does not pass.
 	bad := strings.Replace(string(f.Document), `"dataReaderFilm":"https://example.com/a-h264.mp4"`, `"dataReaderFilm":"javascript:alert(1)"`, 1)
 	must(t, bad != string(f.Document) && !library.IsReaderDocument([]byte(bad)), "a javascript: film passes")
+}
+
+// A feed's body that is a film alone, without a poster, is read: the reader shows the film's first frame in its place.
+func TestFilmAloneInFeedBody(t *testing.T) {
+	r := ExtractFeedBody(`<video src="/demo.mp4" width="640" height="360"></video>`, "https://x.example/post/", "body")
+	must(t, r.Status == "ready" && strings.Contains(r.HTML, filmKey+`="https://x.example/demo.mp4"`) && len(r.Images) == 0, "%+v", r)
 }
 
 // A picture marked lazy keeps its address in data-src and a placeholder in src (Design Week's no_thumb.png): its

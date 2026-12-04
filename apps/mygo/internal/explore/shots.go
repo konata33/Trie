@@ -8,6 +8,8 @@ import (
 	"image/jpeg"
 	"log"
 	"math"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,7 +50,9 @@ type Shots struct {
 	// take captures site's first screen from url and keeps it; the hidden window (window) unless a test sets another.
 	take func(site, url string) bool
 	// hosted takes site's first screen from the snapshot (Options.Snapshot) instead, in a moment; nil takes none so.
-	hosted  func(site string) bool
+	hosted func(site string) bool
+	// life is the service's (Service.Stop ends it): a capture's lookup of its host gives up then.
+	life    context.Context
 	mu      sync.Mutex
 	waiting []*shotJob
 	running int
@@ -68,7 +72,7 @@ type shotJob struct {
 
 // NewShots keeps first screens in dir (explore-shots).
 func NewShots(dir string) *Shots {
-	s := &Shots{dir: dir, pending: map[string]*shotJob{}, stop: make(chan struct{})}
+	s := &Shots{dir: dir, pending: map[string]*shotJob{}, stop: make(chan struct{}), life: context.Background()}
 	s.take = s.window
 	return s
 }
@@ -87,13 +91,18 @@ func (s *Shots) Failed(site string) bool {
 	return err == nil && now().Sub(info.ModTime()) < shotRetry
 }
 
-// Stale tells whether a site has no capture, or one older than shotFresh; one that just failed waits for shotRetry.
+// Stale tells whether a site has no capture at both widths, or one older than shotFresh; one that just failed waits
+// for shotRetry.
 func (s *Shots) Stale(site string) bool {
 	if s.Failed(site) {
 		return false
 	}
 	info, err := os.Stat(ShotFile(s.dir, site, 1280))
-	return err != nil || now().Sub(info.ModTime()) > shotFresh
+	if err != nil || now().Sub(info.ModTime()) > shotFresh {
+		return true
+	}
+	_, err = os.Stat(ShotFile(s.dir, site, 400))
+	return err != nil
 }
 
 // Capture takes a site's first screen from the first of urls that shows it (its home page, then a post when the home
@@ -212,7 +221,7 @@ var (
 // in ten seconds, one that fails to load at all is not taken.
 func (s *Shots) window(site, homeURL string) bool {
 	u, err := fetch.PublicURL(homeURL)
-	if err != nil {
+	if err != nil || !resolvesPublic(s.life, u.Hostname()) {
 		return false
 	}
 	rules, err := privateRules()
@@ -345,18 +354,8 @@ type place struct {
 }
 
 func finest(displays []mygo.Display) place {
-	var best mygo.Display
-	for _, d := range displays {
-		if d.ScaleFactor > best.ScaleFactor {
-			best = d
-		}
-	}
-	best.ScaleFactor = max(best.ScaleFactor, 1)
-	area := best.WorkArea
-	if area.Width <= 0 || area.Height <= 0 {
-		area = best.Bounds
-	}
-	zoom := max(1, 2/best.ScaleFactor)
+	area, scale := finestArea(displays)
+	zoom := max(1, 2/scale)
 	if area.Width > 2 && area.Height > 2 {
 		zoom = min(zoom, float64(area.Width-2)/1440, float64(area.Height-2)/900)
 	}
@@ -364,13 +363,33 @@ func finest(displays []mygo.Display) place {
 	return place{area.X + 1, area.Y + 1, zoom}
 }
 
+// finestArea is the work area of the display that draws finest, which a capture's window goes in, and its scale.
+func finestArea(displays []mygo.Display) (mygo.Rectangle, float64) {
+	var best mygo.Display
+	for _, d := range displays {
+		if d.ScaleFactor > best.ScaleFactor {
+			best = d
+		}
+	}
+	area := best.WorkArea
+	if area.Width <= 0 || area.Height <= 0 {
+		area = best.Bounds
+	}
+	return area, max(best.ScaleFactor, 1)
+}
+
 // shotOptions are a capture's window: never shown, so it neither takes the focus nor shows in the Dock, Mission
 // Control or the Window menu; a page someone else's, in a session of its own that keeps nothing, kept running while
 // hidden, its dialogs silenced and its requests to private addresses blocked.
 func shotOptions(rules *mygo.ContentRules, at place) mygo.WindowOptions {
+	return hiddenWindow(rules, at, int(math.Ceil(1440*at.zoom)), int(math.Ceil(900*at.zoom)))
+}
+
+// hiddenWindow is shotOptions's window, w by h points.
+func hiddenWindow(rules *mygo.ContentRules, at place, w, h int) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		// Without a title bar, whose height WebKit takes off the page once the window counts as shown (seen).
-		Hidden: true, Frameless: true, UseContentSize: true, X: at.x, Y: at.y, Width: int(math.Ceil(1440 * at.zoom)), Height: int(math.Ceil(900 * at.zoom)), SkipTaskbar: true,
+		Hidden: true, Frameless: true, UseContentSize: true, X: at.x, Y: at.y, Width: w, Height: h, SkipTaskbar: true,
 		Page: mygo.PageOptions{
 			Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff,
 			ZoomFactor: at.zoom, DevTools: mygo.DevToolsDisabled, ContentRules: []*mygo.ContentRules{rules},
@@ -381,7 +400,11 @@ func shotOptions(rules *mygo.ContentRules, at place) mygo.WindowOptions {
 
 // openShot is a capture's window, its page guarded before it loads anything, and drawn as on screen (seen).
 func openShot(rules *mygo.ContentRules, at place) *mygo.Window {
-	win := mygo.NewWindow(shotOptions(rules, at))
+	return guarded(mygo.NewWindow(shotOptions(rules, at)))
+}
+
+// guarded is openShot's guard, put on win.
+func guarded(win *mygo.Window) *mygo.Window {
 	p := win.Page()
 	p.SetAudioMuted(true)
 	p.SetPermissionHandler(deny)
@@ -438,11 +461,25 @@ const quiet = `(() => {
   }, 32)
 })()`
 
+// resolvesPublic tells whether every address host resolves to is public, a fake-IP proxy's included, as fetch asks of
+// each request it makes: what the capture's rules cannot tell from a name (privatePatterns), asked of the page's own
+// host before it loads. False too when ctx ends first.
+func resolvesPublic(ctx context.Context, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	addrs, err := lookupIP(ctx, "ip", host)
+	return err == nil && len(addrs) > 0 && !slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !fetch.PublicAddress(a.String(), true) })
+}
+
+// lookupIP is the system's resolver, which a test stands another in for.
+var lookupIP = net.DefaultResolver.LookupNetIP
+
 // privatePatterns are what a captured page may not load (url-filter, WebKit's syntax): an address with credentials or
 // a port, one naming localhost or a .local machine, a name of one label, an IP address. That is publicURL's refusal,
 // asked of every request.
-// ponytail: every IP address is refused, public ones too, which publicURL lets through; a public name that resolves to
-// a private address is let through. A request hook would tell both apart; MyGo has none.
+// ponytail: every IP address is refused, public ones too, which publicURL lets through; the page's own host is resolved
+// before it loads (resolvesPublic), but another public name it loads from that resolves to a private address is let
+// through. A request hook would tell them apart; MyGo has none.
 var privatePatterns = []string{
 	`^[^:]+://[^/?#]*@`,
 	`^[^:]+://[^/?#]*:[0-9]`,

@@ -2,6 +2,7 @@ package app
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,19 +19,22 @@ import (
 func (a *App) pressing(e ui.Element) bool { return e.Pressed() && !a.kbd }
 
 // give shrinks a card or a passage the pointer presses a little, from the
-// press on (DESIGN.md 按下就有反应); under less motion it stays its size.
-func (a *App) give(e ui.Element, scale float32) {
+// press on; under less motion it stays its size.
+func (a *App) give(e ui.Element, scale float32) { a.giveBy(e, e, scale) }
+
+// giveBy is give for e, pressed by way of b, a button laid over it.
+func (a *App) giveBy(e, b ui.Element, scale float32) {
 	p := ui.Pose{}
-	if e.Pressed() && !a.kbd && !a.lessMotion {
+	if b.Pressed() && !a.kbd && !a.lessMotion {
 		p.Scale = scale
 	}
-	e.AnimatePose(p, ui.Animation{Duration: motion.Press, Ease: motion.Ease})
+	e.AnimatePose(p, ui.Animation{Duration: motion.FadeIn, Ease: motion.Ease})
 }
 
 // slideGround builds list's selected ground in parent, under the item at
 // to (both as the frame before laid them out, in window coordinates): one
 // piece sliding between the items on Carry, its length going from the one
-// item's to the other's on the same value (DESIGN.md 选中的光是一份).
+// item's to the other's on the same value.
 // vertical says which way the list runs. At once from the keys, under less
 // motion, and where it first shows (unslide).
 func (a *App) slideGround(c *ui.Context, parent ui.Element, list any, to ui.Rect, vertical bool) {
@@ -53,7 +57,7 @@ func (a *App) slideGround(c *ui.Context, parent ui.Element, list any, to ui.Rect
 	if !shown || a.kbd || a.still(c) {
 		a0, a1 = g.Jump("lo", lo), g.Jump("hi", hi)
 	} else {
-		a0, a1 = g.AnimateTo("lo", lo, motion.Carry), g.AnimateTo("hi", hi, motion.Carry)
+		a0, a1 = g.AnimateTo("lo", lo, motion.Follow), g.AnimateTo("hi", hi, motion.Follow)
 	}
 	if vertical {
 		g.Left(r.X).Width(r.W).Top(a0).Height(max(0, a1-a0))
@@ -83,8 +87,10 @@ type btnOpt struct {
 	small    bool
 	loading  bool
 	disabled bool
+	open     bool // what it opens shows: lit as pointed at, as a menu's trigger stays lit (定稿…)
 	key      any
 	trail    string // an icon after the words, 4 from them (去看看's arrow)
+	lead     string // an icon before the words, 6 from them, the pill 4 narrower on its side (新建方向's plus)
 	// words, when set, draws the words in place of label, in the colour
 	// and weight given (摘录's 复制引文, whose wordings cross in place).
 	words func(color ui.Color, weight int)
@@ -111,6 +117,9 @@ func (a *App) button(c *ui.Context, label string, o btnOpt) ui.Element {
 		FontSize(size).LineHeight(16.0 / 13).Shrink(0).FocusRing(false)
 	if o.small {
 		b.LineHeight(16.0 / 12)
+	}
+	if o.lead != "" {
+		b.Padding(0, pad, 0, pad-4)
 	}
 	busy := o.disabled || o.loading
 	coloured := o.kind == primary || o.kind == danger
@@ -154,28 +163,39 @@ func (a *App) button(c *ui.Context, label string, o btnOpt) ui.Element {
 		switch {
 		case down:
 			ground = theme.Pressed
-		case hover:
+		case hover || o.open:
 			ground = theme.FollowHover
 		}
 	}
-	b.Background(b.AnimateColor("bg", ground, a.ease(motion.Hover)))
+	b.Background(b.AnimateColor("bg", ground, a.ease(motion.FadeIn)))
 	if b.FocusVisible() {
 		b.FocusRing(true)
 	}
-	textColor := b.AnimateColor("color", color, a.ease(motion.Hover))
+	textColor := b.AnimateColor("color", color, a.ease(motion.FadeIn))
+	// Busy, the words make room for the loading mark where they stood, the pill keeping its width: the words fade out as
+	// the mark fades in, and back (DESIGN.md 原地换内容).
+	loads, wordsGo, markGo := float32(0), a.ease(motion.FadeIn), a.ease(motion.FadeOut)
+	if o.loading {
+		loads, wordsGo, markGo = 1, markGo, wordsGo
+	}
+	words, mark := b.AnimateTo("words", 1-loads, wordsGo), b.AnimateTo("mark", loads, markGo)
 	return b.Children(func() {
 		if o.words != nil {
 			o.words(textColor, weight)
 			return
 		}
+		if o.lead != "" {
+			a.icon(c, o.lead, 16, false).Margin(0, 6, 0, 0).TextColor(textColor)
+		}
 		t := ui.Text(c, label).TextColor(textColor).FontWeight(weight).NoWrap()
 		if o.trail != "" {
 			a.icon(c, o.trail, 16, false).Margin(0, 0, 0, 4).TextColor(textColor)
 		}
-		if o.loading {
-			// Busy, the words make room for the loading mark where they stood, the pill keeping its width.
-			t.Opacity(0)
-			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Children(func() {
+		if words < 1 {
+			t.Opacity(words)
+		}
+		if mark > 0.001 {
+			ui.Box(c.Key("loading")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Opacity(mark).Children(func() {
 				a.loading(c, pick(o.small, 12, 16)).TextColor(textColor)
 			})
 		}
@@ -216,8 +236,8 @@ func (a *App) iconBtn(c *ui.Context, key any, o iconOpt) ui.Element {
 	case hover || o.glow:
 		color, ground = theme.Text, theme.Hover
 	}
-	fg := b.AnimateColor("fg", color, a.ease(motion.Hover))
-	b.Background(b.AnimateColor("bg", ground, a.ease(motion.Hover))).TextColor(fg)
+	fg := b.AnimateColor("fg", color, a.ease(motion.FadeIn))
+	b.Background(b.AnimateColor("bg", ground, a.ease(motion.FadeIn))).TextColor(fg)
 	if b.FocusVisible() {
 		b.FocusRing(true)
 	}
@@ -238,18 +258,64 @@ func (a *App) tip(c *ui.Context, e ui.Element, text string, beside bool) {
 	a.tipAt(c, e, e, text, beside)
 }
 
-// tipAt is tip for e, set by at: a sidebar row's parts tell theirs at the row's end.
+// tipAt is tip for e, set by at: a sidebar row's parts tell theirs at the row's end. Each element's tip is its
+// own: moving from one control to the next, the one tip fades out where it was as the next fades in by its own.
+// Going while e stays, as the pointer leaves it or presses it, the tip fades out as a live overlay, built in its
+// place among the window's overlays under its own key, rather than as the copy MyGo leaves of a gone overlay, which
+// paints under all the others (under the viewer's shade); it fades where it last showed, whatever at does meanwhile,
+// as a row moving under it. From the keys it is gone at once, leaving no copy. Faded out, it is built, unseen and
+// without an exit, through the frame it faded out in, which may build more than once, and left out from the next.
+// Gone with e, it leaves MyGo's copy.
 func (a *App) tipAt(c *ui.Context, e, at ui.Element, text string, beside bool) {
-	ui.TooltipBase(c, e, func(t ui.Element) {
+	type tipLeft struct {
+		out  bool      // its tip shows, or fades
+		gone time.Time // the frame it faded out in
+		last ui.Rect   // where it fades: where it last showed
+	}
+	s := ui.Local(e, "tip", func() tipLeft { return tipLeft{} })
+	look := func(t ui.Element, to float32, fade time.Duration) ui.Element {
+		t.Key(e.ID())
+		t.AttachedOrigin().AttachEdgeMargin(8).Transition(a.tr(c, motion.Tip())).IgnoreInput(true).
+			MaxWidth(300).Padding(4, 8).Radius(6).Background(theme.Elevated).FontSize(theme.Label).LineHeight(16.0/12).TextColor(theme.Text2).
+			InsetShadow(0, 0, 0, 1, theme.Line).Shadow(0, 0, 0, 1, theme.ShadowEdge).Shadow(0, 4, 12, 0, theme.ShadowTip)
+		t.Children(func() { ui.Text(c, text) })
+		return t.Opacity(t.AnimateTo("shown", to, a.ease(fade)))
+	}
+	attach := func(t ui.Element) {
 		if beside {
 			t.AttachTo(at, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, 6)
 		} else {
 			t.AttachTo(at, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0)
 		}
-		t.AttachedOrigin().AttachEdgeMargin(8).Transition(a.tr(c, motion.Tip())).IgnoreInput(true).
-			MaxWidth(300).Padding(4, 8).Radius(6).Background(theme.Elevated).FontSize(theme.Label).LineHeight(16.0/12).TextColor(theme.Text2).
-			InsetShadow(0, 0, 0, 1, theme.Line).Shadow(0, 0, 0, 1, theme.ShadowEdge).Shadow(0, 4, 12, 0, theme.ShadowTip)
-		t.Children(func() { ui.Text(c, text) })
+	}
+	if ui.TooltipBase(c, e, func(t ui.Element) { attach(t); look(t, 1, motion.FadeIn) }).Valid() {
+		*s = tipLeft{out: true}
+		return
+	}
+	if !s.out || !s.gone.IsZero() && c.Now().After(s.gone) {
+		*s = tipLeft{}
+		return
+	}
+	ui.Overlay(c, func() {
+		t := look(ui.Box(c).Absolute().Role(ui.RoleTooltip), 0, motion.FadeOut)
+		if s.last.W <= 0 {
+			s.last = t.LayoutBounds() // its tip's, under the same key, as the frame before laid it out
+		}
+		if s.last.W > 0 {
+			t.Left(s.last.X).Top(s.last.Y)
+		} else {
+			attach(t) // not laid out yet
+		}
+		if a.kbd {
+			t.Opacity(t.Jump("shown", 0))
+		}
+		if t.Settled("shown") {
+			if s.gone.IsZero() {
+				s.gone = c.Now()
+			}
+			t.Transition(ui.ElementTransition{}) // nothing left to go
+			c.AnimationFrame()
+		}
 	})
 }
 
@@ -271,8 +337,8 @@ func (a *App) linkButton(c *ui.Context, key any, label string, strong, disabled 
 		b.FocusRing(true)
 	}
 	return b.Children(func() {
-		ui.Text(c, label).TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover))).Underline().UnderlineOffset(3).
-			DecorationColor(b.AnimateColor("line", line, a.ease(motion.Hover)))
+		ui.Text(c, label).TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn))).Underline().UnderlineOffset(3).
+			DecorationColor(b.AnimateColor("line", line, a.ease(motion.FadeIn)))
 	})
 }
 
@@ -305,7 +371,7 @@ func (a *App) segmented(c *ui.Context, key any, label string, options []string, 
 				s.FocusRing(true)
 			}
 			s.Children(func() {
-				ui.Text(c, o).TextColor(s.AnimateColor("fg", color, a.ease(motion.Hover)))
+				ui.Text(c, o).TextColor(s.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 			})
 		}
 		a.slideGround(c, frame, segmentMatch{key}, at, false)
@@ -357,7 +423,7 @@ func (a *App) stepper(c *ui.Context, key any, label string, value *float32, lo, 
 
 // count is a number whose digits roll to their new value, each place a
 // one-line window onto 0–9 that slides over 300 ms along the one curve and
-// stops at its place (DESIGN.md Continuity); lineH is the line's height.
+// stops at its place; lineH is the line's height.
 func (a *App) count(c *ui.Context, n int, lineH float32) ui.Element {
 	s := strconv.Itoa(n)
 	row := ui.Row(c).Label(s).FontFeatures(theme.Numbers).Height(lineH)
@@ -371,7 +437,7 @@ func (a *App) count(c *ui.Context, n int, lineH float32) ui.Element {
 				if a.kbd || a.still(c) {
 					y = col.Jump("y", -d)
 				} else {
-					y = col.AnimateTo("y", -d, ui.Animation{Duration: motion.Roll, Ease: motion.Ease})
+					y = col.AnimateTo("y", -d, motion.Follow)
 				}
 				col.Translate(0, y*lineH).Children(func() {
 					for k := 0; k <= 9; k++ {

@@ -1,11 +1,17 @@
 // Package motion is Trie's motion in one place: every duration and
-// curve the app animates with. docs/DESIGN.md Motion is the source of
-// truth: change a value there first, then here. Nothing else in the app
-// writes a duration, an easing or a spring.
+// curve the app animates with lives here. Nothing else in the app writes a
+// duration, an easing or a spring.
+//
+// The app moves at three speeds (DESIGN.md 速度): Follow, a spring of 0.3 s
+// without bounce; Carry, one of 0.5 s; and FadeIn and FadeOut along Ease for
+// colours and opacities. What moves otherwise is named below for what it is:
+// a drawing's act, a breath, a loading mark, a still held over a board.
 package motion
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -15,46 +21,43 @@ import (
 
 // Ease is the one easing: Material 3's standard curve, a smooth
 // deceleration.
-var Ease = ui.CubicBezier(0.2, 0, 0, 1)
+var Ease = ui.CubicBezier(ease[0], ease[1], ease[2], ease[3])
 
-// The ladder (DESIGN.md Motion 时长): small things
-// 150–200 ms, medium 250–300, large 400–450; a way out takes about 0.6 of
-// the way in.
-const (
-	Hover = 150 * time.Millisecond // pointer hover: background and colour
-	Press = 120 * time.Millisecond // the press's scale and its release
-	State = 250 * time.Millisecond // a control changing state, a selection sliding
+var ease = [4]float32{0.2, 0, 0, 1}
 
-	TipIn, TipOut       = 200 * time.Millisecond, 120 * time.Millisecond
-	MenuIn, MenuOut     = 150 * time.Millisecond, 100 * time.Millisecond // opened tens of times a day: a rung quicker
-	PopIn, PopOut       = 250 * time.Millisecond, 150 * time.Millisecond // popovers and the shortcut sheet
-	ToastIn, ToastOut   = 300 * time.Millisecond, 180 * time.Millisecond
-	DialogIn, DialogOut = 400 * time.Millisecond, 240 * time.Millisecond
-	TravelIn, TravelOut = 450 * time.Millisecond, 280 * time.Millisecond // the image viewer's picture
-	SwapOut, SwapIn     = 150 * time.Millisecond, 250 * time.Millisecond // content swapping in place
+// EaseCSS is Ease as CSS writes it, for what a web page fades along.
+func EaseCSS() string {
+	return fmt.Sprintf("cubic-bezier(%g, %g, %g, %g)", ease[0], ease[1], ease[2], ease[3])
+}
 
-	Breathe = 1400 * time.Millisecond // a placeholder breathing while its content loads
-)
+// Breathe is half a breath of what waits for its content, a placeholder or a dot.
+const Breathe = 1400 * time.Millisecond
 
-// How far a press shrinks a picture it presses (DESIGN.md 按下就有反应).
+// How far a press shrinks a picture it presses.
 const Pressed = 0.97
 
-// RiseIn brings up what comes in from below, a notice or a passage put
-// back; Land closes a gap, the rest of a list moving up into the room of
-// what left. Neither goes past its place (DESIGN.md 出现和补位).
-var (
-	RiseIn = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond}}
-	Land   = ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond}}
-)
-
 // Satellite is the favourite's satellite coming round to the top, 60 ms
-// behind the arc's end, without going past it (DESIGN.md 收藏轨道).
+// behind the arc's end, without going past it.
 var Satellite = ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond}, Delay: 60 * time.Millisecond}
 
-// Carry is the light that is one thing going from item to item: a sidebar
-// tab's ground, words and amber dots, a list's selected ground, the amber
-// line under a work's shot (DESIGN.md 带着走的弹簧: duration 0.5, bounce 0).
-var Carry = Travel(500 * time.Millisecond)
+// Carry is the standard speed (DESIGN.md 速度): a spring of 0.5 s without
+// bounce, for a layer growing, a page changing, a list making room and what
+// travels to a new place. CarryFor is how long it takes.
+var Carry = Travel(CarryFor)
+
+const CarryFor = 500 * time.Millisecond
+
+// Scroll is how a page scrolls itself to a place, a heading, a tick of a time rail or a picture picked: Carry, at rest
+// within half a pixel of it, so that words drawn on whole pixels do not step a pixel once the page looks still.
+var Scroll = func() ui.Animation {
+	a := Carry
+	a.Spring.Precision = 0.5
+	return a
+}()
+
+// A colour or an opacity changing, as what comes and goes where it stands:
+// in over FadeIn, out over FadeOut, along Ease.
+const FadeIn, FadeOut = 150 * time.Millisecond, 100 * time.Millisecond
 
 // A press on an icon button sends a ring of light out from where it went
 // down, RingSpeed px a second, gone over Ring (DESIGN.md 按下).
@@ -75,18 +78,26 @@ var (
 	Brake = ui.CubicBezier(0.333, 0.667, 0.667, 1)
 )
 
-// DrawIn is how far something on a flight (on Flight) has drawn in to its
-// size at the end, k of the way: most of it early, so it is small before it
-// passes what lies near where it lands, as the capture island going into
-// 收藏's tab.
-func DrawIn(k float32) float32 { return 1 - float32(math.Pow(float64(1-k), 1.6)) }
-
 // CSS's ease-out and ease-in-out keywords, which the ground lights up and
 // melts along.
 var (
 	cssEaseOut   = ui.CubicBezier(0, 0, 0.58, 1)
 	cssEaseInOut = ui.CubicBezier(0.42, 0, 0.58, 1)
 )
+
+// FollowEase is Follow from rest as an easing over FollowFor, for what is
+// timed along it rather than sprung: a copy leaving, a layer closing.
+func FollowEase(t float32) float32 {
+	if t >= 1 {
+		return 1
+	}
+	return followAt(max(0, t)) / followAt(1)
+}
+
+func followAt(t float32) float32 {
+	x := settleRate * float64(t)
+	return float32(1 - (1+x)*math.Exp(-x))
+}
 
 // travelRate is the travel spring's rate: a critically damped spring,
 // 1 − (1 + 7.4t)·e^(−7.4t) over the travel's length, which gives the 25
@@ -112,64 +123,60 @@ func TravelEase(t float32) float32 {
 	return travelStops[i] + (travelStops[i+1]-travelStops[i])*(t*n-float32(i))
 }
 
-// StageLand is how far a passage's words have travelled onto the stage
-// when what only the stage has begins to come in (DESIGN.md 引文上台).
-const StageLand = 0.92
-
-// StageCross is how a passage's words as the list sets them and as the
-// stage does cross while they lift off, q of the way, and as they land
-// going back: the stage's come in over the first 15% of the way, the
-// list's go under them from 10% to 25%, so that the two never thin out
-// where they coincide.
-func StageCross(q float32) (list, stage float32) {
-	in := func(v float32) float32 { return Ease(min(1, max(0, v))) }
-	return 1 - in((q-0.1)/0.15), in(q / 0.15)
-}
-
-// TravelReach is TravelEase turned round: how far along the travel's
-// length it has come v of the way.
-func TravelReach(v float32) float32 {
-	if v <= 0 {
-		return 0
-	}
-	n := len(travelStops) - 1
-	for i := range n {
-		if v < travelStops[i+1] {
-			return (float32(i) + (v-travelStops[i])/(travelStops[i+1]-travelStops[i])) / float32(n)
-		}
-	}
-	return 1
-}
-
 // settleRate is how a spring of a duration without bounce
 // settles: within 0.001 of its target at the end, (1 + x)·e^(−x) = 0.001.
 const settleRate = 9.2348
 
 // Travel is how something goes a long way over d, a title, a face, a name
-// or an article's ground: the travel spring, which does not bounce
-// (DESIGN.md 走远路的弹簧). MyGo's spring Duration is the period of the undamped spring, as
+// or an article's ground: the travel spring, which does not bounce.
+// MyGo's spring Duration is the period of the undamped spring, as
 // SwiftUI's, 2π/ω, so the same curve over d is a spring of d·2π/7.4; it
 // gets within 0.6% of the way at d and settles after.
 func Travel(d time.Duration) ui.Animation {
 	return spring(d, travelRate)
 }
 
-// Follow is how an interruptible move goes, one that follows the pointer or
-// the selection as it slides between items (DESIGN.md 跟手的弹簧: duration
-// 0.3, bounce 0, which settles in 300 ms).
-var Follow = spring(300*time.Millisecond, settleRate)
+// Follow is the quick speed (DESIGN.md 速度), how an interruptible move
+// goes: a selection sliding between items, a box changing size, a bar
+// tucking away, a count rolling, what leaves shrinking where it was. A
+// spring of 0.3 s without bounce, which settles in FollowFor.
+var Follow = spring(FollowFor, settleRate)
+
+// FollowFor is how long Follow takes to settle.
+const FollowFor = 300 * time.Millisecond
+
+// FollowCSS is Follow from rest as a CSS timing function over FollowFor, for what a web page moves along with
+// something Follow moves: the spring sampled every FollowFor/followSteps and joined by straight lines, as linear()
+// draws them; and a cubic-bezier within 2.5% of it, for a web engine without linear().
+func FollowCSS() (linear, bezier string) {
+	var b strings.Builder
+	b.WriteString("linear(0")
+	for i := 1; i < followSteps; i++ {
+		fmt.Fprintf(&b, ", %.4f", Follow.Spring.Progress(FollowFor*time.Duration(i)/followSteps))
+	}
+	b.WriteString(", 1)")
+	return b.String(), "cubic-bezier(0.29, 0.48, 0.03, 1)"
+}
+
+// followSteps are FollowCSS's steps: 5 ms each, within a pixel of the spring over a move of 300.
+const followSteps = 60
 
 func spring(d time.Duration, rate float64) ui.Animation {
 	return ui.Animation{Spring: ui.SpringOptions{Duration: time.Duration(float64(d) * 2 * math.Pi / rate)}}
 }
 
-// Card is a card's surface growing into its author's panel and landing back
-// into the card: a spring of 0.4 s without bounce, the dialog's rung.
-var Card = spring(DialogIn, settleRate)
+// LayDown is a paper lifted over the window laid down where it rests, as a card dropped where it goes settles: from 1,
+// lifted, to 0, resting, along Carry. Lifted is how much larger it shows lifted.
+var LayDown = []ui.Keyframe{{At: 0, Value: 1}, {At: CarryFor, Value: 0, Ease: TravelEase}}
 
-// EaseOut is CSS's ease-out keyword, which the author panel's shade fades
-// along.
-var EaseOut = cssEaseOut
+const Lifted = 1.02
+
+// NonMotion returns a for a value that moves nothing, as a light or a
+// crossfade: it keeps its time under less motion.
+func NonMotion(a ui.Animation) ui.Animation {
+	a.NonMotion = true
+	return a
+}
 
 // Fade is how a value that moves nothing goes over d, as an opacity or a
 // blur the view drives: along Ease, and on time under less motion too.
@@ -186,10 +193,14 @@ const (
 	Back              // out of one
 )
 
-// Defocus is how far a page crossing blurs, at most (DESIGN.md 移焦的分寸).
+// Defocus is how far a page crossing blurs, at most.
 const Defocus = 3
 
-// Crossing is how the content area changes page, 移焦: the page left lets
+// Recede is how far what is let go of in place backs away as it goes out of focus: a tab's page as another is chosen,
+// the first screen's picture under the one picked, a work's page under the next.
+const Recede = 0.985
+
+// Crossing is how the content area changes page: the page left lets
 // go out of focus over Out, scaling to To; the next comes into focus over
 // In, Wait after, from From; what both show travels for Travel. Only the
 // content area takes part.
@@ -198,33 +209,21 @@ type Crossing struct {
 	To, From              float32
 }
 
-// Crossing returns the crossing of d. Going in, the old page falls back as
-// the title and the ground set off, and the new one settles from a little
-// closer once the ground has mostly become its page; going back reverses
-// the depth, quicker.
+// Crossing returns the crossing of d: the page left goes on the follow
+// spring, the next comes and what both show travels on the standard one.
+// Between tabs the old page backs away where it is (Recede) as the next
+// comes into focus at its size. Going in, the old page falls back as the
+// title and the ground set off, and the new one settles from a little closer
+// once the ground is some 60% on its way; going back reverses the depth.
 func (d Depth) Crossing() Crossing {
+	x := Crossing{Out: FollowFor, In: CarryFor, Travel: CarryFor, To: Recede, From: 1}
 	switch d {
 	case Deep:
-		return Crossing{Out: 240 * time.Millisecond, In: 420 * time.Millisecond, Wait: 220 * time.Millisecond,
-			Travel: 600 * time.Millisecond, To: 0.985, From: 1.012}
+		x.Wait, x.To, x.From = 140*time.Millisecond, 0.985, 1.012
 	case Back:
-		return Crossing{Out: 200 * time.Millisecond, In: 380 * time.Millisecond, Wait: 80 * time.Millisecond,
-			Travel: 460 * time.Millisecond, To: 1.012, From: 0.985}
+		x.Wait, x.To, x.From = 80*time.Millisecond, 1.012, 0.985
 	}
-	return Crossing{Out: 180 * time.Millisecond, In: 320 * time.Millisecond, Travel: 460 * time.Millisecond, To: 1, From: 1}
-}
-
-// Leave is the Transition of the page left, given in the last frame that
-// builds it: a copy of it goes out of focus and fades.
-func (x Crossing) Leave() ui.ElementTransition {
-	return ui.ElementTransition{Duration: x.Out, Ease: Ease, Exit: &ui.Motion{Blur: Defocus, Scale: x.To}}
-}
-
-// Come is the Transition of the next page, from the frame it first shows:
-// it waits unseen, then comes into focus.
-func (x Crossing) Come() ui.ElementTransition {
-	return ui.ElementTransition{Animation: &ui.Animation{Duration: x.In, Ease: Ease, Delay: x.Wait},
-		Enter: &ui.Motion{Blur: Defocus, Scale: x.From}}
+	return x
 }
 
 // Shared is the Transition of what both pages show (an article's title, an
@@ -238,29 +237,30 @@ func (x Crossing) Shared(match any) ui.ElementTransition {
 }
 
 // Stage is the picture a work's first screen shows: once another is picked,
-// it goes out of focus and back beneath the one coming, as a page left does
-// (DESIGN.md 移焦的分寸), until it is covered. Its place and size change at
+// it goes out of focus and back beneath the one coming, as a page left does,
+// until it is covered. Its place and size change at
 // once: the picture picked grows up out of the strip along TravelEase over
-// TravelIn, which the page steps, so that it scrolls with the page.
+// CarryFor, which the page steps, so that it scrolls with the page.
 func Stage() ui.ElementTransition {
-	return ui.ElementTransition{Colors: true, ExitDuration: TravelIn, ExitEase: Ease,
-		Exit: &ui.Motion{Opacity: 0.5, Blur: Defocus, Scale: 0.985}}
+	return ui.ElementTransition{Colors: true, ExitDuration: CarryFor, ExitEase: Ease,
+		Exit: &ui.Motion{Opacity: 0.5, Blur: Defocus, Scale: Recede}}
 }
 
-// StageStill is Stage under less motion: nothing flies, and the picture
-// picked comes into focus where it shows, out of 2px of blur over the one
-// shown (DESIGN.md 原处换内容), which stays until it is in.
+// StageStill is Stage under less motion: nothing flies or blurs, and the
+// picture picked fades in where it shows over the one shown, which fades out
+// under it meanwhile.
 func StageStill(picked bool) ui.ElementTransition {
-	t := ui.ElementTransition{Colors: true, Duration: SwapIn, Ease: Ease, ExitDuration: SwapIn, Exit: &ui.Motion{Opacity: 1}}
+	t := ui.ElementTransition{Colors: true, Duration: FadeIn, Ease: Ease, ExitDuration: FadeIn, ExitEase: Ease, Exit: &ui.Motion{}}
 	if picked {
-		t.Enter = &ui.Motion{Blur: 2}
+		t.Enter = &ui.Motion{}
 	}
 	return t
 }
 
-// Layers come and go over In and Out along Ease.
-func layer(in, out time.Duration, enter, exit ui.Motion) ui.ElementTransition {
-	return ui.ElementTransition{Duration: in, Ease: Ease, ExitDuration: out, ExitEase: Ease, Enter: &enter, Exit: &exit}
+// opened is a layer coming on the standard spring and closing on the follow spring (DESIGN.md 弹层).
+func opened(enter, exit ui.Motion) ui.ElementTransition {
+	in := Carry
+	return ui.ElementTransition{Animation: &in, ExitDuration: FollowFor, ExitEase: FollowEase, Enter: &enter, Exit: &exit}
 }
 
 var (
@@ -275,69 +275,67 @@ var (
 	lift = ui.Motion{Scale: 0.96}
 )
 
-// Dialog is a dialog grown out of the button that opened it.
-func Dialog() ui.ElementTransition { return layer(DialogIn, DialogOut, grown, grown) }
+// Dialog is a dialog or a panel grown out of the button that opened it: the settings, a direction's finalize panel.
+func Dialog() ui.ElementTransition { return opened(grown, grown) }
 
-// Sheet is the shortcut sheet, grown out of its button.
-func Sheet() ui.ElementTransition { return layer(PopIn, PopOut, grown, grown) }
+// Sent is a dialog whose work is sent, as 新建方向's: rather than back into the button, it goes out of focus where it
+// is, its words with its paper, as the page behind it does.
+func Sent() ui.ElementTransition { return opened(grown, ui.Motion{Blur: Defocus}) }
 
 // Popover is a popover beside its trigger, from AttachedOrigin.
-func Popover() ui.ElementTransition { return layer(PopIn, PopOut, away, away) }
+func Popover() ui.ElementTransition { return opened(away, away) }
 
-// Menu is a menu out of its trigger, from AttachedOrigin.
-func Menu() ui.ElementTransition { return layer(MenuIn, MenuOut, lift, ui.Motion{}) }
+// Menu is a menu out of its trigger, from AttachedOrigin, on the rung of
+// colours: opened tens of times a day, it is there as the pointer is.
+func Menu() ui.ElementTransition {
+	in := lift
+	return ui.ElementTransition{Duration: FadeIn, Ease: Ease, ExitDuration: FadeOut, ExitEase: Ease, Enter: &in, Exit: &ui.Motion{}}
+}
 
-// Tip is a tooltip, as a menu on the small rung.
-func Tip() ui.ElementTransition { return layer(TipIn, TipOut, lift, ui.Motion{}) }
+// Tip is a tooltip, as a menu.
+func Tip() ui.ElementTransition { return Menu() }
 
-// Toast is a notice at the foot of the window: up from 12 below on RiseIn,
-// coming into focus; it leaves 4 down, out of focus, over ToastOut.
+// Toast is a notice at the foot of the window: up from 12 below on Carry,
+// coming into focus; it leaves 4 down, out of focus, over FadeOut.
 func Toast() ui.ElementTransition {
-	t := layer(ToastIn, ToastOut, ui.Motion{Blur: 2, Y: 12}, ui.Motion{Blur: 2, Y: 4})
-	in := RiseIn
-	t.Animation = &in
+	t := opened(ui.Motion{Blur: 2, Y: 12}, ui.Motion{Blur: 2, Y: 4})
+	t.ExitDuration, t.ExitEase = FadeOut, Ease
 	return t
 }
 
 // Shade is the shade behind a centred layer: a fade on exactly the layer's
 // timing both ways, so the two read as one.
-func Shade(in, out time.Duration) ui.ElementTransition {
-	return layer(in, out, ui.Motion{}, ui.Motion{})
+func Shade() ui.ElementTransition {
+	return ui.ElementTransition{Duration: CarryFor, Ease: TravelEase, ExitDuration: FollowFor, ExitEase: FollowEase,
+		Enter: &ui.Motion{}, Exit: &ui.Motion{}}
 }
 
 // Behind is how far the page behind a dialog goes out of focus while it
-// shows (DESIGN.md 移焦的分寸: a mask).
+// shows, as a mask.
 const Behind = 2
 
 // Grow is how a centred layer opened by the pointer, the subscription
 // dialog or the settings, comes out of what opened it and
-// goes back into it as one thing (DESIGN.md 弹层), as a container
+// goes back into it as one thing, as a container
 // transform: its surface, solid almost at once, goes from the opener's box
-// to the layer's on a spring without bounce that settles over In, its
+// to the layer's on the travel spring over In, its
 // corners going from 6 to 12, and the layer's words ride on it from the
 // start, scaled whole to fit it, never stretched, coming into focus as it
 // grows. Going back, surface and words go together over Out (Away).
 type Grow struct{ In, Out time.Duration }
 
-var (
-	DialogGrow = Grow{In: DialogIn, Out: DialogOut}
-	SheetGrow  = Grow{In: PopIn, Out: PopOut}
-)
+// DialogGrow is a dialog's or a panel's: out on the standard spring, and back into its opener along the same, a way
+// as long, so that it sets off as gently (DESIGN.md 弹层).
+var DialogGrow = Grow{In: CarryFor, Out: CarryFor}
 
-// Surface is how the surface goes: out to the layer, or back into the
-// opener when the layer closes before it has come.
-func (g Grow) Surface(back bool) ui.Animation {
-	if back {
-		return spring(g.Out, settleRate)
-	}
-	return spring(g.In, settleRate)
-}
+// Surface is how the surface goes out to the layer.
+func (g Grow) Surface() ui.Animation { return Travel(g.In) }
 
 // Rise is how the surface goes up or down on its way out, a little ahead
 // of how it goes across (Surface), so that its way bends into a shallow
 // arc, some 40 off the straight line over 500, as a thing lifted and set
 // down rather than slid.
-func (g Grow) Rise() ui.Animation { return spring(g.In*4/5, settleRate) }
+func (g Grow) Rise() ui.Animation { return Travel(g.In * 4 / 5) }
 
 // Landed is how long an opener stays lit once the layer it opened begins
 // to go back into it: from halfway through Out, as the layer reaches it,
@@ -347,7 +345,7 @@ func (g Grow) Landed(since time.Duration) bool { return since >= g.Out/2 && sinc
 const LandHold = 150 * time.Millisecond
 
 // WordsIn is the words' opacity as the layer opens, as Keyframes: in from
-// 12% of In, once the surface is solid, to 50%, when it is some 95% grown.
+// 12% of In, once the surface is solid, to 50%, when it is some 90% grown.
 func (g Grow) WordsIn() []ui.Keyframe {
 	return []ui.Keyframe{{Value: 0}, {At: g.In * 3 / 25, Value: 0}, {At: g.In / 2, Value: 1, Ease: Ease}}
 }
@@ -364,20 +362,14 @@ func Fit(w, h, fw, fh float32) float32 {
 // Away is the Transition of a layer that grew, give in every frame that
 // shows it with its TransformOrigin at its centre: going, it goes back into
 // from as one piece, surface and words together, its centre to from's and
-// shrinking to fit it, fading as it goes, over Out along Flight: a flight
-// across the window, which sets off gently and settles into from slowly,
-// faint by then. Of its changes only colours, which it has none of, would
-// animate.
+// shrinking to fit it, fading as it goes, over Out along TravelEase, faint
+// by the time it settles. Of its changes only colours, which it has none of,
+// would animate.
 func (g Grow) Away(from, layer ui.Rect) ui.ElementTransition {
 	m := ui.Motion{X: from.X + from.W/2 - layer.X - layer.W/2, Y: from.Y + from.H/2 - layer.Y - layer.H/2,
 		Scale: max(0.01, min(0.9, Fit(layer.W, layer.H, from.W, from.H)))}
-	return ui.ElementTransition{Duration: g.Out, Ease: Flight, Colors: true, Exit: &m}
+	return ui.ElementTransition{Duration: g.Out, Ease: TravelEase, Colors: true, Exit: &m}
 }
-
-// Glide is the pointer's ground in a menu going from item to item: a
-// spring without bounce settled in 200 ms, quick enough to stay with the
-// pointer (DESIGN.md 连续，不跳变).
-var Glide = spring(200*time.Millisecond, settleRate)
 
 // Origin returns the TransformOrigin, in fractions of box, at the centre of
 // from: a layer grows out of the button that opened it and shrinks back
@@ -390,19 +382,25 @@ func Origin(box, from ui.Rect) (x, y float32) {
 }
 
 // Instant returns t showing every change at once, coming and going too:
-// what the keyboard does is not animated (DESIGN.md Motion).
+// what the keyboard does is not animated.
 func Instant(t ui.ElementTransition) ui.ElementTransition {
 	t.Duration, t.ExitDuration, t.Animation = -1, -1, nil
 	return t
 }
 
-// Still returns t moving nothing: places, sizes and scales change at once
-// and nothing flies, while fades and blurs keep their time (DESIGN.md 减弱动态
-// 效果). MyGo does as much itself while the desktop asks for less motion;
-// Still is for the app's own switch.
+// Still returns t moving nothing: places, sizes and scales change at once,
+// nothing flies and nothing blurs, while fades and colours keep their time
+// (DESIGN.md 减弱动态效果). MyGo holds places and sizes itself while the
+// desktop asks for less motion, but keeps blurs; Still is for that and for
+// the app's own switch.
 func Still(t ui.ElementTransition) ui.ElementTransition {
 	t.Match, t.Fly = nil, false
 	t.Enter, t.Exit = still(t.Enter), still(t.Exit)
+	// None chosen animates all; with neither colours nor shadows chosen, shadows stand in for nothing.
+	// ponytail: such an element's shadow, if it changes, keeps its time too; a stand-in MyGo lacks would end that.
+	all := !t.Position && !t.Size && !t.Width && !t.Height && !t.Colors && !t.Shadows
+	t.Position, t.Size, t.Width, t.Height = false, false, false, false
+	t.Colors, t.Shadows = t.Colors || all, t.Shadows || all || !t.Colors
 	return t
 }
 
@@ -410,10 +408,10 @@ func still(m *ui.Motion) *ui.Motion {
 	if m == nil {
 		return nil
 	}
-	return &ui.Motion{Opacity: m.Opacity, Blur: m.Blur}
+	return &ui.Motion{Opacity: m.Opacity}
 }
 
-// Ground is 底色先动's timing: the ground lights up
+// Ground is the timing of an opening whose ground moves first: the ground lights up
 // over Light where it starts, travels over Travel, Wait after, and melts
 // into the window over Melt, from meltEarly before it arrives.
 type Ground struct{ Light, Wait, Travel, Melt time.Duration }
@@ -421,17 +419,21 @@ type Ground struct{ Light, Wait, Travel, Melt time.Duration }
 var (
 	// Spread: the clicked row's ground lights up on the click and spreads
 	// into the article's page.
-	Spread = Ground{Light: 80 * time.Millisecond, Travel: 560 * time.Millisecond, Melt: 280 * time.Millisecond}
+	Spread = Ground{Light: 80 * time.Millisecond, Travel: CarryFor, Melt: 280 * time.Millisecond}
 	// Gather: going back, the page rises under the article as it starts to
 	// let go and shrinks into the row once the article has begun to go.
-	Gather = Ground{Light: 140 * time.Millisecond, Wait: 60 * time.Millisecond, Travel: 420 * time.Millisecond, Melt: 220 * time.Millisecond}
+	Gather = Ground{Light: 140 * time.Millisecond, Wait: 60 * time.Millisecond, Travel: CarryFor, Melt: 220 * time.Millisecond}
 )
+
+// RailLight is the light down a direction's scale, from what asked to the
+// reply drawn (PAGES.md 方向 刻度): a ground's timing, lit over 80 ms,
+// travelling over 560 and melting over 280.
+var RailLight = Ground{Light: 80 * time.Millisecond, Travel: 560 * time.Millisecond, Melt: 280 * time.Millisecond}
 
 const meltEarly = 40 * time.Millisecond
 
 // Ground's look: the selected tint with 10px corners, and the page it
-// spreads into, PaperMargin wider than the reading column on each side
-// (DESIGN.md 底色先动).
+// spreads into, PaperMargin wider than the reading column on each side.
 const (
 	GroundRadius = 10
 	PaperMargin  = 24
@@ -506,125 +508,56 @@ func (l *Lay) View(c *ui.Context, origin ui.Point) bool {
 	return true
 }
 
-// Words carries a text both pages show, an article's title or an author's
-// name, from one page to the other: a drawing of each side, at its own size and with its own lines,
-// rides the top-left corner of the text's box along the travel spring. The
-// one going grows by Ratio, the type size coming over the type size going,
-// and the one coming grows into place from 1/Ratio, so that words scale
-// rather than stretch; the two cross early, while they nearly coincide:
-// the one going is gone by 18% of the travel, the one coming shows from 6%
-// to 26%. The page hides the text at both ends while it flies, as a view
-// transition shows only its drawings.
-type Words struct {
-	// From and To are the text's boxes in the window (LayoutBounds); To
-	// stays zero until the page coming is laid out, and the words wait
-	// for it where they are.
-	From, To ui.Rect
-	Ratio    float32
-	Travel   time.Duration
-	start    time.Time
-}
-
-// View builds the words in flight, absolute in the window's overlay (call
-// it in ui.Overlay), with old and new building the two drawings without
-// placing them, and reports whether they still fly.
-func (w *Words) View(c *ui.Context, key any, old, new func() ui.Element) bool {
-	now := c.Now()
-	if w.start.IsZero() {
-		w.start = now
-	}
-	k := float32(now.Sub(w.start)) / float32(w.Travel)
-	box := ui.Box(c.Key(key)).Absolute().IgnoreInput(true)
-	target, to := float32(0), w.From
-	if w.To.W > 0 {
-		target, to = 1, w.To
-	}
-	p := box.AnimateTo("p", target, Travel(w.Travel))
-	box.Left(w.From.X + (to.X-w.From.X)*p).Top(w.From.Y + (to.Y-w.From.Y)*p)
-	box.Children(func() {
-		if o := 1 - TravelEase(k/0.18); o > 0 {
-			s := 1 + (w.Ratio-1)*p
-			old().Absolute().Left(0).Top(0).Width(w.From.W).TransformOrigin(0, 0).Scale(s, s).Opacity(o)
-		}
-		if o := TravelEase((k - 0.06) / 0.2); o > 0 && target == 1 {
-			s := 1/w.Ratio + (1-1/w.Ratio)*p
-			new().Absolute().Left(0).Top(0).Width(w.To.W).TransformOrigin(0, 0).Scale(s, s).Opacity(o)
-		}
-	})
-	if k < 0.26 {
-		c.AnimationFrame() // the crossfade follows the clock
-	}
-	if target == 0 {
-		return k < 0.5 // a page that never showed its end: it went with its page
-	}
-	return k < 0.26 || !box.Settled("p")
-}
-
 // The timings of particular controls and states.
 const (
 	TipWait = 550 * time.Millisecond // the first tooltip waits
 
-	Roll      = 300 * time.Millisecond // a count's digits rolling
-	Reveal    = 120 * time.Millisecond // a row's actions, a ··· trigger, appearing
-	LinkHover = 140 * time.Millisecond // an author's site link
-	SignHover = 150 * time.Millisecond // the sign-off's link
-	ErrorOpen = 180 * time.Millisecond // a field's error line opening its height
-
-	TabGround      = 180 * time.Millisecond                         // a sidebar tab's hover ground
-	NameLight      = 160 * time.Millisecond                         // an author's name brightening
-	RowDim         = 220 * time.Millisecond                         // an author's row dimming while its feed is read; its face clearing
 	Turn           = 900 * time.Millisecond                         // a turn of the refresh icon
 	Flare          = 480 * time.Millisecond                         // a refreshed author's face flaring
-	Light          = 200 * time.Millisecond                         // an icon's accent lighting to amber and back; the favourite's orbit turning amber
 	Orbit          = 460 * time.Millisecond                         // the favourite's arc closing, its satellite coming round
 	Flow, FlowBack = 750 * time.Millisecond, 380 * time.Millisecond // copy's dots flowing into a check, and back
 
-	BarAway, BarFade         = 260 * time.Millisecond, 200 * time.Millisecond // the reader's bar sent away
-	SelectionSettle          = 250 * time.Millisecond                         // a selection settling before its bar shows
-	ClipBarIn                = 150 * time.Millisecond                         // the clip bar coming
-	FeedbackIn, FeedbackFor  = 160 * time.Millisecond, 3 * time.Second        // the reader's status line
-	PositionSave             = 500 * time.Millisecond                         // a reading position saved after it stops
-	Arrived                  = 200 * time.Millisecond                         // a body that kept the reader waiting this long arrives in focus
-	WorkIn, WorkDim          = 360 * time.Millisecond, 280 * time.Millisecond // a work's recording fading in over its first screen; dimming as it pauses
-	WorkMark, WorkMarkGrow   = 180 * time.Millisecond, 200 * time.Millisecond // the recording's play mark fading, and growing to size or pressed
-	WorkTrail, WorkTrailGrow = 300 * time.Millisecond, 160 * time.Millisecond // the trail under it fading, and thickening under the pointer
-	WorkShot                 = 160 * time.Millisecond                         // a work's shot under the pointer brightening, and pressed
+	FeedbackFor  = 3 * time.Second        // the reader's status line
+	PositionSave = 500 * time.Millisecond // a reading position saved after it stops
 
 	NoticeFor, UndoFor = 4 * time.Second, 8 * time.Second // a notice, and one offering 撤销
 
-	// 收藏 and 摘录.
-	Leave     = 150 * time.Millisecond  // a card leaving fades out of focus before the rest close up
-	PictureIn = 300 * time.Millisecond  // a picture coming in once read
-	Lean      = 400 * time.Millisecond  // a picture leaning in, or coming up in light, under the pointer
-	Fold      = 250 * time.Millisecond  // a deleted passage folding shut, the rest closing up
-	Wash      = 1100 * time.Millisecond // what was copied lighting up and letting go
-	Copied    = 2 * time.Second         // 已复制 holding before the button says 复制引文 again
-
-	// 引文上台: a passage's words travelling onto the stage on the travel
-	// spring, and back in 0.6 of the time; what only the stage has coming in
-	// where it stands once they are StageLand of the way there, and going.
-	StageIn, StageOut           = 600 * time.Millisecond, 360 * time.Millisecond
-	StagePartsIn, StagePartsOut = 180 * time.Millisecond, 160 * time.Millisecond
-	SheetHold                   = 1200 * time.Millisecond // the clip card's sheet keeping its size after a turn, the dial still in hand
+	// 收藏.
+	PictureIn = 300 * time.Millisecond // a picture coming in once read, over the one before or late; a recording over its first screen
+	Copied    = 2 * time.Second        // 已复制 holding before a copy button reads as it did
 
 	RulerNap, RulerOut, RulerSpread = 900 * time.Millisecond, 400 * time.Millisecond, 140 * time.Millisecond // the scrollbar: asleep after, going, its light spreading
 
-	Pictogram                  = time.Second / 30                                 // a moving pictogram's frame, 30 fps
-	LoadingTurn, LoadingBreath = 1100 * time.Millisecond, 1600 * time.Millisecond // the loading mark's turn; its breath under less motion
+	Pictogram                  = time.Second / 30                                                       // a moving pictogram's frame, 30 fps
+	LoadingTurn, LoadingBreath = 1100 * time.Millisecond, 1600 * time.Millisecond                       // the loading mark's turn; its breath under less motion
+	LightPass                  = 1800 * time.Millisecond                                                // a light passing through the words of a run under way, character by character
+	PenDot, PenRest, PenFade   = 120 * time.Millisecond, 400 * time.Millisecond, 320 * time.Millisecond // a run under way's pen: a dot laid; the stroke drawn, resting; fading
 
-	// The reader.
-	ReflowOut, ReflowIn = 100 * time.Millisecond, 180 * time.Millisecond // the text letting go of its old size or measure, the new coming in
-	MoonWane            = 420 * time.Millisecond                         // a list's moon going from where it was to where the reader left it
+	// The agent's mark in 新建方向: its cursor's breath while it waits; how long it listens after the words last
+	// changed; its prompt brightening at a change, fading.
+	CursorBreath, Listening, Heard = 1200 * time.Millisecond, 800 * time.Millisecond, 240 * time.Millisecond
 )
 
+// Measure is how long the reader's text takes to flow into a new measure,
+// each line along the travel spring (PAGES.md 阅读器 改栏宽).
+const Measure = 450 * time.Millisecond
+
+// Freeze times the still that holds a direction's board while it changes
+// under it (PAGES.md 方向 画板): the still comes over the board at an even
+// pace over Cover and goes over Clear, as the stand-in and a board's new
+// drawing go; folding the conversation, the board's page fades out over Hide
+// where no still holds it, and the still or the page comes back over Show.
+var Freeze = struct{ Cover, Clear, Hide, Show time.Duration }{Cover: 150 * time.Millisecond, Clear: 250 * time.Millisecond,
+	Hide: 100 * time.Millisecond, Show: 180 * time.Millisecond}
+
 // Reflow is the reader's text going over to a new type size or measure:
-// a copy of the old text lets go over ReflowOut
-// while the new comes in over ReflowIn, in place, along the one curve; a
+// a copy of the old text lets go over FadeOut
+// while the new comes in over FadeIn, in place, along the one curve; a
 // fade, so less motion keeps it. instant shows the change in the next
 // frame, as the keyboard has it. The element's moves and resizes are not
 // animated.
 func Reflow(instant bool) ui.ElementTransition {
-	in, out := ReflowIn, ReflowOut
+	in, out := FadeIn, FadeOut
 	if instant {
 		in, out = time.Millisecond, time.Millisecond
 	}
@@ -649,7 +582,7 @@ var LetGo = Dissolve{Face: 300 * time.Millisecond, Stagger: 12 * time.Millisecon
 
 // Closed returns how far the rows below have closed up, t after they set
 // off: MyGo's spring of Duration Close without bounce, from rest,
-// 1 − (1 + ωt)·e^(−ωt) with ω = 2π/Close (走远路的弹簧).
+// 1 − (1 + ωt)·e^(−ωt) with ω = 2π/Close.
 func (d Dissolve) Closed(t time.Duration) float32 {
 	if t <= 0 {
 		return 0
@@ -667,64 +600,14 @@ func (d Dissolve) Closing() time.Duration {
 	return time.Duration(settleRate / (2 * math.Pi) * float64(d.Close))
 }
 
-// Capture 拓本 (DESIGN.md Capture): a page's thumbnail flying from the
-// button into the island over CaptureFly along Flight; its dots taking the first
-// screen's colours over CaptureRecolour; once taken, the first screen rising out of
-// them over CaptureRise and one light passing over it over CaptureSweep, then staying
-// CaptureLinger, or that long after the island was last held, before it flies to
-// 收藏. Over the dots not yet developed a slow light passes from the top left, once
-// each CaptureWave; a pack that failed greys its dots over CaptureGrey and lets them
-// fall on the travel spring over CaptureFall, each up to CaptureFallStagger after the
-// first, and leaves the island CaptureFailedFor later. A card's line of where its
-// page is stays bright CaptureLineHold after the page stops. How far a pack has
-// come shows in hundredths that move on at most every CapturePercent; while the
-// page opens they creep toward a tenth, nearing it over CaptureOpening, so they
-// never stand still. 收藏's tab says 已拓下 of a page taken while the island was
-// away for CaptureTold, or that long after the pointer was last on it.
-const (
-	CaptureFly                      = 600 * time.Millisecond
-	CaptureRecolour                 = 400 * time.Millisecond
-	CaptureRise                     = 500 * time.Millisecond
-	CaptureSweep                    = 600 * time.Millisecond
-	CaptureLinger                   = 5 * time.Second
-	CaptureWave                     = 2400 * time.Millisecond
-	CaptureGrey                     = 250 * time.Millisecond
-	CaptureFall, CaptureFallStagger = 900 * time.Millisecond, 300 * time.Millisecond
-	CaptureFailedFor                = 10 * time.Minute
-	CaptureLineHold                 = 700 * time.Millisecond
-	CapturePercent                  = 400 * time.Millisecond
-	CaptureOpening                  = 4 * time.Second
-	CaptureTold                     = 3 * time.Second
-)
-
-// FlightFor is how long a long flight takes over d px, as a face flies into
-// the sidebar: 600 ms, longer by 0.35 ms a px, 900 at most.
-func FlightFor(d float64) time.Duration {
-	return time.Duration(min(900, 600+d*0.35)) * time.Millisecond
-}
-
-// Island is the capture island growing out of its point at the window's top
-// edge and going back into it, a long way on a spring without bounce
-// (走远路的弹簧).
-var Island = Travel(450 * time.Millisecond)
-
-// Develop is a thumbnail's dots following the pack's progress: the follow
-// spring, kept under less motion, where only colours change by it.
-var Develop = ui.Animation{Spring: Follow.Spring, NonMotion: true}
-
 // Unfold is a kind's wall coming in under the band as its door opens into
-// it (PAGES.md 类别页): its works come into focus from Rise below over In,
-// the first After the crossing starts, each a Row later for each row
+// it (PAGES.md 类别页): its works come into focus from Rise below along
+// Carry, the first After the crossing starts, each a Row later for each row
 // further down and half a Row for each column further from the door.
 var Unfold = struct {
-	After, Row, In time.Duration
-	Rise           float32
-}{After: 80 * time.Millisecond, Row: 60 * time.Millisecond, In: 420 * time.Millisecond, Rise: 16}
-
-// DoorLeave is how long the page a door opens or closes over takes to go:
-// covered by the ground the door opens, or nearly gone from over Explore
-// before that ground draws back into the door (PAGES.md 类别页).
-const DoorLeave = 150 * time.Millisecond
+	After, Row time.Duration
+	Rise       float32
+}{After: 80 * time.Millisecond, Row: 60 * time.Millisecond, Rise: 16}
 
 // DoorDim is how the door's picture goes into the ground it spreads into
 // (PAGES.md 类别页): opening, dark Dim in; closing back, the ground held
@@ -735,39 +618,34 @@ const DoorLeave = 150 * time.Millisecond
 var DoorDim = struct{ Dim, Hold, Show, Shown, Shade time.Duration }{Dim: 150 * time.Millisecond, Hold: 100 * time.Millisecond,
 	Show: 150 * time.Millisecond, Shown: 350 * time.Millisecond, Shade: 150 * time.Millisecond}
 
-// A door's drawing acting under the pointer (PAGES.md 探索, 门): its moving
-// part goes to where it is drawn over DoorAct along Ease, and back over
-// DoorActBack; the pendulum's swing (DoorSwing) and the stamp's press
-// (DoorStamp) play once each, over DoorSwingFor and DoorStampFor.
-const (
-	DoorAct, DoorActBack       = 600 * time.Millisecond, 360 * time.Millisecond
-	DoorSwingFor, DoorStampFor = 1600 * time.Millisecond, 760 * time.Millisecond
+// A door's drawing acting under the pointer (PAGES.md 探索, 门), the way
+// things with weight move: from rest, settling without going past. An act
+// that is a state (a page closing up, a bowl filling, a fan opening) goes in
+// on the travel spring over DoorAct and back over DoorActBack, turning from
+// where it is at the speed it has. An act that is a pass (works lifting in
+// turn, a light running through the frames) runs once over DoorPass at an
+// even pace; left, what it moves settles where it is over DoorSettle.
+var (
+	DoorAct, DoorActBack = Travel(1100 * time.Millisecond), Travel(650 * time.Millisecond)
+	DoorSettle           = Travel(450 * time.Millisecond)
 )
 
-// DoorSwing is the motion door's pendulum k of the way through its swing,
-// pushed from rest: its angle as a share of its widest, reached on the first
-// swing out, each swing after smaller, at rest again at the end.
-func DoorSwing(k float32) float32 {
-	if k <= 0 || k >= 1 {
-		return 0
-	}
-	return float32(math.Sin(3*math.Pi*float64(k)) * math.Pow(1-float64(k), 1.6) / doorSwingWidest)
-}
+// DoorPass is how long a door's pass runs.
+const DoorPass = 1200 * time.Millisecond
 
-// doorSwingWidest is sin(3πk)·(1−k)^1.6 at its widest, k ≈ 0.146.
-const doorSwingWidest = 0.7622
+// Even is an even pace: the clock of a pass, along which each of its parts
+// goes in its own way (DESIGN.md 匀速).
+func Even(t float32) float32 { return t }
 
-// DoorStamp is how far down the brand door's stamp is, k of the way through
-// its press: down along Ease over the first quarter, a moment on the sheet,
-// lifted along Ease.
-func DoorStamp(k float32) float32 {
-	switch {
-	case k <= 0 || k >= 1:
-		return 0
-	case k < 0.26:
-		return Ease(k / 0.26)
-	case k < 0.34:
-		return 1
-	}
-	return 1 - Ease((k-0.34)/0.66)
-}
+// Plotter is how the plotter on the empty 方向 page moves, a machine with
+// weight (DESIGN.md Illustration). Its pen draws at an even pace, across its
+// sheet in Across; each stroke sets off and comes to rest over Ramp; the pen
+// lifts and comes down over Lift; a move with the pen up takes Hop at the
+// least and Cross for the sheet's width, the carriage setting off Lag after
+// the gantry; fresh ink glows over Glow. The page drawn, it goes home on the
+// travel spring over Home, shows the page for Show and pales it back over
+// Pale.
+var Plotter = struct{ Across, Ramp, Lift, Hop, Cross, Lag, Glow, Home, Show, Pale time.Duration }{
+	Across: 1300 * time.Millisecond, Ramp: 250 * time.Millisecond, Lift: 150 * time.Millisecond,
+	Hop: 400 * time.Millisecond, Cross: 1800 * time.Millisecond, Lag: 150 * time.Millisecond,
+	Glow: 500 * time.Millisecond, Home: 1400 * time.Millisecond, Show: 3 * time.Second, Pale: 2600 * time.Millisecond}

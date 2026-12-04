@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,7 @@ type Failure struct {
 type pending struct {
 	token string
 	feed  library.ParsedFeed
+	asked string // the address the feed was asked for, before redirects
 	at    time.Time
 }
 
@@ -103,23 +105,15 @@ func anywhere(string) bool { return true }
 var (
 	feedRoot  = regexp.MustCompile(`^[` + web.Space + `]*(?:<\?xml[^>]*>[` + web.Space + `]*)?<(?:[\w-]+:)?(?:rss|feed|rdf)\b`)
 	htmlStart = regexp.MustCompile(`^[` + web.Space + `]*<!doctype[` + web.Space + `]+html|^[` + web.Space + `]*<html[` + web.Space + `>]`)
-	xmlCode   = regexp.MustCompile(`<\?xml[^>]*encoding=["']([\w-]+)`)
 )
 
 // lower is toLowerCase for ASCII only, so a lowercase pattern matches as JavaScript's /i does.
 func lower(s string) string { return strings.Map(web.LowerASCII, s) }
 
 // decode reads body with the charset the Content-Type names, else the XML
-// declaration's encoding, else UTF-8.
+// declaration's encoding, else UTF-8 (fetch.FeedCharset).
 func decode(body []byte, contentType string) string {
-	label := fetch.Charset(contentType)
-	if label == "" {
-		// body.subarray(0, 200).toString(): the cut may split a character, which the pattern never needs.
-		if m := xmlCode.FindStringSubmatch(lower(string(body[:min(len(body), 200)]))); m != nil {
-			label = m[1]
-		}
-	}
-	return fetch.Decode(body, label)
+	return fetch.Decode(body, fetch.FeedCharset(contentType, body))
 }
 
 // FetchFeed is fetchFeed: the feed at input, or the feed a home page there declares.
@@ -174,15 +168,25 @@ func (s *Service) FetchFeed(ctx context.Context, input string) (library.ParsedFe
 	if len(candidates) == 0 {
 		return library.ParsedFeed{}, failed{locales.SubscribeNoFeedOnPage(), ReasonGone}
 	}
+	// A failure tries the next explicitly declared feed; when none reads, the first one's failure says why.
+	var why error
 	for _, url := range candidates {
-		// A failure tries the next explicitly declared feed.
-		if res, err := request(url); err == nil && res.Status == 200 {
-			if parsed, err := feed.Parse(decode(res.Body, res.Type), res.URL); err == nil {
+		res, err := request(url)
+		switch {
+		case err == nil && res.Status == 200:
+			parsed, perr := feed.Parse(decode(res.Body, res.Type), res.URL)
+			if perr == nil {
 				return parsed, nil
 			}
+			err = failed{locales.SubscribeFeedUnreadable(), ReasonMalformed}
+		case err == nil:
+			err = failed{locales.SubscribeFeedHTTPError(res.Status), statusReason(res.Status)}
+		}
+		if why == nil {
+			why = err
 		}
 	}
-	return library.ParsedFeed{}, failed{locales.SubscribeFeedUnreadable(), ReasonMalformed}
+	return library.ParsedFeed{}, why
 }
 
 // Why a refresh failed, kept with the source in Chinese as libraries hold
@@ -242,17 +246,31 @@ func homeKey(value string) (string, error) {
 	return u.Hostname(), nil
 }
 
-// existing is the source the feed already is (SourceID), nil for none.
-func (s *Service) existing(f library.ParsedFeed) (*string, error) {
+// existing is the source the feed already is (sourceOf), nil for none.
+func (s *Service) existing(f library.ParsedFeed, asked string) (*string, error) {
 	state, err := s.store.Library()
 	if err != nil {
 		return nil, err
 	}
-	id, known, err := SourceID(state.Sources, f.FeedURL, f.HomeURL)
+	id, known, err := sourceOf(state.Sources, f, asked)
 	if err != nil || !known {
 		return nil, err
 	}
 	return &id, nil
+}
+
+// sourceOf is the source a feed read at asked already is (SourceID): by the address the feed ended at, else by the
+// one it was asked at, which a source kept from before the site redirected its feed still names. Known is false
+// when there is none, and id is then the one a new source takes.
+func sourceOf(sources []library.Source, f library.ParsedFeed, asked string) (id string, known bool, err error) {
+	id, known, err = SourceID(sources, f.FeedURL, f.HomeURL)
+	if err != nil || known || asked == "" {
+		return id, known, err
+	}
+	if before, ok, err := SourceID(sources, asked, f.HomeURL); err == nil && ok {
+		return before, true, nil
+	}
+	return id, false, nil
 }
 
 // SourceID is the source of sources a feed at feedURL, of the site at
@@ -328,9 +346,9 @@ func (s *Service) Preview(ctx context.Context, input string) (Preview, error) {
 			kept = append(kept, p)
 		}
 	}
-	s.previews = append(kept[max(0, len(kept)-4):], pending{token, f, time.Now()})
+	s.previews = append(kept[max(0, len(kept)-4):], pending{token, f, u.Href(), time.Now()})
 	s.mu.Unlock()
-	id, err := s.existing(f)
+	id, err := s.existing(f, u.Href())
 	if err != nil {
 		return Preview{}, err
 	}
@@ -343,15 +361,17 @@ func (s *Service) Preview(ctx context.Context, input string) (Preview, error) {
 
 // Add is add: the previewed feed saved, as the source it already is or a new one.
 func (s *Service) Add(token string, resubscribe bool) (library.SubscriptionResult, error) {
+	// A copy, taken under the lock: a preview made meanwhile moves the list's entries in place.
 	s.mu.Lock()
-	var p *pending
+	var p pending
+	found := false
 	for i := range s.previews {
 		if s.previews[i].token == token {
-			p = &s.previews[i]
+			p, found = s.previews[i], true
 		}
 	}
 	s.mu.Unlock()
-	if p == nil || time.Since(p.at) > 10*time.Minute {
+	if !found || time.Since(p.at) > 10*time.Minute {
 		return library.SubscriptionResult{}, errors.New(locales.SubscribePreviewExpired())
 	}
 	f := p.feed
@@ -359,12 +379,24 @@ func (s *Service) Add(token string, resubscribe bool) (library.SubscriptionResul
 	if err != nil {
 		return library.SubscriptionResult{}, err
 	}
-	id, _, err := SourceID(state.Sources, f.FeedURL, f.HomeURL)
+	id, known, err := sourceOf(state.Sources, f, p.asked)
 	if err != nil {
 		return library.SubscriptionResult{}, err
 	}
-	result, err := s.store.ImportFeed(id, f, resubscribe, s.iconFor(f.HomeURL), s.nameFor(f.FeedURL, f.HomeURL))
-	if err != nil {
+	var result library.SubscriptionResult
+	if known && readSince(state.Sources, id, f.FetchedAt) {
+		// The source's feed was read again after this preview (a refresh): what that read brought stays, and the
+		// preview only subscribes again.
+		if resubscribe {
+			if _, err := s.store.Mutate(library.SetSubscription{ID: id, Subscribed: true}); err != nil {
+				return library.SubscriptionResult{}, err
+			}
+		}
+		if result.Library, err = s.store.Library(); err != nil {
+			return library.SubscriptionResult{}, err
+		}
+		result.SourceID = id
+	} else if result, err = s.store.ImportFeed(id, f, resubscribe, s.iconFor(f.HomeURL), s.nameFor(f.FeedURL, f.HomeURL)); err != nil {
 		return library.SubscriptionResult{}, err
 	}
 	s.mu.Lock()
@@ -376,6 +408,18 @@ func (s *Service) Add(token string, resubscribe bool) (library.SubscriptionResul
 	}
 	s.mu.Unlock()
 	return result, nil
+}
+
+// readSince tells whether source id's feed was read, entries and all, no earlier than at: a source kept from Explore
+// holds no read of its feed yet.
+func readSince(sources []library.Source, id, at string) bool {
+	i := slices.IndexFunc(sources, func(src library.Source) bool { return src.ID == id })
+	if i < 0 || sources[i].LastFetchedAt == nil || sources[i].FeedEntryCount == nil || *sources[i].FeedEntryCount == 0 {
+		return false
+	}
+	last, ok := web.JSDateParse(*sources[i].LastFetchedAt)
+	this, thisOK := web.JSDateParse(at)
+	return ok && thisOK && this <= last
 }
 
 // Refresh is refresh: every subscribed feed (or only sourceID's), a few at a

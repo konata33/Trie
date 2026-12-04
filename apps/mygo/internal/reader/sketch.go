@@ -1,8 +1,9 @@
 package reader
 
 // Sketch is a block of the body as a coarse picture of the page draws it (the
-// app's capture proof, DESIGN.md Capture 显影): what it is, how deep in lists
-// and quotes it sits, and its words, the stretches that link or are code apart.
+// app's proof of an article, standing for a capture with no picture of its own):
+// what it is, how deep in lists and quotes it sits, and its words, the stretches
+// that link or are code apart.
 type Sketch struct {
 	// Kind is Paragraph, Heading, Caption, Item (a list item's text), Quote (a
 	// quote's text), Code, Picture, Table or Rule.
@@ -51,9 +52,9 @@ func (b *Body) Sketch(n int) []Sketch {
 					kind = as
 				}
 				s := Sketch{Kind: kind, Level: bl.level, Depth: depth}
-				for _, r := range bl.runs {
-					if r.style&glyph == 0 && r.text != "" {
-						s.Runs = append(s.Runs, SketchRun{Text: r.text, Link: r.href != "", Mono: r.style&mono != 0})
+				for i, r := range bl.runs {
+					if text := r.word(i > 0 && bl.runs[i-1].style&glyph != 0); text != "" {
+						s.Runs = append(s.Runs, SketchRun{Text: text, Link: r.href != "", Mono: r.style&mono != 0})
 					}
 				}
 				if len(s.Runs) > 0 {

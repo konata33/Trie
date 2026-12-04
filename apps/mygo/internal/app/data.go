@@ -109,16 +109,18 @@ func memberships(art *library.Article) []string {
 	return []string{art.SourceID}
 }
 
-// articleTime is Date.parse(publishedAt || modifiedAt).
+// articleTime is when art came out as the pages read its date (dated): its
+// published date, else its modified one; a day written alone from midnight
+// here, so that the order agrees with the dates shown.
 func articleTime(art *library.Article) (int64, bool) {
-	v := art.PublishedAt
-	if v == nil || *v == "" {
-		v = art.ModifiedAt
+	t, p := dated(art.PublishedAt)
+	if p == noDate {
+		t, p = dated(art.ModifiedAt)
 	}
-	if v == nil {
+	if p == noDate {
 		return 0, false
 	}
-	return web.JSDateParse(*v)
+	return t.UnixMilli(), true
 }
 
 // byDate orders articles newest first, undated last, then by title.
@@ -260,49 +262,74 @@ func initial(s string) string {
 // siteIcon is a source's icon as the dark interface shows it:
 // toned once, with a dimmed copy for the sidebar's rows at rest.
 type siteIcon struct {
-	raw   *ui.Bitmap // as drawn: the reader's byline puts it on a light disc
+	raw   *ui.Bitmap // as drawn: the reader's byline puts it on a light disc; nil for none
 	toned *ui.Bitmap
 	dim   *ui.Bitmap // saturate(0.55) brightness(0.92)
 	inset bool       // ink and clear marks keep 12% around them
+	from  string     // the source's icon it was made from, "" for none
 }
 
 // bundled are the icons of the seeded sources.
 var bundled = map[string]string{"innei": "site-innei.png", "antfu": "site-antfu.svg", "velas": "site-velas.png",
 	"innei.in": "site-innei.png", "antfu.me": "site-antfu.svg", "velasx.com": "site-velas.png"}
 
-// iconOf is the source's icon, or nil for the initial instead.
+// iconOf is the source's icon, or nil for the initial instead: made once for
+// each icon the source has, so that one a refresh brings later shows.
 func (a *App) iconOf(s *library.Source) *siteIcon {
 	if s == nil {
 		return nil
 	}
-	if ic, ok := a.icons[s.ID]; ok {
-		return ic
+	from := ""
+	if s.Icon != nil {
+		from = *s.Icon
 	}
-	var img image.Image
-	if s.Icon != nil && strings.HasPrefix(*s.Icon, "data:image/") {
-		if _, data, ok := strings.Cut(*s.Icon, ";base64,"); ok {
-			if b, err := base64.StdEncoding.DecodeString(data); err == nil {
-				img = decodeAny(b)
+	ic, ok := a.icons[s.ID]
+	if !ok || ic.from != from {
+		var img image.Image
+		if strings.HasPrefix(from, "data:image/") {
+			if _, data, ok := strings.Cut(from, ";base64,"); ok {
+				if b, err := base64.StdEncoding.DecodeString(data); err == nil {
+					img = decodeIcon(b)
+				}
+			}
+		} else if f := bundled[s.ID]; f != "" || bundled[s.Host] != "" {
+			if f == "" {
+				f = bundled[s.Host]
+			}
+			if b, err := artFiles.ReadFile("art/" + f); err == nil {
+				img = decodeIcon(b)
 			}
 		}
-	} else if f := bundled[s.ID]; f != "" || bundled[s.Host] != "" {
-		if f == "" {
-			f = bundled[s.Host]
+		ic = &siteIcon{}
+		if img != nil {
+			ic = toneIcon(img)
 		}
-		if b, err := artFiles.ReadFile("art/" + f); err == nil {
-			img = decodeAny(b)
-		}
+		a.icons[s.ID] = ic
 	}
-	var ic *siteIcon
-	if img != nil {
-		ic = toneIcon(img)
+	ic.from = from // as the library holds it now: compared with the very same string next time, its bytes are not read
+	if ic.raw == nil {
+		return nil
 	}
-	a.icons[s.ID] = ic
 	return ic
 }
 
+// iconPixels is the most pixels an icon may hold: a picture saying it holds
+// more (a broken or hostile favicon) is no icon, rather than a decode that
+// takes the memory before it is scaled down.
+const iconPixels = 1024 * 1024
+
+// decodeIcon is decodeAny for a source's icon, none when its header says it
+// holds more than iconPixels.
+func decodeIcon(b []byte) image.Image {
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(b)); err == nil && cfg.Width*cfg.Height > iconPixels {
+		return nil
+	}
+	return decodeAny(b)
+}
+
 // decodeAny decodes a PNG, JPEG, GIF, WebP, ICO or SVG picture; a lossy
-// WebP in the colours a browser gives it (reader.WebP).
+// WebP in the colours a browser gives it (reader.WebP). An SVG is drawn 96
+// across, none when that leaves it no height or more than iconPixels.
 func decodeAny(b []byte) image.Image {
 	if img := reader.WebP(b); img != nil {
 		return img
@@ -315,15 +342,16 @@ func decodeAny(b []byte) image.Image {
 	}
 	if svg, err := ui.ParseSVG(b); err == nil {
 		w, h := svg.Size()
-		if w > 0 && h > 0 {
-			return svg.Image(96, int(96*h/w), color.Black)
+		if tall := 96 * h / w; w > 0 && h > 0 && tall >= 1 && 96*tall <= iconPixels {
+			return svg.Image(96, int(tall), color.Black)
 		}
 	}
 	return nil
 }
 
 // decodeICO is the largest picture of a favicon.ico: one stored as PNG, or
-// as a 32-bit bitmap with its alpha; nil for older bitmaps.
+// as a 32-bit bitmap with its alpha; nil for older bitmaps, and for a PNG
+// whose header says it holds more than iconPixels.
 func decodeICO(b []byte) image.Image {
 	in := b
 	le16 := func(i int) int { return int(in[i]) | int(in[i+1])<<8 }
@@ -354,6 +382,9 @@ func decodeICO(b []byte) image.Image {
 	}
 	data := b[offset : offset+length]
 	if bytes.HasPrefix(data, []byte("\x89PNG")) {
+		if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil || cfg.Width*cfg.Height > iconPixels {
+			return nil
+		}
 		img, err := png.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil

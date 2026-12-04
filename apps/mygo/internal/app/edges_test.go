@@ -49,7 +49,7 @@ func TestRefreshAnnouncements(t *testing.T) {
 	h.all()
 
 	a.opt.Subscriptions = subscription.New(store, offline, nil, nil)
-	a.refreshFeeds("")
+	a.refreshFeeds(false)
 	settle(tt)
 	var names []string
 	for _, au := range a.authors {
@@ -70,18 +70,10 @@ func TestRefreshAnnouncements(t *testing.T) {
 
 	h.said = nil
 	a.opt.Subscriptions = subscription.New(store, feedAt, nil, nil)
-	a.refreshFeeds("")
+	a.refreshFeeds(false)
 	settle(tt)
 	if got := h.all(); !slices.Contains(got, "全部已更新") {
 		t.Fatalf("whole refresh: %q", got)
-	}
-
-	h.said = nil
-	one := a.authors[0].src
-	a.refreshFeeds(one.ID)
-	settle(tt)
-	if got := h.all(); !slices.Contains(got, one.DisplayName+" 已更新") {
-		t.Fatalf("one source: %q", got)
 	}
 }
 
@@ -135,7 +127,7 @@ func TestReaderNames(t *testing.T) {
 }
 
 // A post of Explore's reads in the same reader as any article, 文章, kept in
-// the library as it opens, so it can be kept and clipped.
+// the library as it opens, so it can be kept.
 func TestTrialName(t *testing.T) {
 	a, tt, _, _ := newHomeApp(t, ui.Preferences{})
 	homeAt(t, a, tt, "流行")
@@ -146,33 +138,6 @@ func TestTrialName(t *testing.T) {
 	}
 	if a.libArticle(a.page.id) == nil {
 		t.Error("not kept in the library")
-	}
-}
-
-// A clip the library could not keep says so, and the next one may go.
-func TestClipNotSaved(t *testing.T) {
-	a, store := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 850)
-	settle(tt)
-	must(t, tt.Click("Innei"))
-	settle(tt)
-	must(t, tt.Click(lobeTitle))
-	settle(tt)
-	tt.Press(440, 290)
-	tt.Move(700, 290)
-	tt.Release(700, 290)
-	tt.Advance(400 * time.Millisecond)
-	acc, ok := tt.AccessByRole(ui.RoleToolbar, "选中文字的工具条")
-	if !ok {
-		t.Fatal("no clip bar")
-	}
-	store.Close() // the next write fails
-	tt.ClickAt(acc.Bounds.X+acc.Bounds.W/2, acc.Bounds.Y+acc.Bounds.H/2)
-	tt.Frame()
-	tt.Frame()
-	rp := a.readers[a.page.id]
-	if rp.feedback != "摘录没能保存，再试一次。" || rp.clipBusy {
-		t.Fatalf("feedback %q, busy %v", rp.feedback, rp.clipBusy)
 	}
 }
 

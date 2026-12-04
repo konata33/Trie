@@ -2,7 +2,9 @@ package app
 
 import (
 	"cmp"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"image"
 	"math"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 
@@ -35,8 +38,10 @@ const (
 )
 
 var (
-	score    = regexp.MustCompile(`^(.+?)\s+(\d+(?:\.\d+)?)$`)
-	hexColor = regexp.MustCompile(`^#[\da-fA-F]{3}(?:[\da-fA-F]{3})?$`)
+	score = regexp.MustCompile(`^(.+?)\s+(\d+(?:\.\d+)?)$`)
+	// hexColor is a palette value as a colour value, its name after it when the gallery gives one ("#7DA4DF (Chetwode
+	// Blue)").
+	hexColor = regexp.MustCompile(`^(#[\da-fA-F]{3}(?:[\da-fA-F]{3})?)(?:\s*\(.*\))?$`)
 )
 
 // creditOrder is the facts shown after the colours, in their order; a gallery's awards (a gallery of the day's every
@@ -61,23 +66,24 @@ func workCredits(w *library.GalleryWork) (credits []workFact) {
 	return credits
 }
 
-// givenColours is the colours the gallery gives as values, in capitals and six digits; its colour words ("White",
-// "Colorful") are left, as the first screen tells them better.
+// givenColours is the leading paletteMost colours the gallery gives as values, in capitals and six digits; its colour
+// words ("White", "Colorful") are left, as the first screen tells them better.
 func givenColours(w *library.GalleryWork) (hexes []string) {
 	for _, f := range w.Facts {
 		if f.Label != "配色" {
 			continue
 		}
 		for _, v := range f.Values {
-			if !hexColor.MatchString(v) {
+			m := hexColor.FindStringSubmatch(v)
+			if m == nil {
 				continue
 			}
-			v = strings.ToUpper(v)
+			v = strings.ToUpper(m[1])
 			if len(v) == 4 {
 				v = string([]byte{'#', v[1], v[1], v[2], v[2], v[3], v[3]})
 			}
-			if !slices.Contains(hexes, v) {
-				hexes = append(hexes, v)
+			if !slices.Contains(hexes, v) && len(hexes) < paletteMost {
+				hexes = append(hexes, v) // its leading colours: more would leave no room for their values on the band
 			}
 		}
 		break
@@ -311,13 +317,13 @@ type workPalette struct {
 }
 
 // workColours is the work's palette: the gallery's colours at once, measured on its first screen off the window's
-// thread, once a first screen.
+// thread, once a first screen and the gallery's colours.
 func (a *App) workColours(w *library.GalleryWork) []workColour {
 	given, shot := givenColours(w), firstScreen(w)
 	if shot == nil {
 		return measureColours(given, nil)
 	}
-	key := w.Name + "\x00" + strings.Join(given, ",") + "\x00" + strconv.Itoa(len(*shot))
+	key := shotSum(shot) + "\x00" + strings.Join(given, ",")
 	if a.palettes == nil {
 		a.palettes = map[string]*workPalette{}
 	}
@@ -333,7 +339,7 @@ func (a *App) workColours(w *library.GalleryWork) []workColour {
 					img = decodeAny(b)
 				}
 			}
-			cols := measureColours(given, img)
+			cols := measureColours(given, pageTop(img))
 			return func() { p.colours, p.done = cols, true }
 		})
 	}
@@ -341,6 +347,22 @@ func (a *App) workColours(w *library.GalleryWork) []workColour {
 		return measureColours(given, nil)
 	}
 	return p.colours
+}
+
+// shotSums are the digests of the first screens workColours measured, by the string each is held in, worked out once a
+// string as a page builds again and again: weak, they keep no picture.
+var shotSums = map[weak.Pointer[string]]string{}
+
+// shotSum is the digest of the picture shot holds.
+func shotSum(shot *string) string {
+	k := weak.Make(shot)
+	if s, ok := shotSums[k]; ok {
+		return s
+	}
+	sum := sha1.Sum([]byte(*shot))
+	s := hex.EncodeToString(sum[:])
+	shotSums[k] = s
+	return s
 }
 
 // workFacts is the work's colophon between two hairlines: a row for each kind of fact, its name in a narrow column on
@@ -356,16 +378,7 @@ func (a *App) workFacts(c *ui.Context, w *library.GalleryWork) (top, bottom floa
 		ui.Column(c.Key("rows")).FillWidth().Padding(24, 0, 24, 0).Gap(32).Children(func() {
 			// at is where a row's name sits when the row's first words are not its first line: that far down, on
 			// a line of 12 like its own.
-			row := func(label string, at float32, body func()) {
-				ui.Row(c.Key("row:" + label)).FillWidth().AlignItems(ui.Baseline).Role(ui.RoleGroup).Label(label).Children(func() {
-					name := ui.Text(c, label).Width(factsLabel).Shrink(0).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).
-						NoWrap().AccessHidden(true)
-					if at >= 0 {
-						name.AlignSelf(ui.Start).Margin(at, 0, 0, 0)
-					}
-					ui.Column(c.Key("body")).Grow(1).MinWidth(0).Children(body)
-				})
-			}
+			row := func(label string, at float32, body func()) { factRow(c, label, at, body) }
 			if len(colours) > 0 {
 				row(locales.WorkPalette(), (paletteKeyLine-16)/2, func() { a.workPalette(c, colours) })
 			}
@@ -383,6 +396,19 @@ func (a *App) workFacts(c *ui.Context, w *library.GalleryWork) (top, bottom floa
 		ui.Box(c.Key("bottom")).FillWidth().Height(1).Background(theme.Line).AccessHidden(true)
 	})
 	return 40, 0
+}
+
+// factRow is a row of a colophon: its name in a narrow column, on the baseline of the row's first words, or at down
+// from its top when those are not its first line (on a line of 12 like its own, -1 for the baseline); its body beside it.
+func factRow(c *ui.Context, label string, at float32, body func()) {
+	ui.Row(c.Key("row:" + label)).FillWidth().AlignItems(ui.Baseline).Role(ui.RoleGroup).Label(label).Children(func() {
+		name := ui.Text(c, label).Width(factsLabel).Shrink(0).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).
+			NoWrap().AccessHidden(true)
+		if at >= 0 {
+			name.AlignSelf(ui.Start).Margin(at, 0, 0, 0)
+		}
+		ui.Column(c.Key("body")).Grow(1).MinWidth(0).Children(body)
+	})
 }
 
 // swatchEdge is the hairline round a colour that would otherwise melt into the window's dark, or glare off it: light
@@ -436,7 +462,7 @@ func (a *App) workPalette(c *ui.Context, cols []workColour) {
 					x, y, side, radius = x+step/2, y+step*3/4, side-step, 3
 				}
 				sq := ui.Box(c.Key(i)).Absolute().Left(x).Top(y).Size(side, side).Radius(radius).Cursor(ui.CursorPointer)
-				sq.Background(sq.AnimateColor("fill", col.c, a.ease(motion.State)))
+				sq.Background(sq.AnimateColor("fill", col.c, a.ease(motion.FadeIn)))
 				if edge, ok := swatchEdge(col.c); ok && i == 0 {
 					sq.InsetShadow(0, 0, 0, 1, edge)
 				}
@@ -451,7 +477,7 @@ func (a *App) workPalette(c *ui.Context, cols []workColour) {
 				if *lit >= 0 && *lit != i {
 					dim = 0.1
 				}
-				sq.Opacity(sq.AnimateTo("dim", dim, a.ease(motion.Hover)))
+				sq.Opacity(sq.AnimateTo("dim", dim, a.ease(motion.FadeIn)))
 			}
 		})
 		ui.Column(c.Key("key")).Width(paletteKeyWidth).Children(func() {
@@ -482,7 +508,7 @@ func (a *App) workPalette(c *ui.Context, cols []workColour) {
 						value = ui.Text(c, locales.CommonCopied())
 					}
 					value.Grow(1).FontSize(theme.Label).LineHeight(16.0 / 12).NoWrap().
-						TextColor(value.AnimateColor("ink", map[bool]ui.Color{true: theme.Text, false: theme.Text2}[on], a.ease(motion.Hover)))
+						TextColor(value.AnimateColor("ink", map[bool]ui.Color{true: theme.Text, false: theme.Text2}[on], a.ease(motion.FadeIn)))
 					if measured {
 						ui.Text(c, sharePercent(shares[i])).Width(36).TextAlign(ui.End).FontSize(theme.Label).LineHeight(16.0 / 12).
 							FontFeatures(theme.Numbers).TextColor(theme.Muted).NoWrap()
@@ -526,7 +552,7 @@ func (a *App) workFaces(c *ui.Context, names []string) {
 				ui.Text(c, faceSample).TextColor(theme.Text2).NoWrap().AccessHidden(true)
 			})
 			if !f.at.IsZero() && !a.still(c) {
-				if k := float32(c.Now().Sub(f.at)) / float32(motion.SwapIn); k < 1 {
+				if k := float32(c.Now().Sub(f.at)) / float32(motion.PictureIn); k < 1 {
 					e := motion.Ease(max(0, k))
 					face.Opacity(e).Blur(4 * (1 - e))
 					c.AnimationFrame()
@@ -570,20 +596,16 @@ func (a *App) faceOf(name string) *face {
 			return f
 		}
 	}
-	slug := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '-'
-	}, key)
+	slug := faceSlug(key)
 	family, file := "trie-face-"+slug, filepath.Join(a.opt.DataDir, "faces", slug+".ttf")
 	if data, err := os.ReadFile(file); err == nil {
-		now := time.Now()
-		os.Chtimes(file, now, now) // used last, for keepNewest
 		if ui.RegisterFont(data, family) == nil {
+			now := time.Now()
+			os.Chtimes(file, now, now) // used last, for keepNewest
 			f.family = family
+			return f
 		}
-		return f
+		os.Remove(file) // kept broken: asked for afresh
 	}
 	if a.opt.Thumbs != nil || a.warming {
 		return f // the tests' stand-in: nothing from the network
@@ -593,12 +615,24 @@ func (a *App) faceOf(name string) *face {
 		if data == nil || ui.RegisterFont(data, family) != nil {
 			return nil
 		}
-		if os.MkdirAll(filepath.Dir(file), 0o755) == nil && os.WriteFile(file, data, 0o644) == nil {
+		if keepFile(filepath.Dir(file), file, data) == nil {
 			keepNewest(filepath.Dir(file), "*.ttf", facesKept)
 		}
 		return func() { f.family, f.at = family, time.Now() }
 	})
 	return f
+}
+
+// faceSlug is what a face asked for by its name, key (lower case, trimmed), is kept and registered as: the name's
+// letters and figures, the rest as -, and a digest of the whole name, as names apart in the rest alone share the rest.
+func faceSlug(key string) string {
+	sum := sha1.Sum([]byte(key))
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, key) + "-" + hex.EncodeToString(sum[:4])
 }
 
 // facesKept is how many typefaces the library's folder keeps, those used last; a face let go is asked for again when
@@ -743,7 +777,7 @@ func (a *App) workScore(c *ui.Context, values []string) {
 			if *lit >= 0 && *lit != i {
 				dim = 0.4
 			}
-			line.Opacity(line.AnimateTo("dim", dim, a.ease(motion.Hover)))
+			line.Opacity(line.AnimateTo("dim", dim, a.ease(motion.FadeIn)))
 			line.Children(func() {
 				ui.Text(c, m.name).Width(scoreName).Shrink(0).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).NoWrap().
 					AccessHidden(true)

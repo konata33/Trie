@@ -13,8 +13,8 @@ import (
 	"trie/internal/theme"
 )
 
-// What is being made (落地页, 作品集, 动效, 字体, 品牌): under the design
-// room's front page, a door for each, a drawing of its own on it (doors.go);
+// What is being made (落地页, 作品集, 动效, 字体, 品牌): at the foot of the
+// design room's front page, a door for each, a drawing of its own on it (doors.go);
 // behind each, a wall of the kind's works from every gallery that shelves
 // them, newest first. A gallery shelves its works by the catalog
 // (explore.Shelf), never by a guess at one work.
@@ -37,53 +37,48 @@ func kindName(k string) string {
 	return k
 }
 
-// kindShelf is the doors, in one row as wide as the stream under them, an
-// index on the page rather than cards: no ground or edge of their own, a
-// hairline above and below the row and one between its places; a kind with
-// no work yet has none. live is false for Explore built for its exit.
-func (a *App) kindShelf(c *ui.Context, g exGeometry, live bool) {
+// doorKinds is the kinds with a door: a kind with no work yet has none.
+func (a *App) doorKinds() []string {
+	if a.ex == nil {
+		return nil
+	}
 	var kinds []string
 	for _, k := range kindOrder {
 		if len(a.ex.kinds[k]) > 0 {
 			kinds = append(kinds, k)
 		}
 	}
+	return kinds
+}
+
+// kindShelf is the doors, the design room's front page's foot: one row as
+// wide as its picks above, in even places, with no ground, edge or rule of
+// their own. live is false for Explore built for its exit.
+func (a *App) kindShelf(c *ui.Context, g exGeometry, live bool) {
+	kinds := a.doorKinds()
 	if len(kinds) == 0 {
 		return
 	}
-	n := float32(len(kinds))
-	w := g.cw / n
-	h := w * 6 / 7
-	rule := func(x, y, rw, rh float32) {
-		ui.Box(c).Absolute().Left(x).Top(y).Width(rw).Height(rh).Background(theme.Line).IgnoreInput(true).AccessHidden(true)
-	}
-	ui.Box(c.Key("kinds")).Width(g.cw).Height(h).Margin(0, 0, 56, 0).Role(ui.RoleNavigation).Label(locales.ExploreKinds()).Children(func() {
-		rule(0, 0, g.cw, 1)
-		rule(0, h-1, g.cw, 1)
-		for i := 1; i < len(kinds); i++ {
-			rule(float32(i)*w, h*0.2, 1, h*0.6)
+	w := g.w / float32(len(kinds))
+	ui.Row(c.Key("kinds")).Width(g.w).Height(g.doors).Role(ui.RoleNavigation).Label(locales.ExploreKinds()).Children(func() {
+		for _, k := range kinds {
+			a.kindDoor(c, k, w, g.doors, live)
 		}
-		ui.Row(c.Key("row")).Absolute().Left(0).Top(0).Children(func() {
-			for _, k := range kinds {
-				a.kindDoor(c, k, w, h, live)
-			}
-		})
 	})
 }
 
 func lerpf(a, b, t float32) float32 { return a + (b-a)*t }
 
-// kindDoor is one kind's door: its drawing standing on the row's line, its
-// name under it, on the window itself. Pointed at, or in focus
-// from the keys, one number lights it and the drawing's moving part acts
-// (doorAct). Opened, it spreads into the ground of the kind's page
+// kindDoor is one kind's door: its drawing standing on the line the row's
+// drawings share, its name under it, on the window itself. Pointed at, or in
+// focus from the keys, one number lights it and the drawing's moving part
+// acts (doorAct). Opened, it spreads into the ground of the kind's page
 // (doorGround).
 func (a *App) kindDoor(c *ui.Context, k string, w, h float32, live bool) {
 	ex := a.ex
 	door := ui.Box(c.Key(k)).Size(w, h).Radius(10)
-	a.intoView(door, 0)
 	kw := a.wall(k)
-	art := doorArtBox(k, w, h)
+	art := doorArtBox(w, h)
 	// Laid out unseen on the way back, the door is where it will show: the ground closing goes to it.
 	if b := door.LayoutBounds(); (live || a.warming) && b.W > 0 {
 		kw.doorAt, kw.art = b, art
@@ -98,14 +93,7 @@ func (a *App) kindDoor(c *ui.Context, k string, w, h float32, live bool) {
 		if focus {
 			b.FocusRing(true)
 		}
-		if !a.still(c) {
-			s := float32(1)
-			if b.Pressed() && !a.kbd {
-				s = 0.99
-			}
-			p := door.AnimateTo("press", s, ui.Animation{Duration: motion.Press, Ease: motion.Ease})
-			door.TransformOrigin(0.5, 0.5).Scale(p, p)
-		}
+		a.giveBy(door, b, 0.99)
 		on := float32(0)
 		// The keyboard's door lights only while the keys are in use: the pointer lights its own.
 		if b.Hovered() || focus && a.kbd {
@@ -119,11 +107,10 @@ func (a *App) kindDoor(c *ui.Context, k string, w, h float32, live bool) {
 		} else if live {
 			kw.held = time.Time{}
 		}
-		light := b.AnimateTo("light", on, a.ease(motion.Lean))
-		act, beat := a.doorAct(c, b, k, kw, on, live)
-		amber := a.doorAmber(c, b, k, kw, on, light)
+		l := doorLit{light: b.AnimateTo("light", on, a.glow())}
+		l.act, l.fade = a.doorAct(c, b, k, on)
 		if live {
-			kw.lit, kw.look, kw.amber = light, act, amber
+			kw.seen = l
 		}
 		if b.Clicked() {
 			a.openKind(c, k)
@@ -131,10 +118,10 @@ func (a *App) kindDoor(c *ui.Context, k string, w, h float32, live bool) {
 		b.Children(func() {
 			ui.Box(c.Key("pic")).Absolute().Fill().Radius(10).ClipX().ClipY().IgnoreInput(true).AccessHidden(true).Children(func() {
 				ui.Box(c).Absolute().Left(art.X).Top(art.Y).Size(art.W, art.H).Children(func() {
-					a.doorDrawing(c, k, art.W, art.H, doorLit{light, amber, act, beat})
+					doorDrawing(c, k, art.W, art.H, l)
 				})
 			})
-			doorCaption(c, kindName(k), light).ZIndex(1)
+			doorCaption(c, kindName(k), l.light).ZIndex(1)
 		})
 	})
 }
@@ -152,7 +139,7 @@ func (a *App) openKind(c *ui.Context, k string) {
 	// there at once.
 	kw := a.wall(k)
 	kw.scroll.Y, kw.shown, kw.endY = 0, 0, 0
-	kw.only, kw.order, kw.pick, kw.away, kw.lastY, kw.strip.X = "", nil, 0, false, 0, 0 // every gallery's again
+	kw.only, kw.order, kw.pick, kw.tuck, kw.strip.X = "", nil, 0, tuck{}, 0 // every gallery's again
 	kw.reach, kw.veil, kw.shade, kw.run = 1, 1, 0, 0
 	if !m.kbd && !a.still(c) {
 		m.door = k

@@ -62,6 +62,14 @@ var shortFeedChecked = time.Date(2026, 11, 8, 12, 30, 0, 0, time.UTC).UnixMilli(
 // Pages saved before a streamed box's stand-in gave way to its content are read once more (fetchedAt older than this).
 var standInChecked = time.Date(2026, 11, 13, 4, 0, 0, 0, time.UTC).UnixMilli()
 
+// Pages saved with a whiteboard's stand-in before a scene held in the page's data was drawn are read once more.
+var whiteboardChecked = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+
+// Pages kept with a figure the page draws as only a line leading to it, before such figures were taken as pictures,
+// and feeds' bodies kept without the site's components they left unrendered, before such bodies gave way to the page,
+// are read again behind the reader (flatFigures, partialFeed).
+var figuresChecked = time.Date(2026, 12, 3, 2, 30, 0, 0, time.UTC).UnixMilli()
+
 // Target is ReadTarget: everything retrieval needs to know about an article, whether or not it is in the library.
 type Target struct {
 	ID             string            `json:"id"`
@@ -111,6 +119,20 @@ type Service struct {
 	// Mended is told, from another goroutine, of an article whose kept page a read in the background replaced
 	// (mendBehind), so that a reader showing it can take the new body. Set once, before the first read.
 	Mended func(id string)
+	// Figures takes from the page at page, as a browser shows it, the pictures of the figures it draws with its own
+	// elements (extract.FigureOf), by until: one Shot each in order, an empty one for a figure not taken. Nil takes
+	// none, and they count as missing. Set once, before the first read.
+	Figures func(ctx context.Context, page string, figures []extract.Figure, until time.Time) []Shot
+	// Icons is told of the links of a body read with its pictures (Extracted.Links), so that the icons of the sites
+	// they go to, which a reader shows before their words, come along with it. It returns at once, the icons fetched
+	// on their own; a read does not wait for them. Nil fetches none. Set once, before the first read.
+	Icons func(links []string)
+}
+
+// Shot is the picture of a figure a page draws itself: a JPEG, and the size in CSS pixels the page shows it at.
+type Shot struct {
+	JPEG          []byte
+	Width, Height int
 }
 
 type call struct {
@@ -163,8 +185,14 @@ var (
 // lower is toLowerCase for ASCII only, so a lowercase pattern matches as JavaScript's /i does.
 func lower(s string) string { return strings.Map(web.LowerASCII, s) }
 
+// decode is a body as text, in the charset its Content-Type names; an HTML page that names none there, in the one
+// its byte order mark or a <meta> near its top gives (fetch.PageCharset); a feed, in the one its XML declaration
+// names (fetch.FeedCharset).
 func decode(body []byte, contentType string) string {
-	return fetch.Decode(body, fetch.Charset(contentType))
+	if strings.Contains(lower(contentType), "html") {
+		return fetch.Decode(body, fetch.PageCharset(contentType, body))
+	}
+	return fetch.Decode(body, fetch.FeedCharset(contentType, body))
 }
 
 // utf8Text is body.toString('utf8'): ill-formed sequences read as U+FFFD, a byte order mark kept.
@@ -177,16 +205,22 @@ func plain(html string) string {
 	return web.JSTrim(spaces.ReplaceAllString(strings.ReplaceAll(tags.ReplaceAllString(html, " "), "&nbsp;", " "), " "))
 }
 
-// holdsWords is whether outer contains the longest paragraph of inner, word for word: a feed description that holds
-// the article the page gives.
+// holdsWords is whether outer carries the text of inner, word for word: inner's longest paragraph, and paragraphs that
+// make up two thirds of inner's text or more. A feed description that holds the article the page gives, not an excerpt
+// sharing its opening paragraph.
 func holdsWords(outer, inner string) bool {
-	longest := ""
+	text := plain(outer)
+	longest, held := "", 0
 	for _, m := range paragraphs.FindAllStringSubmatch(inner, -1) {
-		if p := plain(m[1]); web.JSLen(p) > web.JSLen(longest) {
+		p := plain(m[1])
+		if web.JSLen(p) > web.JSLen(longest) {
 			longest = p
 		}
+		if strings.Contains(text, p) {
+			held += web.JSLen(p)
+		}
 	}
-	return web.JSLen(longest) >= 80 && strings.Contains(plain(outer), longest)
+	return web.JSLen(longest) >= 80 && strings.Contains(text, longest) && float64(held)*1.5 >= float64(web.JSLen(plain(inner)))
 }
 
 func hasWork(work json.RawMessage) bool { return len(work) > 0 && string(work) != "null" }
@@ -203,16 +237,30 @@ func unavailable(id, url string) library.ArticleContent {
 		Message: str(locales.ReaderCantReadText())}
 }
 
+// Kept, as Read's source, is a read ahead of the click (the pointer resting on a row): what is kept, as it is, or
+// ErrNotKept when nothing is kept or what is kept is to be read again, which waits for the article to be opened.
+const Kept = "kept"
+
+// ErrNotKept is a read ahead's (Kept) when the body could only come from the network.
+var ErrNotKept = errors.New("nothing kept to read ahead")
+
 // Read is read: the article's body, from the library while what is kept is current, else read and kept. refresh reads
-// the page again; source is "page" or "feed" for the source chosen in the reading options, "" to decide. A read that
-// fails gives what is kept with a RefreshError, or an unavailable body; the error is for an article not in the library,
-// or the library failing.
+// the page again; source is "page" or "feed" for the source chosen in the reading options, "" to decide, Kept to read
+// ahead without the network. A read that fails gives what is kept with a RefreshError, or an unavailable body; the
+// error is for an article not in the library, or the library failing.
 func (s *Service) Read(ctx context.Context, id string, refresh bool, source string) (library.ArticleContent, error) {
 	state, err := s.store.Library()
 	if err != nil {
 		return library.ArticleContent{}, err
 	}
 	at := slices.IndexFunc(state.Articles, func(a library.Article) bool { return a.ID == id })
+	if at < 0 {
+		// A page open on a post since moved, or on another spelling of its address, reads the one the library keeps.
+		if now, err := s.store.Current(id); err == nil {
+			id = now
+			at = slices.IndexFunc(state.Articles, func(a library.Article) bool { return a.ID == id })
+		}
+	}
 	if at < 0 {
 		return library.ArticleContent{}, errors.New(locales.ReaderNotInLibrary())
 	}
@@ -242,33 +290,45 @@ func (s *Service) Read(ctx context.Context, id string, refresh bool, source stri
 		fetched, ok := web.JSDateParse(c.FetchedAt)
 		staleShort = c.SourceKind == "feed" && c.Status == "ready" && c.TextLength < shortFeedText && c.TextLength >= pictureText && !(ok && fetched >= shortFeedChecked)
 		// And so is a body read before its lost headings or a streamed box's stand-in were mended: a feed's body with bare
-		// heading lines (Smashing Magazine), a page that kept "CodeBlock Loading..." for its code (innei.in).
+		// heading lines (Smashing Magazine), a page that kept "CodeBlock Loading..." for its code, or "Whiteboard" for a
+		// drawing its data held (innei.in).
 		staleBody = c.Status == "ready" && (c.SourceKind == "feed" && extract.HasLooseLines(snapshot) ||
-			c.SourceKind == "page" && extract.HasStandIn(snapshot) && !(ok && fetched >= standInChecked))
+			c.SourceKind == "page" && extract.HasStandIn(snapshot) && !(ok && fetched >= standInChecked) ||
+			c.SourceKind == "page" && extract.HasBlankWhiteboard(snapshot) && !(ok && fetched >= whiteboardChecked))
 		// A page read by older rules, and a gallery's post kept before it stood as its work, are read again behind
 		// the reader when it is opened (ReadBehind), not here: a read ahead must not reach the network.
-		current := feedBody == nil || c.FeedVersion != nil && *c.FeedVersion == feedBody.Version
-		if !refresh && source == "" && !oldImages && !staleTeaser && !staleGallery && !staleShort && !staleBody && current {
+		current := feedBody == nil || readFor(*c, feedBody.Version)
+		if !refresh && (source == "" || source == Kept) && !oldImages && !staleTeaser && !staleGallery && !staleShort && !staleBody && current {
 			return s.formatCached(*c), nil
 		}
 		mending = !refresh && source == "" && !oldImages && !staleTeaser && !staleGallery && !staleShort && current
+	}
+	if source == Kept {
+		return library.ArticleContent{}, ErrNotKept
 	}
 	version := "page"
 	if feedBody != nil && feedBody.Version != "" {
 		version = feedBody.Version
 	}
 	return s.once(id+":"+version+":"+strconv.FormatBool(refresh)+":"+source, func() (library.ArticleContent, error) {
-		// Updating the body reads the page again, as before; a chosen source is read as chosen.
+		// Updating a body kept from the page reads the page again, as before; one kept from the feed, or none, is read
+		// as any read decides (a feed's long body is taken as it is); a chosen source is read as chosen.
 		from := source
 		if from == "" {
 			from = "auto"
-			if refresh || oldImages && cached.SourceKind == "page" {
+			if (refresh || oldImages) && cached != nil && cached.SourceKind == "page" {
 				from = "page"
 			}
 		}
 		content, err := s.retrieve(ctx, id, from)
+		// 「重试」 that reads the text kept already and brings back none of the pictures it misses changed nothing: what
+		// was kept stays, and the reader says so.
+		if err == nil && refresh && cached != nil && cached.Status == "ready" && content.Status == "ready" &&
+			missingCount(cached.MissingImageCount) > 0 && missingCount(content.MissingImageCount) >= missingCount(cached.MissingImageCount) && sameText(*cached, content) {
+			return s.stay(*cached, content, locales.ReaderNewImagesIncomplete(), false), nil
+		}
 		if err == nil {
-			content, err = s.settle(id, cached, content)
+			content, _, err = s.settle(id, cached, content, from, false)
 		}
 		// A mending read that fails, or reads nothing better than what was kept, leaves it as it was.
 		if mending && (err != nil || content.RefreshError != nil) {
@@ -289,51 +349,80 @@ func (s *Service) Read(ctx context.Context, id string, refresh bool, source stri
 }
 
 // ReadBehind reads again, in the background, the page an article was kept from when it was read by older rules
-// (imageCacheVersion), and a gallery's post kept before it stood as its work, one read at a time; a feed's body, a
+// (imageCacheVersion) or with a figure the page draws kept as a line leading to it (flatFigures), a feed's body kept
+// without the site's components (partialFeed), a gallery's post kept before it stood as its work, and a work whose
+// whole pages were cut into screens (cutWork), one read at a time; another feed's body, a
 // work page and a page read by the current rules are left as they are. The reader calls it when the article is
 // opened, after Read gave what was kept, never for a read ahead (the pointer resting on a row), since it reaches the
-// network. A full body with no more pictures missing replaces what was kept, and Mended is told; a read that fails,
-// or gives less, leaves it as it was, to be tried again the next time the article is opened.
-func (s *Service) ReadBehind(id string) {
+// network. A full body with no more pictures missing (a work read from its page, by one read from its page) replaces
+// what was kept while it is still what is kept, and Mended is told once it is saved; a read that fails, or gives less,
+// leaves it as it was, to be tried again the next time the article is opened.
+func (s *Service) ReadBehind(id string) { s.readAgain(id, true) }
+
+// ReadAgain is ReadBehind waited for, as a capture of a page that is not open wants it: it returns once the page is
+// read again (Mended told before), or at once when the page needs no reading again.
+func (s *Service) ReadAgain(id string) { s.readAgain(id, false) }
+
+func (s *Service) readAgain(id string, behind bool) {
 	kept, err := s.store.Content(id)
-	if err != nil || kept == nil || kept.Status != "ready" || !cardWork(*kept) && (hasWork(kept.Work) ||
-		kept.ImageCacheVersion != nil && *kept.ImageCacheVersion >= imageCacheVersion) {
+	if err != nil || kept == nil || kept.Status != "ready" {
 		return
 	}
-	// A page is read from the page; a gallery's post as Read would, its feed's words and its card together.
+	feed, err := s.store.FeedContent(id)
+	partial := err == nil && partialFeed(*kept, feed)
+	if !cardWork(*kept) && !cutWork(*kept) && !stockPalette(*kept) && !flatFigures(*kept) && !partial &&
+		(hasWork(kept.Work) || kept.ImageCacheVersion != nil && *kept.ImageCacheVersion >= imageCacheVersion) {
+		return
+	}
+	// A page is read from the page; a gallery's post as Read would, its feed's words and its card together; a feed's
+	// body lacking the site's components so too, which reads the page.
 	from := "page"
 	if kept.SourceKind != "page" {
-		state, err := s.store.Library()
-		at := slices.IndexFunc(state.Articles, func(a library.Article) bool { return a.ID == id })
-		if err != nil || at < 0 || s.cardOf(state, state.Articles[at], nil) == nil {
-			return
+		if !partial {
+			state, err := s.store.Library()
+			at := slices.IndexFunc(state.Articles, func(a library.Article) bool { return a.ID == id })
+			if err != nil || at < 0 || s.cardOf(state, state.Articles[at], nil) == nil {
+				return
+			}
 		}
 		from = "auto"
 	}
-	go s.once("behind:"+id, func() (library.ArticleContent, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		content, err := s.retrieve(ctx, id, from)
-		if err != nil {
-			log.Print("Article read again failed: ", err)
-			return *kept, nil
-		}
-		// A card read again into a card again is nothing better: kept as it was, and tried again next time.
-		if content.Status != "ready" || noneMissing(kept.MissingImageCount) && !noneMissing(content.MissingImageCount) || cardWork(*kept) && cardWork(content) {
-			return *kept, nil
-		}
-		// Read anew meanwhile (another source chosen in the reading options), what is kept now stays.
-		if now, err := s.store.Content(id); err != nil || now == nil || now.FetchedAt != kept.FetchedAt || now.SourceKind != kept.SourceKind {
-			return *kept, err
-		}
-		if content, err = s.settle(id, kept, content); err != nil || content.RefreshError != nil {
-			return *kept, err
-		}
-		if s.Mended != nil {
-			s.Mended(id)
-		}
-		return content, nil
-	})
+	read := func() {
+		s.once("behind:"+id, func() (library.ArticleContent, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			content, err := s.retrieve(ctx, id, from)
+			if err != nil {
+				log.Print("Article read again failed: ", err)
+				return *kept, nil
+			}
+			// Less than the full text, more pictures missing, a work no longer read from its page, or a card read again
+			// into a card again is nothing better: kept as it was, and tried again next time.
+			if content.Status != "ready" || missingCount(content.MissingImageCount) > missingCount(kept.MissingImageCount) ||
+				pageWork(*kept) && !pageWork(content) || cardWork(*kept) && cardWork(content) {
+				return *kept, nil
+			}
+			content, whole := s.keepPictures(ctx, *kept, content)
+			if !whole {
+				return *kept, nil
+			}
+			// Saved only over what was kept when the read began: read anew meanwhile (「重试」, another source chosen in
+			// the reading options, a picture of its work fetched late), what is kept now stays, and the reader is not told.
+			content, saved, err := s.settle(id, kept, content, from, true)
+			if err != nil || !saved {
+				return *kept, err
+			}
+			if s.Mended != nil {
+				s.Mended(id)
+			}
+			return content, nil
+		})
+	}
+	if behind {
+		go read()
+		return
+	}
+	read()
 }
 
 // cardWork reports whether a body is a work stood from its feed's card alone (a picture, no screenshots, recording or
@@ -350,26 +439,141 @@ func cardWork(c library.ArticleContent) bool {
 	return !w.FromPage && len(w.Sections) == 0 && w.Video == nil && w.VideoSource.Value == nil && len(w.Facts) == 0 && w.Designer == nil && w.BuiltWith == nil
 }
 
-// noneMissing reports whether a body's missing picture count says none are.
-func noneMissing(n *int) bool { return n == nil || *n == 0 }
+// stockPalette reports whether a body is a Rebrand Gallery work whose palette was kept as the stock values the gallery
+// gives its colour words rather than as the words: they are not the brand's own colours. Read again behind the reader,
+// it keeps the words.
+func stockPalette(c library.ArticleContent) bool {
+	u, err := web.ParseURL(c.SourceURL, nil)
+	var w library.GalleryWork
+	if err != nil || strings.TrimPrefix(u.Hostname(), "www.") != "rebrand.gallery" || !hasWork(c.Work) || json.Unmarshal(c.Work, &w) != nil {
+		return false
+	}
+	for _, f := range w.Facts {
+		if f.Label == "配色" {
+			return len(f.Values) > 0 && strings.HasPrefix(f.Values[0], "#")
+		}
+	}
+	return false
+}
 
-// settle is what read does with a body it has read: keeps what was saved when the new one is worse, formats and saves it.
-func (s *Service) settle(id string, cached *library.ArticleContent, content library.ArticleContent) (library.ArticleContent, error) {
-	if cached != nil && cached.Status == "ready" && cached.HTML != "" && content.Status != "ready" {
+// flatFigures reports whether a body kept from a page holds a figure the page draws with its own elements as only a
+// line leading to it, as reads before such figures were taken as pictures (figuresChecked) left one: read again, the
+// figure is a picture.
+func flatFigures(c library.ArticleContent) bool {
+	snapshot := c.HTML
+	if c.SourceSnapshot != nil {
+		snapshot = c.SourceSnapshot.HTML
+	}
+	fetched, ok := web.JSDateParse(c.FetchedAt)
+	return c.SourceKind == "page" && !hasWork(c.Work) && !(ok && fetched >= figuresChecked) && extract.HasFlatFigure(snapshot)
+}
+
+// partialFeed reports whether a body kept from a feed lacks the site's components the feed's body left unrendered
+// (extract.HasComponents), as reads before such bodies gave way to the page (figuresChecked) kept it: read again, it
+// is the page.
+func partialFeed(c library.ArticleContent, feed *library.FeedBody) bool {
+	fetched, ok := web.JSDateParse(c.FetchedAt)
+	return c.SourceKind == "feed" && feed != nil && !(ok && fetched >= figuresChecked) && extract.HasComponents(feed.HTML)
+}
+
+// pageWork reports whether a body is a work read from its gallery's own entry page (GalleryWork.FromPage).
+func pageWork(c library.ArticleContent) bool {
+	var w library.GalleryWork
+	return hasWork(c.Work) && json.Unmarshal(c.Work, &w) == nil && w.FromPage
+}
+
+// missingCount is a body's missing picture count, none when it gives no count.
+func missingCount(n *int) int {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// sameText reports whether c, read again, gives the text kept gives: the same words from the same source (its
+// snapshot), or the same feed's body of the same version.
+func sameText(kept, c library.ArticleContent) bool {
+	switch {
+	case kept.SourceKind != c.SourceKind:
+		return false
+	case kept.SourceSnapshot != nil && c.SourceSnapshot != nil && kept.SourceSnapshot.HTML == c.SourceSnapshot.HTML:
+		return true
+	}
+	return c.SourceKind == "feed" && kept.SourceURL == c.SourceURL && kept.FeedVersion != nil && c.FeedVersion != nil && *kept.FeedVersion == *c.FeedVersion
+}
+
+// keepPictures is c, a work read again in the background, with each picture kept saved that c still waits for (its
+// first screen, its recording, the screenshot at the same place under the same name) fetched now, nobody waiting,
+// else taken from kept: a read in the background never gives up a picture kept has. whole is false when a picture of
+// a work whose pages were cut into screens (cutWork) could not be had: its cut screen has no place among whole pages,
+// and the work is read again next time.
+func (s *Service) keepPictures(ctx context.Context, kept, c library.ArticleContent) (_ library.ArticleContent, whole bool) {
+	var k, w library.GalleryWork
+	if !hasWork(kept.Work) || !hasWork(c.Work) || json.Unmarshal(kept.Work, &k) != nil || json.Unmarshal(c.Work, &w) != nil {
+		return c, true
+	}
+	get, until := retrying(s.fetcher()), time.Now().Add(60*time.Second)
+	cut, whole := cutWork(kept), true
+	fill := func(had, data *string, source *library.MaybeString, kind string) *string {
+		if had == nil || !strings.HasPrefix(*had, "data:") || data != nil && *data != "" || source.Value == nil || *source.Value == "" {
+			return data
+		}
+		if got := s.media(ctx, get, source.Value, kind, until); got != nil {
+			had = got
+			if kind != "video" {
+				had = wholePage(had)
+			}
+		} else if cut && kind != "video" {
+			whole = false
+		}
+		source.Value = nil
+		return had
+	}
+	w.Poster = fill(k.Poster, w.Poster, &w.PosterSource, "poster")
+	w.Video = fill(k.Video, w.Video, &w.VideoSource, "video")
+	for i := range min(len(w.Sections), len(k.Sections)) {
+		if w.Sections[i].Name == k.Sections[i].Name {
+			w.Sections[i].Image = fill(k.Sections[i].Image, w.Sections[i].Image, &w.Sections[i].Source, "image")
+		}
+	}
+	c.Work, _ = json.Marshal(w)
+	return c, whole
+}
+
+// readFor reports whether a kept body was read for the feed's body of version v, or a read for v was tried and gave
+// nothing better (TriedFeedVersion).
+func readFor(c library.ArticleContent, v string) bool {
+	return c.FeedVersion != nil && *c.FeedVersion == v || c.TriedFeedVersion != nil && *c.TriedFeedVersion == v
+}
+
+// settle is what read does with a body it has read from source from (page, feed or auto): keeps what was saved when
+// the new one is worse, formats and saves it, and tells whether it saved it. behind is a read made only to replace
+// cached (readAgain): its body is saved only while cached is still what is kept, and not with a layout that failed.
+func (s *Service) settle(id string, cached *library.ArticleContent, content library.ArticleContent, from string, behind bool) (library.ArticleContent, bool, error) {
+	// Only a read that chose its source read the feed's version as an opening reads it: it is noted when it gives less.
+	note := from == "auto"
+	if cached != nil && cached.Status == "ready" && (cached.HTML != "" || hasWork(cached.Work)) && content.Status != "ready" {
 		message := locales.ReaderNoNewerText()
 		if content.Message != nil && *content.Message != "" {
 			message = *content.Message
 		}
-		return withError(s.formatCached(*cached), message), nil
+		return s.stay(*cached, content, message, note), false, nil
+	}
+	// What stands in for a page that could not be read does not replace a kept body that holds more, half as much text
+	// again or more; nor does a read not from a gallery's page replace a work that was, but the feed chosen in the
+	// reading options.
+	if cached != nil && cached.Status == "ready" && (content.StandsIn && cached.TextLength > 0 && 2*cached.TextLength >= 3*content.TextLength ||
+		from != "feed" && pageWork(*cached) && !pageWork(content)) {
+		return s.stay(*cached, content, locales.ReaderLatestUnavailable(), note), false, nil
 	}
 	if cached != nil && cached.Status == "ready" && cached.ImageCacheVersion != nil && *cached.ImageCacheVersion >= pictureRules &&
 		cached.MissingImageCount != nil && *cached.MissingImageCount == 0 && content.MissingImageCount != nil && *content.MissingImageCount != 0 {
-		return withError(s.formatCached(*cached), locales.ReaderNewImagesIncomplete()), nil
+		return s.stay(*cached, content, locales.ReaderNewImagesIncomplete(), note), false, nil
 	}
 	if formatted, err := s.formatContent(content); err == nil {
 		content = formatted
-	} else if cached != nil && cached.HTML != "" {
-		return withError(s.formatCached(*cached), locales.ReaderNewLayoutUnavailable()), nil
+	} else if cached != nil && (cached.HTML != "" || behind) {
+		return s.stay(*cached, content, locales.ReaderNewLayoutUnavailable(), note), false, nil
 	} else {
 		content = withError(content, locales.ReaderLayoutUnavailable())
 	}
@@ -377,14 +581,33 @@ func (s *Service) settle(id string, cached *library.ArticleContent, content libr
 	defer s.saving.Unlock()
 	current, err := s.store.FeedContent(id)
 	if err != nil {
-		return content, err
+		return content, false, err
 	}
 	same := current == nil && content.FeedVersion == nil || current != nil && content.FeedVersion != nil && current.Version == *content.FeedVersion
 	// A work page may have no words: its pictures and facts are kept all the same.
-	if (web.JSTrim(content.HTML) != "" || hasWork(content.Work)) && same {
-		err = s.store.SaveContent(content)
+	if web.JSTrim(content.HTML) == "" && !hasWork(content.Work) || !same {
+		return content, false, nil
 	}
-	return content, err
+	if behind {
+		saved, err := s.store.SaveContentOver(content, *cached)
+		return content, saved, err
+	}
+	return content, true, s.store.SaveContent(content)
+}
+
+// stay is what settle gives when what was kept stays, the body read being worse: the kept body, with message. With
+// note, the feed's version that body was read for is noted on what is kept (TriedFeedVersion), so that opening the
+// article does not read the same version again; a newer version, or 「重试」, does.
+func (s *Service) stay(cached, content library.ArticleContent, message string, note bool) library.ArticleContent {
+	if v := content.FeedVersion; note && v != nil && !readFor(cached, *v) {
+		s.saving.Lock()
+		err := s.store.TriedFeed(cached, *v)
+		s.saving.Unlock()
+		if err != nil {
+			log.Print("Article read not noted: ", err)
+		}
+	}
+	return withError(s.formatCached(cached), message)
 }
 
 func (s *Service) formatContent(c library.ArticleContent) (library.ArticleContent, error) {
@@ -449,7 +672,8 @@ func sameSnapshot(a, b *library.ReaderSourceSnapshot) bool {
 }
 
 // WorkMedia is workMedia: a work-page picture the read did not save in time (a screenshot by index, the first screen
-// or the recording), fetched now, kept with the article and returned as a data URL; "" when it cannot be had.
+// or the recording), fetched now, kept with the article while its place there still waits for it (withPart), and
+// returned as a data URL; "" when it cannot be had.
 func (s *Service) WorkMedia(ctx context.Context, id string, part Part) (string, error) {
 	c, err := s.stored(id)
 	if err != nil || c == nil || !hasWork(c.Work) {
@@ -479,37 +703,30 @@ func (s *Service) WorkMedia(ctx context.Context, id string, part Part) (string, 
 	if data == nil {
 		return "", nil
 	}
-	data, more := lateScreens(&w, part, data)
+	if part != Video {
+		data = wholePage(data)
+	}
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	s.mu.Lock()
 	if p, ok := s.previews[id]; ok {
-		s.previews[id] = withPart(p, part, data, more...)
+		if next, ok := withPart(p, part, *source, data); ok {
+			s.previews[id] = next
+		}
 		s.mu.Unlock()
 		return *data, nil
 	}
 	s.mu.Unlock()
 	current, err := s.store.Content(id)
-	if err == nil && current != nil && hasWork(current.Work) {
-		err = s.store.SaveContent(withPart(*current, part, data, more...))
+	if err == nil && current != nil {
+		if next, ok := withPart(*current, part, *source, data); ok {
+			err = s.store.SaveContent(next)
+		}
 	}
 	if err != nil {
 		return "", err
 	}
 	return *data, nil
-}
-
-// KeptWork is the work an article stands as now, with the pictures fetched after its read (WorkMedia); nil for none.
-func (s *Service) KeptWork(id string) *library.GalleryWork {
-	c, err := s.stored(id)
-	if err != nil || c == nil || !hasWork(c.Work) {
-		return nil
-	}
-	var w library.GalleryWork
-	if json.Unmarshal(c.Work, &w) != nil {
-		return nil
-	}
-	return &w
 }
 
 func (s *Service) stored(id string) (*library.ArticleContent, error) {
@@ -522,27 +739,28 @@ func (s *Service) stored(id string) (*library.ArticleContent, error) {
 	return s.store.Content(id)
 }
 
-// withPart is c with one picture of its work saved, its source cleared, and more screens of its page after its
-// screenshots.
-func withPart(c library.ArticleContent, part Part, data *string, more ...string) library.ArticleContent {
+// withPart is c with one picture of its work saved and its source cleared, when that part still waits for the picture
+// at source. ok is false, and c is as it was, when it does not: the work was read again meanwhile and holds another
+// picture there, or this one was saved already.
+func withPart(c library.ArticleContent, part Part, source string, data *string) (_ library.ArticleContent, ok bool) {
 	var w library.GalleryWork
 	if !hasWork(c.Work) || json.Unmarshal(c.Work, &w) != nil {
-		return c
+		return c, false
 	}
+	waits := func(s library.MaybeString) bool { return s.Value != nil && *s.Value == source }
 	cleared := library.MaybeString{Set: true}
 	switch {
-	case part == Poster:
+	case part == Poster && waits(w.PosterSource):
 		w.Poster, w.PosterSource = data, cleared
-	case part == Video:
+	case part == Video && waits(w.VideoSource):
 		w.Video, w.VideoSource = data, cleared
-	case part >= 0 && int(part) < len(w.Sections):
+	case part >= 0 && int(part) < len(w.Sections) && waits(w.Sections[part].Source):
 		w.Sections[part].Image, w.Sections[part].Source = data, cleared
-	}
-	for i := range more {
-		w.Sections = append(w.Sections, section{Image: &more[i]})
+	default:
+		return c, false
 	}
 	c.Work, _ = json.Marshal(w)
-	return c
+	return c, true
 }
 
 // Preview is preview: an article not in the library, such as an Explore post, read without saving anything. imageWait
@@ -645,10 +863,14 @@ func retrying(once fetch.Fetch) fetch.Fetch {
 func (s *Service) fetchContent(ctx context.Context, t Target, from string, imageWait time.Duration) (library.ArticleContent, error) {
 	get := retrying(s.fetcher())
 	var result, summary *extract.Extracted
-	picture, lead := false, ""
+	picture, lead, byline := false, "", ""
 	payload := t.FeedBody
 	sourceURL, sourceKind := t.URL, "page"
 	fromFeed := func(x *extract.Extracted) { result, sourceKind, sourceURL = x, "feed", payload.FeedURL }
+	// partial is a feed's body holding the site's components unrendered (extract.HasComponents), which lacks what the
+	// page draws there: the page is read and kept when it reads, the feed's body standing in when it does not; a feed
+	// chosen in the reading options is read as chosen.
+	partial := payload != nil && from != "feed" && extract.HasComponents(payload.HTML)
 	if payload != nil && s.x.Fragment != nil && from != "page" {
 		base := t.URL
 		if payload.BaseURL != nil && *payload.BaseURL != "" {
@@ -664,12 +886,25 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 		// (It's Nice That, Abduzeedo): the page is read, and kept only when it is an article (articleText) rather than the picture's page.
 		picture = embedded.Status == "ready" && len(embedded.Images) > 0 && embedded.TextLength < pictureText
 		section := fragmentPart.MatchString(t.URL) || payload.BaseURL != nil && fragmentPart.MatchString(*payload.BaseURL)
-		if embedded.Status == "restricted" || embedded.Status == "ready" && (embedded.TextLength >= shortFeedText || section || from == "feed") {
+		// A feed chosen in the reading options is read as chosen, a summary too.
+		if embedded.Status == "restricted" || embedded.Status == "ready" && (embedded.TextLength >= shortFeedText || section) && !partial ||
+			from == "feed" && (embedded.Status == "ready" || embedded.Status == "summary") {
 			fromFeed(&embedded)
 		} else if embedded.Status == "ready" || embedded.Status == "summary" {
 			// A short body waits for the page, and stands in for it when the page cannot be read.
 			summary = &embedded
 		}
+	}
+	// pageErr is why the page gave nothing, unreached or not extracted, with no feed body to stand in: the publisher's
+	// feeds are tried as for a page that answers 404, and the read ends with it when they give nothing either.
+	var pageErr error
+	// standsIn is whether the body stands in for a page that could not be read (ArticleContent.StandsIn).
+	standsIn := false
+	fail := func(err error) (library.ArticleContent, error) {
+		if pageErr != nil {
+			err = pageErr
+		}
+		return library.ArticleContent{}, err
 	}
 	if result == nil {
 		// A post may also move to its publisher's own site: an old domain the feed still links to (paco.sh → paco.me).
@@ -699,35 +934,41 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 					if page.Status == 403 {
 						status, message = "unavailable", locales.ReaderSiteRefused()
 					}
-					return library.ArticleContent{ArticleID: t.ID, Status: status, Links: []string{}, FetchedAt: web.Now(), SourceURL: page.URL, SourceKind: "page", Message: &message}, nil
+					refused := library.ArticleContent{ArticleID: t.ID, Status: status, Links: []string{}, FetchedAt: web.Now(), SourceURL: page.URL, SourceKind: "page", Message: &message}
+					// Read for the feed's version as any read is, so that a version tried and refused is noted.
+					if payload != nil {
+						refused.FeedVersion = str(payload.Version)
+					}
+					return refused, nil
 				}
 			case page.Status >= 200 && page.Status < 300 && (strings.Contains(lower(page.Type), "html") || data != "" && strings.Contains(lower(page.Type), "json")):
 				var x extract.Extracted
 				if x, err = s.x.Page(decode(page.Body, page.Type), page.URL, t.TrustedArticle); err == nil {
-					result, lead = &x, x.Lead
+					result, lead, byline = &x, x.Lead, x.Byline
 				}
 			}
 		}
 		if err != nil && summary == nil {
-			return library.ArticleContent{}, err
+			pageErr = err
 		}
 		switch {
 		// A page that cannot be read, or one judged members-only that shows less than the feed gave (Mindsparkle), leaves the feed's version.
 		case summary != nil && (result == nil || result.Status == "unavailable" || result.Status == "restricted" && result.TextLength < summary.TextLength):
 			fromFeed(summary)
+			standsIn = true
 		case picture && summary != nil && result != nil && result.Status == "ready" && result.Work == nil && result.TextLength < articleText:
 			fromFeed(summary)
-		// A feed's description that already holds the page's words (its longest paragraph, word for word) and pictures the page's extraction left behind
+		// A feed's description that already holds the page's words (word for word: holdsWords) and pictures the page's extraction left behind
 		// is the whole article and the fuller body (Fonts In Use keeps a post's pictures outside the text the extractor keeps, so the page gives words only).
 		// Never for a work page: a gallery entry's recording, first screen and screenshots live outside its text, so the feed's one picture
 		// would always look like more (One Page Love lost its recordings to this).
-		case summary != nil && result != nil && result.Status == "ready" && result.Work == nil && len(summary.Images) > len(result.Images) && holdsWords(summary.HTML, result.HTML):
+		case summary != nil && !partial && result != nil && result.Status == "ready" && result.Work == nil && len(summary.Images) > len(result.Images) && holdsWords(summary.HTML, result.HTML):
 			whole := *summary
 			whole.Status, whole.Message = "ready", str("正文由订阅源提供")
 			fromFeed(&whole)
 		// The page replaces a short feed body only when it clearly holds more (half as much again): the same post with a date line or a
 		// caption around it is no reason to leave the feed's version, which keeps its pictures where the author placed them.
-		case summary != nil && summary.Status == "ready" && result != nil && result.Status == "ready" && result.Work == nil && float64(summary.TextLength)*1.5 >= float64(result.TextLength):
+		case summary != nil && !partial && summary.Status == "ready" && result != nil && result.Status == "ready" && result.Work == nil && float64(summary.TextLength)*1.5 >= float64(result.TextLength):
 			fromFeed(summary)
 		}
 	}
@@ -744,6 +985,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 	// A body with pictures of its own (two or more) is a picture post and stays one; the work would keep only the first.
 	if card != nil && (result == nil || result.Work == nil) &&
 		(result == nil || result.Status != "ready" || len(result.Images) < 2 && (result.TextLength < articleText || len(result.Images) == 0 && card.Picture != nil && *card.Picture != "")) {
+		standsIn = standsIn || result == nil || result.Status != "ready"
 		words := ""
 		if result != nil && result.Status != "unavailable" {
 			words = result.HTML
@@ -780,16 +1022,16 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 		if len(feeds) == 0 {
 			scope, err := fetch.PublisherScope(t.HomeURL)
 			if err != nil {
-				return library.ArticleContent{}, err
+				return fail(err)
 			}
 			home, err := get(ctx, t.HomeURL, scope, pageBytes)
 			if err != nil {
-				return library.ArticleContent{}, err
+				return fail(err)
 			}
 			if home.Status == 200 && strings.Contains(lower(home.Type), "html") {
 				x, err := s.x.Page(decode(home.Body, home.Type), home.URL, false)
 				if err != nil {
-					return library.ArticleContent{}, err
+					return fail(err)
 				}
 				feeds = x.FeedURLs
 			}
@@ -810,23 +1052,53 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 			}
 			found, err := s.x.Feed(decode(res.Body, res.Type), res.URL, append([]string{t.ID, t.URL}, t.Aliases...))
 			if err == nil && found != nil && found.Status != "unavailable" {
-				result, sourceURL, sourceKind = found, res.URL, "feed"
+				result, sourceURL, sourceKind, standsIn = found, res.URL, "feed", true
 				break
 			}
 		}
 	}
 	if result == nil || result.Status == "unavailable" {
-		return library.ArticleContent{}, errors.New("未找到可读正文")
+		return fail(errors.New("未找到可读正文"))
+	}
+	if s.Icons != nil && imageWait > 0 {
+		s.Icons(result.Links)
 	}
 	urls := unique(result.Images)
 	// Past the first 64 a picture is not fetched and counts as missing.
 	total := len(urls)
-	urls = urls[:min(total, 64)]
+	// The pictures of figures the page draws with its own elements are not fetched: they are taken from the page, all
+	// at once (Figures).
+	var drawn []string
+	var figures []extract.Figure
+	drawnOn := ""
+	urls = slices.DeleteFunc(urls, func(u string) bool {
+		at, f, ok := extract.FigureOf(u)
+		if ok && (drawnOn == "" || at == drawnOn) {
+			drawn, figures, drawnOn = append(drawn, u), append(figures, f), at
+		}
+		return ok
+	})
+	urls = urls[:min(len(urls), 64)]
 	fetched := map[string]kept{}
+	sizes := map[string][2]int{} // the figures' pictures, at the size the page shows them
 	var mu sync.Mutex
 	got, next := 0, 0
 	again := map[string]bool{} // pictures already put back at the end of the queue
 	deadline := time.Now().Add(imageWait)
+	var taking sync.WaitGroup
+	if len(drawn) > 0 && s.Figures != nil && imageWait > 0 {
+		taking.Go(func() {
+			shots := s.Figures(ctx, drawnOn, figures, deadline)
+			mu.Lock()
+			defer mu.Unlock()
+			for i, shot := range shots[:min(len(shots), len(drawn))] {
+				if len(shot.JPEG) > 0 {
+					fetched[drawn[i]], sizes[drawn[i]] = kept{shot.JPEG, "image/jpeg"}, [2]int{shot.Width, shot.Height}
+					got += len(shot.JPEG)
+				}
+			}
+		})
+	}
 	// Bound work and cached bytes while allowing photo-heavy posts to load in parallel: six at a time, as a browser opens to one site,
 	// since a slow picture CDN (Medium's, one to five seconds a picture through a proxy) otherwise fills a preview's few seconds with half the pictures.
 	var wg sync.WaitGroup
@@ -843,7 +1115,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 				next++
 				mu.Unlock()
 				// A failed image must not erase the article text.
-				body, kind, failed := s.image(ctx, get, url)
+				body, kind, failed := s.image(ctx, get, url, deadline)
 				mu.Lock()
 				if kind != "" {
 					fetched[url] = kept{body, kind}
@@ -860,8 +1132,13 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 		})
 	}
 	wg.Wait()
+	taking.Wait()
 	images := fitPictures(fetched, articleImageBytes)
-	html, err := s.x.Images(result.HTML, images)
+	html := result.HTML
+	if len(sizes) > 0 {
+		html = extract.SizePictures(html, sizes)
+	}
+	html, err := s.x.Images(html, images)
 	if err != nil {
 		return library.ArticleContent{}, err
 	}
@@ -906,13 +1183,16 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 			})
 		}
 		wg.Wait()
-		pageScreens(&w)
+		wholePages(&w)
 		w.PosterSource, w.VideoSource = library.MaybeString{Set: true}, library.MaybeString{Set: true}
 		if w.Poster == nil {
 			w.PosterSource.Value = found.Poster
 		}
 		if w.Video == nil {
 			w.VideoSource.Value = found.Video
+		}
+		if found.Video != nil && (strings.HasPrefix(*found.Video, "https://") || strings.HasPrefix(*found.Video, "http://")) {
+			w.VideoURL = found.Video
 		}
 		work, _ = json.Marshal(w)
 	}
@@ -928,7 +1208,7 @@ func (s *Service) fetchContent(ctx context.Context, t Target, from string, image
 	content := library.ArticleContent{ArticleID: t.ID, Status: result.Status, HTML: html, TextLength: result.TextLength,
 		SourceSnapshot: &library.ReaderSourceSnapshot{HTML: result.HTML, Provenance: "source"},
 		Links:          links, FetchedAt: web.Now(), SourceURL: sourceURL, SourceKind: sourceKind, Message: result.Message,
-		ImageCacheVersion: &version, MissingImageCount: &missing, Work: work}
+		ImageCacheVersion: &version, MissingImageCount: &missing, Work: work, Byline: byline, StandsIn: standsIn}
 	if payload != nil {
 		content.FeedVersion = str(payload.Version)
 	}
@@ -947,17 +1227,21 @@ func unique(values []string) []string {
 	return out
 }
 
-// image is one of a body's pictures as it is kept, its kind from its first bytes; no kind when it cannot be had.
-// failed is a request that ended without an answer (stalled, dropped), which may be asked again.
-func (s *Service) image(ctx context.Context, get fetch.Fetch, url string) (body []byte, kind string, failed bool) {
-	res, err := get(ctx, url, anywhere, imageBytes)
+// image is one of a body's pictures as it is kept, its kind from its first bytes; no kind when it cannot be had by
+// until, the end of the read's wait for pictures. failed is a request that ended without an answer (stalled, dropped),
+// which may be asked again.
+func (s *Service) image(ctx context.Context, get fetch.Fetch, url string, until time.Time) (body []byte, kind string, failed bool) {
+	// Every request for the picture, the one for its upload too, ends with the wait.
+	wait, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	res, err := get(wait, url, anywhere, imageBytes)
 	if err != nil {
-		return nil, "", ctx.Err() == nil && fetch.Unanswered(err)
+		return nil, "", wait.Err() == nil && fetch.Unanswered(err)
 	}
 	// A size a WordPress srcset names but its media store never made (Design Week's -1920x1080 answers 403): the
 	// picture as uploaded, its name without the size.
 	if (res.Status == 403 || res.Status == 404) && sizedUpload.MatchString(url) {
-		if whole, err := get(ctx, sizedUpload.ReplaceAllString(url, "$1$2"), anywhere, imageBytes); err == nil && whole.Status == 200 {
+		if whole, err := get(wait, sizedUpload.ReplaceAllString(url, "$1$2"), anywhere, imageBytes); err == nil && whole.Status == 200 {
 			res = whole
 		}
 	}
@@ -965,8 +1249,13 @@ func (s *Service) image(ctx context.Context, get fetch.Fetch, url string) (body 
 		return nil, "", false
 	}
 	body, kind = res.Body, extract.ImageType(res.Body)
-	// A whiteboard's scene file (extract-content placeWhiteboards) is drawn into a picture here.
-	if kind == "" && s.x.Whiteboard != nil && strings.Contains(lower(res.Type), "json") && len(body) <= 2*1024*1024 {
+	if !extract.Intact(body, kind) {
+		return nil, "", false
+	}
+	// A whiteboard's scene file (extract-content placeWhiteboards) is drawn into a picture here: JSON, or a .excalidraw
+	// file sent as bytes of no kind.
+	if kind == "" && s.x.Whiteboard != nil && len(body) <= 2*1024*1024 &&
+		(strings.Contains(lower(res.Type), "json") || bytes.HasPrefix(bytes.TrimSpace(body), []byte(`{"type":"excalidraw"`))) {
 		svg, err := s.x.Whiteboard(utf8Text(body))
 		if err != nil {
 			return nil, "", false
@@ -985,6 +1274,7 @@ func (s *Service) image(ctx context.Context, get fetch.Fetch, url string) (body 
 		}
 	}
 	if kind == "image/avif" {
+		// The picture is in; converting it is not held to the wait.
 		body, kind = FromAVIF(ctx, body)
 	}
 	return body, kind, false
@@ -1031,6 +1321,8 @@ func (s *Service) media(ctx context.Context, get fetch.Fetch, url *string, kind 
 	} else if mime = extract.ImageType(body); mime == "image/avif" {
 		// The picture is in; converting it is not held to the wait.
 		body, mime = FromAVIF(context.WithoutCancel(ctx), body)
+	} else if !extract.Intact(body, mime) {
+		mime = ""
 	}
 	if mime == "" {
 		return nil

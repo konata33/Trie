@@ -3,11 +3,14 @@ package reading
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"image"
 	encjpeg "image/jpeg"
 	"strings"
 
 	"trie/internal/library"
+
+	xdraw "golang.org/x/image/draw"
 
 	// What galleries give whole pages in.
 	_ "image/png"
@@ -15,107 +18,55 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-const (
-	// longPage is how many times its width a picture of a work is tall to be a whole page (SaaS Landing Page, Lapa
-	// Ninja), shown as screens rather than squeezed into one frame.
-	longPage = 3
-	// maxScreens is how many pictures a work page holds: its first screen and twelve screenshots.
-	maxScreens = 13
-)
+// maxPageTall is the tallest a work's picture is kept: a longer page is scaled down to it, so that it can be drawn at
+// once.
+const maxPageTall = 16000
 
-// section is one of a work's screenshots, as library.GalleryWork keeps them.
-type section = struct {
-	Name   string              `json:"name"`
-	Image  *string             `json:"image"`
-	Source library.MaybeString `json:"source,omitzero"`
-}
-
-// pageScreens shows a work's whole pages screen by screen (PAGES.md 作品页): each screenshot that is a whole page as its
-// top screen, and its first screen's page cut into the screens left room for after the screenshots, the rest leading
-// them; with no room left, the page's top screen alone.
-func pageScreens(w *library.GalleryWork) {
+// wholePages keeps a work's whole pages whole (PAGES.md 作品页), each one picture: its frame and the strip show a page's
+// top, the viewer the whole of it, scrolled. A page taller than maxPageTall is scaled down to that height.
+func wholePages(w *library.GalleryWork) {
+	w.Poster = wholePage(w.Poster)
 	for i := range w.Sections {
-		if img := w.Sections[i].Image; img != nil {
-			if top := screens(*img, 1); len(top) == 1 {
-				w.Sections[i].Image = &top[0]
-			}
-		}
+		w.Sections[i].Image = wholePage(w.Sections[i].Image)
 	}
-	if w.Poster == nil {
-		return
-	}
-	cut := screens(*w.Poster, max(1, maxScreens-len(w.Sections)))
-	if len(cut) == 0 {
-		return
-	}
-	pages := make([]section, 0, len(cut)-1+len(w.Sections))
-	for i := range cut[1:] {
-		pages = append(pages, section{Image: &cut[1+i]})
-	}
-	w.Poster, w.Sections = &cut[0], append(pages, w.Sections...)
+	w.Whole = true
 }
 
-// lateScreens is a work's picture that came after its read (WorkMedia) as it is shown: a whole page's top screen, and
-// for the first screen the page's further screens, which follow the screenshots (an open page fetches those by their
-// place, so nothing goes before them).
-func lateScreens(w *library.GalleryWork, part Part, data *string) (*string, []string) {
-	switch {
-	case part == Poster:
-		if cut := screens(*data, max(1, maxScreens-len(w.Sections))); len(cut) > 0 {
-			return &cut[0], cut[1:]
-		}
-	case part >= 0:
-		if top := screens(*data, 1); len(top) == 1 {
-			return &top[0], nil
-		}
-	}
-	return data, nil
+// cutWork tells a work read from its gallery's page before its whole pages were kept whole, when they were cut into
+// screens: it is read again (ReadBehind).
+func cutWork(c library.ArticleContent) bool {
+	var w library.GalleryWork
+	return hasWork(c.Work) && json.Unmarshal(c.Work, &w) == nil && w.FromPage && !w.Whole
 }
 
-// screens is a picture that is a whole page cut into screens of 16:10, top to bottom, at most most of them (taller
-// screens when the page needs more), each a JPEG data URL; with most 1, the page's first screen alone. nil when it is
-// no whole page or cannot be read. A sliver left at the foot, under a quarter of a screen, joins the screen above.
-func screens(picture string, most int) []string {
-	_, encoded, ok := strings.Cut(picture, ";base64,")
-	if !ok || most < 1 {
+// wholePage is picture as it is kept: as it is, unless it is taller than maxPageTall, then scaled down to that height,
+// as a JPEG.
+func wholePage(picture *string) *string {
+	if picture == nil {
 		return nil
+	}
+	_, encoded, ok := strings.Cut(*picture, ";base64,")
+	if !ok {
+		return picture
 	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil
+		return picture
 	}
-	if c, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil || c.Width <= 0 || c.Height < longPage*c.Width {
-		return nil
+	if c, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil || c.Height <= maxPageTall {
+		return picture
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil
-	}
-	sub, ok := img.(interface {
-		SubImage(image.Rectangle) image.Image
-	})
-	if !ok {
-		return nil
+		return picture
 	}
 	b := img.Bounds()
-	h := b.Dx() * 10 / 16
-	if most > 1 {
-		h = max(h, (b.Dy()+most-1)/most)
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, b.Dx()*maxPageTall/b.Dy()), maxPageTall))
+	xdraw.BiLinear.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
+	var buf bytes.Buffer
+	if encjpeg.Encode(&buf, dst, &encjpeg.Options{Quality: 88}) != nil {
+		return picture
 	}
-	var out []string
-	for y := b.Min.Y; y < b.Max.Y && len(out) < most; y += h {
-		end := min(y+h, b.Max.Y)
-		if b.Max.Y-end < h/4 && most > 1 {
-			end = b.Max.Y
-		}
-		var buf bytes.Buffer
-		if encjpeg.Encode(&buf, sub.SubImage(image.Rect(b.Min.X, y, b.Max.X, end)), &encjpeg.Options{Quality: 88}) != nil {
-			return nil
-		}
-		out = append(out, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(buf.Bytes()))
-		if end == b.Max.Y {
-			break
-		}
-	}
-	return out
+	kept := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	return &kept
 }

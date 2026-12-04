@@ -2,6 +2,8 @@ package web
 
 import (
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +82,24 @@ func TestWebURL(t *testing.T) {
 		{"foo://u@www./", "foo://u@www./"},
 	} {
 		equal(t, must[string](t)(URLKey(c[0])), c[1], "key of "+c[0])
+	}
+}
+
+// A long part of a URL takes memory in proportion to its length, as a page or a redirect may give an address that is
+// megabytes long.
+func TestLongURLs(t *testing.T) {
+	long := strings.Repeat("a", 64<<10)
+	for _, input := range []string{"https://a.example/#" + long, "data:text/plain," + long, "https://" + long + "@a.example/",
+		"https://a.example/?" + long, "https://a.example/" + long} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := ParseURL(input, nil); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 64*uint64(len(input)) {
+			t.Errorf("%.24s… (%d bytes) took %d bytes to parse", input, len(input), n)
+		}
 	}
 }
 

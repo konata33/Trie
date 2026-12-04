@@ -12,10 +12,6 @@
   "@tabExplore": {
     "description": "Sidebar tab: the catalog of writers and design sites to discover."
   },
-  "tabClips": "Clips",
-  "@tabClips": {
-    "description": "Sidebar tab: passages the reader clipped from articles."
-  },
   "settings": "Settings",
   "@settings": {
     "description": "The settings button in the sidebar's foot and the settings panel's name."
@@ -23,6 +19,184 @@
   "settingsLanguage": "Language",
   "@settingsLanguage": {
     "description": "Settings panel: the row that chooses the interface's language."
+  },
+  "settingsAgents": "Coding Agents",
+  "@settingsAgents": {
+    "description": "Settings panel: the accessible name of the group of rows that connect Claude Code and Codex to Trie's captures."
+  },
+  "connectOn": "Connected",
+  "@connectOn": {
+    "description": "Settings panel: under Claude Code or Codex, it has Trie's capture server registered."
+  },
+  "connectOff": "Detected",
+  "@connectOff": {
+    "description": "Settings and the first-run panel: under Claude Code or Codex, found on this Mac and not connected yet; the one Connect button connects it."
+  },
+  "connectNone": "No coding agents found",
+  "@connectNone": {
+    "description": "Settings › Integrations and the first-run panel: in place of the agents, when neither Claude Code nor Codex is on this Mac."
+  },
+  "connectTaken": "The name {name} is in use",
+  "@connectTaken": {
+    "description": "Settings panel: under Claude Code or Codex, a server of the name Trie registers under is there and is not Trie's, so Trie leaves it be.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "trie"
+      }
+    }
+  },
+  "connectUnread": "Couldn't read {agent}'s settings",
+  "@connectUnread": {
+    "description": "Settings panel: under Claude Code or Codex, its command did not answer plainly (a timeout, a login it needs, a broken config); read again when the panel opens.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Claude Code"
+      }
+    }
+  },
+  "connectButton": "Connect",
+  "@connectButton": {
+    "description": "Settings (beside the AI page's title) and the first-run panel's second step: the one button that registers Trie's capture server with every agent found that is not connected yet, all at once."
+  },
+  "disconnectButton": "Disconnect",
+  "@disconnectButton": {
+    "description": "Settings panel: button that removes the server Trie registered with Claude Code or Codex."
+  },
+  "disconnectAgent": "Disconnect {agent}",
+  "@disconnectAgent": {
+    "description": "Settings panel: the accessible name of the Disconnect button of a row.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "connectFailed": "Couldn't change {agent}'s settings",
+  "@connectFailed": {
+    "description": "Settings panel: under a row, connecting or disconnecting did not go through.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "connectReading": "Detecting…",
+  "@connectReading": {
+    "description": "Status under an agent's name while Trie first finds out whether it is installed and connected."
+  },
+  "connectJoining": "Connecting…",
+  "@connectJoining": {
+    "description": "Status under an agent's name while it is being connected."
+  },
+  "connectLeaving": "Disconnecting…",
+  "@connectLeaving": {
+    "description": "Settings › Integrations: under an agent's state, while Trie's registration is being removed from it."
+  },
+  "settingsSections": "Settings Sections",
+  "@settingsSections": {
+    "description": "Settings panel: accessible name of the segmented control at its top that switches between its sections."
+  },
+  "settingsGeneral": "General",
+  "@settingsGeneral": {
+    "description": "Settings panel: the section with the interface language."
+  },
+  "settingsConnections": "Integrations",
+  "@settingsConnections": {
+    "description": "Settings panel: the section that connects Claude Code and Codex to Trie."
+  },
+  "settingsStorage": "Storage",
+  "@settingsStorage": {
+    "description": "Settings panel: the section that shows what the library takes on disk."
+  },
+  "connectMore": "Actions for {agent}",
+  "@connectMore": {
+    "description": "Settings panel: accessible name of the ··· button of a connected agent's row, which opens a menu with Disconnect.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "storageUse": "The library uses {size}",
+  "@storageUse": {
+    "description": "Settings › Storage: accessible name of the bar of dots that shows what the library takes on disk, by kind.",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "1.2 GB"
+      }
+    }
+  },
+  "storageLibrary": "Articles and Works",
+  "@storageLibrary": {
+    "description": "Settings › Storage: the kind of data that is the library's articles, works and the app's own files."
+  },
+  "storagePictures": "Pictures",
+  "@storagePictures": {
+    "description": "Settings › Storage: the kind of data that is pictures and recordings kept for the pages."
+  },
+  "storageUnread": "Couldn't measure the library's size",
+  "@storageUnread": {
+    "description": "Settings › Storage: in place of the total, when the library's folder or a folder in it could not be read and there is no earlier reading to show; it is measured again as the section opens."
+  },
+  "welcomeTitle": "Trie",
+  "@welcomeTitle": {
+    "description": "First-run panel, step 1: its title, the app's name."
+  },
+  "welcomeLine": "Read design. Keep what you love. Hand it to your AI.",
+  "@welcomeLine": {
+    "description": "First-run panel, step 1: the line under the title that says what Trie is for."
+  },
+  "welcomeConnectTitle": "Connect Coding Agents",
+  "@welcomeConnectTitle": {
+    "description": "First-run panel, step 2: its title, over the rows that connect Claude Code and Codex."
+  },
+  "welcomeConnectLine": "Coding agents can read your favorites right in your projects.",
+  "@welcomeConnectLine": {
+    "description": "First-run panel, step 2: the line under the title."
+  },
+  "welcomeContinue": "Continue",
+  "@welcomeContinue": {
+    "description": "First-run panel, step 1: primary button that goes on to step 2."
+  },
+  "welcomeSkip": "Skip",
+  "@welcomeSkip": {
+    "description": "First-run panel, step 1: button that closes the panel for good."
+  },
+  "welcomeDone": "Done",
+  "@welcomeDone": {
+    "description": "First-run panel, step 2: primary button that closes the panel for good."
+  },
+  "welcomeLater": "Later",
+  "@welcomeLater": {
+    "description": "First-run panel, step 2: button that closes the panel for good; the connections stay in Settings."
+  },
+  "welcomeName": "Welcome to Trie",
+  "@welcomeName": {
+    "description": "First-run panel: its accessible name."
+  },
+  "welcomeStep": "Step {step} of {count}",
+  "@welcomeStep": {
+    "description": "First-run panel: accessible description of the two dots at its lower left.",
+    "placeholders": {
+      "step": {
+        "type": "String",
+        "example": "1"
+      },
+      "count": {
+        "type": "String",
+        "example": "2"
+      }
+    }
+  },
+  "welcomeNotSaved": "Couldn't save that you've seen the welcome. It'll show again the next time you open Trie.",
+  "@welcomeNotSaved": {
+    "description": "Error notice when closing the first-run panel (Done, Later, Skip or Esc) could not be kept in the library's folder: the panel closes, and shows again the next time the library opens."
   },
   "commonUndo": "Undo",
   "@commonUndo": {
@@ -39,10 +213,6 @@
   "commonCancel": "Cancel",
   "@commonCancel": {
     "description": "Button that dismisses a dialog without doing anything."
-  },
-  "commonDelete": "Delete",
-  "@commonDelete": {
-    "description": "Button that deletes the item it belongs to."
   },
   "commonCopy": "Copy",
   "@commonCopy": {
@@ -230,30 +400,6 @@
   "@readerOptionsTip": {
     "description": "Tooltip of the reader's Aa button."
   },
-  "readerSelectionActions": "Selection toolbar",
-  "@readerSelectionActions": {
-    "description": "Accessible name of the small bar over selected text in the reader."
-  },
-  "readerClip": "Clip",
-  "@readerClip": {
-    "description": "Button over selected text that keeps it as a clip (⌘E)."
-  },
-  "readerUnclip": "Remove Clip",
-  "@readerUnclip": {
-    "description": "Button over a clipped passage that removes the clip (⌘E)."
-  },
-  "readerSelectionTooLong": "The selection is too long to clip.",
-  "@readerSelectionTooLong": {
-    "description": "Reader: brief status when the selection is too long to keep as a clip."
-  },
-  "readerClipped": "Clipped",
-  "@readerClipped": {
-    "description": "Reader: brief status after the selection was kept as a clip."
-  },
-  "readerClipNotSaved": "Couldn't save the clip. Try again.",
-  "@readerClipNotSaved": {
-    "description": "Reader: brief status when keeping a clip failed."
-  },
   "readerNoTitle": "Untitled",
   "@readerNoTitle": {
     "description": "Reader headline when no title could be found for the article."
@@ -363,6 +509,20 @@
   "workHomepageShot": "Homepage",
   "@workHomepageShot": {
     "description": "Work page: caption and name of the captured first screen of the work's site."
+  },
+  "workHomePage": "Home",
+  "@workHomePage": {
+    "description": "Work page: name of the work site's home page, when the gallery gives its pages whole, as one of the page tabs."
+  },
+  "workPagesOf": "Pages of {name}",
+  "@workPagesOf": {
+    "description": "Work page: accessible name of the tabs of the work site's pages, each given whole.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Linear"
+      }
+    }
   },
   "workDesignedBy": "Designed by {designer}",
   "@workDesignedBy": {
@@ -640,178 +800,6 @@
       }
     }
   },
-  "clipsAuthorSeparator": ", ",
-  "@clipsAuthorSeparator": {
-    "description": "Between the names of a clip's authors, as in “Ana, Ben”."
-  },
-  "clipsAuthorAtSite": "{author} ({site})",
-  "@clipsAuthorAtSite": {
-    "description": "A clip's author and the site it is from, in the Markdown a clip is copied as.",
-    "placeholders": {
-      "author": {
-        "type": "String",
-        "example": "Ana Lee"
-      },
-      "site": {
-        "type": "String",
-        "example": "Smashing Magazine"
-      }
-    }
-  },
-  "clipsMarkdownNote": "Note: {note}",
-  "@clipsMarkdownNote": {
-    "description": "The reader's note on a clip, in the Markdown a clip is copied as.",
-    "placeholders": {
-      "note": {
-        "type": "String",
-        "example": "Use for the onboarding copy"
-      }
-    }
-  },
-  "clipsUntitled": "Untitled",
-  "@clipsUntitled": {
-    "description": "Title of a clip's article when it has none."
-  },
-  "clipsSearch": "Search clips, notes, articles, and writers",
-  "@clipsSearch": {
-    "description": "Clips: accessible name of the search field."
-  },
-  "clipsSearchPlaceholder": "Search clips",
-  "@clipsSearchPlaceholder": {
-    "description": "Clips: placeholder of the search field."
-  },
-  "clipsEmptyTitle": "Passages you clip will appear here",
-  "@clipsEmptyTitle": {
-    "description": "Clips: the one line on the empty page, under its picture. Says what the page will hold, not that it is empty."
-  },
-  "clipsNoResults": "No results for “{query}”",
-  "@clipsNoResults": {
-    "description": "Clips: shown when the search finds nothing.",
-    "placeholders": {
-      "query": {
-        "type": "String",
-        "example": "motion"
-      }
-    }
-  },
-  "clipsByWriter": "Clips by writer",
-  "@clipsByWriter": {
-    "description": "Clips: accessible name of the page's list of clips, grouped by writer."
-  },
-  "clipsActions": "Clip toolbar",
-  "@clipsActions": {
-    "description": "Accessible name of the small bar of actions on one clip."
-  },
-  "clipsCopyQuote": "Copy Quote",
-  "@clipsCopyQuote": {
-    "description": "Button that copies a clip with its source and link as Markdown."
-  },
-  "clipsDeleted": "Clip deleted",
-  "@clipsDeleted": {
-    "description": "Notice after a clip was deleted; offers Undo."
-  },
-  "clipsCard": "Clip",
-  "@clipsCard": {
-    "description": "Accessible name of the card that shows one clip in full."
-  },
-  "clipsPrevious": "Previous Clip",
-  "@clipsPrevious": {
-    "description": "Clip card button that shows the previous clip."
-  },
-  "clipsPreviousTip": "Previous clip · ←",
-  "@clipsPreviousTip": {
-    "description": "Tooltip of the clip card's Previous Clip button, with its key."
-  },
-  "clipsNext": "Next Clip",
-  "@clipsNext": {
-    "description": "Clip card button that shows the next clip."
-  },
-  "clipsNextTip": "Next clip · →",
-  "@clipsNextTip": {
-    "description": "Tooltip of the clip card's Next Clip button, with its key."
-  },
-  "clipsPosition": "Clip {at} of {total}",
-  "@clipsPosition": {
-    "description": "Accessible name of the scale under the clip card: which clip of how many is shown.",
-    "placeholders": {
-      "at": {
-        "type": "int",
-        "example": "3"
-      },
-      "total": {
-        "type": "int",
-        "example": "14"
-      }
-    }
-  },
-  "clipsShowInArticle": "Show this passage in the article",
-  "@clipsShowInArticle": {
-    "description": "Tooltip of a clip's article title, which opens the article at the passage."
-  },
-  "clipsClippedOn": "Clipped {date}",
-  "@clipsClippedOn": {
-    "description": "Clip card: when the clip was made.",
-    "placeholders": {
-      "date": {
-        "type": "String",
-        "example": "Nov 4"
-      }
-    }
-  },
-  "clipsNote": "Note",
-  "@clipsNote": {
-    "description": "Accessible name of a clip's note and of the field that edits it."
-  },
-  "clipsNotePlaceholder": "Why you clipped it",
-  "@clipsNotePlaceholder": {
-    "description": "Placeholder of the field for a clip's note."
-  },
-  "clipsNoteLabel": "Note: {note}",
-  "@clipsNoteLabel": {
-    "description": "Accessible name of a clip's note, which edits it when pressed.",
-    "placeholders": {
-      "note": {
-        "type": "String",
-        "example": "Use for the onboarding copy"
-      }
-    }
-  },
-  "clipsAddNote": "Add Note",
-  "@clipsAddNote": {
-    "description": "Clip card pen button (icon only, this is its name and tooltip) that opens a field for a note on the clip."
-  },
-  "clipsEditNote": "Edit Note",
-  "@clipsEditNote": {
-    "description": "Clip card pen button (icon only, this is its name and tooltip) when the clip has a note: edits it."
-  },
-  "clipsCopyTip": "Copy as Markdown with source and link",
-  "@clipsCopyTip": {
-    "description": "Tooltip of Copy Quote on a clip without a note."
-  },
-  "clipsCopyTipWithNote": "Copy as Markdown with source, link, and note",
-  "@clipsCopyTipWithNote": {
-    "description": "Tooltip of Copy Quote on a clip with a note."
-  },
-  "clipsCopyTipWithPictures": "Copy as Markdown with images, source, and link",
-  "@clipsCopyTipWithPictures": {
-    "description": "Tooltip of Copy Quote on a clip whose passage holds images and has no note. The images are saved as files; the Markdown links to them where they stood, and the rich text for notes holds them."
-  },
-  "clipsCopyTipWithPicturesAndNote": "Copy as Markdown with images, source, link, and note",
-  "@clipsCopyTipWithPicturesAndNote": {
-    "description": "Tooltip of Copy Quote on a clip whose passage holds images and has a note."
-  },
-  "clipsCopyFailed": "Couldn't Copy",
-  "@clipsCopyFailed": {
-    "description": "Copy Quote's label for two seconds after the clipboard refused the copy."
-  },
-  "clipsCopyFailedTip": "Couldn't copy to the clipboard. Try again.",
-  "@clipsCopyFailedTip": {
-    "description": "Tooltip of Copy Quote after the clipboard refused the copy."
-  },
-  "clipsArticleGone": "The article for this clip is no longer in the library.",
-  "@clipsArticleGone": {
-    "description": "Error when a clip's article was removed from the library."
-  },
   "dateToday": "Today",
   "@dateToday": {
     "description": "A date in Home's recent lists, for an article from today."
@@ -819,6 +807,40 @@
   "dateYesterday": "Yesterday",
   "@dateYesterday": {
     "description": "A date in Home's recent lists, for an article from yesterday."
+  },
+  "dateJustNow": "Just now",
+  "@dateJustNow": {
+    "description": "How long ago a direction last changed, under a minute."
+  },
+  "dateMinutesAgo": "{n}m ago",
+  "@dateMinutesAgo": {
+    "description": "How long ago a direction last changed, in minutes.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "dateHoursAgo": "{n}h ago",
+  "@dateHoursAgo": {
+    "description": "How long ago a direction last changed, in hours.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "dateDaysAgo": "{n}d ago",
+  "@dateDaysAgo": {
+    "description": "How long ago a direction last changed, in days.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "dateUpdated": "Updated {date}",
   "@dateUpdated": {
@@ -1030,26 +1052,6 @@
   "@sidebarRefreshFailed": {
     "description": "Tooltip of a writer's name in the sidebar whose feed has failed for over a day, when neither why nor a last good refresh is known; also the reason when why is not known."
   },
-  "sidebarRefreshAgain": "Refresh {name} Again",
-  "@sidebarRefreshAgain": {
-    "description": "Accessible name of the refresh mark on a writer's row whose feed could not be read.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Innei"
-      }
-    }
-  },
-  "sidebarRefreshingWriter": "Refreshing {name}…",
-  "@sidebarRefreshingWriter": {
-    "description": "Accessible name of the refresh mark on a writer's row while their feed is read again.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Innei"
-      }
-    }
-  },
   "sidebarRenameField": "Name",
   "@sidebarRenameField": {
     "description": "Accessible name of the field that renames a writer in the sidebar."
@@ -1071,20 +1073,6 @@
   "refreshChecking": "Checking for new articles…",
   "@refreshChecking": {
     "description": "Spoken announcement as a refresh starts."
-  },
-  "refreshWriterUpdated": "{name} updated",
-  "@refreshWriterUpdated": {
-    "description": "Spoken announcement once one writer's feed has been read again.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Innei"
-      }
-    }
-  },
-  "refreshFeedUpdated": "Feed updated",
-  "@refreshFeedUpdated": {
-    "description": "Spoken announcement once one feed has been read again, when its writer has no name."
   },
   "refreshAllUpdated": "All feeds updated",
   "@refreshAllUpdated": {
@@ -1600,34 +1588,6 @@
   "@errorHTTPSDowngrade": {
     "description": "Error shown where an address is read: a secure page redirected to an insecure one."
   },
-  "errorInvalidClipID": "The clip's ID isn't valid.",
-  "@errorInvalidClipID": {
-    "description": "Why a change was not saved, after errorNotSaved: a clip's identifier is malformed."
-  },
-  "errorInvalidArticleID": "The article's ID isn't valid.",
-  "@errorInvalidArticleID": {
-    "description": "Why a change was not saved, after errorNotSaved: an article's identifier is malformed."
-  },
-  "errorClipLength": "A clip can be 1 to 20,000 characters long.",
-  "@errorClipLength": {
-    "description": "Why a change was not saved, after errorNotSaved: a clip is empty or too long."
-  },
-  "errorInvalidClipParagraph": "The clip's paragraph isn't valid.",
-  "@errorInvalidClipParagraph": {
-    "description": "Why a change was not saved, after errorNotSaved: a clip's place in the article is malformed."
-  },
-  "errorInvalidTextVersion": "The text's version isn't valid.",
-  "@errorInvalidTextVersion": {
-    "description": "Why a change was not saved, after errorNotSaved: the version of the article's text a clip was made from is malformed."
-  },
-  "errorInvalidClipDate": "The clip's date isn't valid.",
-  "@errorInvalidClipDate": {
-    "description": "Why a change was not saved, after errorNotSaved: a clip's creation time is malformed."
-  },
-  "errorNoteTooLong": "A note can be up to 4,000 characters long.",
-  "@errorNoteTooLong": {
-    "description": "Why a change was not saved, after errorNotSaved: a clip's note is too long."
-  },
   "errorInvalidPosition": "The reading position isn't valid.",
   "@errorInvalidPosition": {
     "description": "Why the reading position was not saved: it is malformed."
@@ -1810,288 +1770,622 @@
   "@favoritesArticles": {
     "description": "Favorites: the name of the map's block of kept articles, shown when it is pointed at, and the accessible name of the writers' sheets inside it."
   },
-  "favoritesCaptures": "Captures",
-  "@favoritesCaptures": {
-    "description": "Favorites: the name of the map's block of captured pages (see capture), shown when it is pointed at, and the accessible name of the captures inside it."
+  "tabDirections": "Directions",
+  "@tabDirections": {
+    "description": "Sidebar tab: the reader's directions, interfaces drawn from what they keep in Trie."
   },
-  "favoritesCaptureCount": "{name}, {count, plural, one {# page} other {# pages}}",
-  "@favoritesCaptureCount": {
-    "description": "Favorites: accessible name of the map's block of captured pages, which zooms into it.",
+  "directionsNew": "New Direction",
+  "@directionsNew": {
+    "description": "Starts a new direction from what is chosen: in the reader's toolbar menu and in Favorites."
+  },
+  "directionsCreate": "New",
+  "@directionsCreate": {
+    "description": "Directions page, its top band: starts a new direction, with no references."
+  },
+  "directionsEmpty": "Finalized directions are kept here",
+  "@directionsEmpty": {
+    "description": "Directions page: its one line while the reader has none."
+  },
+  "directionsInProgress": "In Progress",
+  "@directionsInProgress": {
+    "description": "Directions page: the state of a direction not yet finalized."
+  },
+  "directionsFinalized": "Finalized",
+  "@directionsFinalized": {
+    "description": "Directions page: the state of a finalized direction; also the notice after finalizing."
+  },
+  "directionsFinalizedOn": "Finalized {date}",
+  "@directionsFinalizedOn": {
+    "description": "Directions tab, a finalized direction's row: when it was finalized (date is Today, Yesterday or a date).",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Nov 20"
+      }
+    }
+  },
+  "directionsUnfinished": "Round didn't finish",
+  "@directionsUnfinished": {
+    "description": "Directions tab, a direction in progress whose last round stopped short or failed; its page says why."
+  },
+  "directionsChangedSinceFinal": "Changed since finalized",
+  "@directionsChangedSinceFinal": {
+    "description": "Directions tab, a direction in progress that was finalized before and has been drawn on since."
+  },
+  "directionsCode": "ID",
+  "@directionsCode": {
+    "description": "Directions tab, a finalized direction's colophon: the name of the row with the code (dir-…) other projects use to find it."
+  },
+  "directionsCopyCode": "Copy ID",
+  "@directionsCopyCode": {
+    "description": "Tooltip and accessible name of a finalized direction's code, which a click copies."
+  },
+  "directionsButton": "Use as Reference",
+  "@directionsButton": {
+    "description": "Reader toolbar: the button that makes the article or work a reference of a new direction, or of one in progress."
+  },
+  "directionsAddTo": "Add to “{name}”",
+  "@directionsAddTo": {
+    "description": "Reader toolbar menu: adds the article or work to a direction in progress as a reference.",
     "placeholders": {
       "name": {
         "type": "String",
-        "example": "Captures"
+        "example": "Settings page"
+      }
+    }
+  },
+  "directionFinalize": "Finalize…",
+  "@directionFinalize": {
+    "description": "A direction's top band: opens the finalize panel."
+  },
+  "directionBoardEmpty": "Drawn directions appear here",
+  "@directionBoardEmpty": {
+    "description": "A direction before its first round: the one line where the board will be."
+  },
+  "directionRefs": "References",
+  "@directionRefs": {
+    "description": "A direction: accessible name of the references column."
+  },
+  "directionRemoveRef": "Remove",
+  "@directionRemoveRef": {
+    "description": "A direction's reference: removes it from the direction."
+  },
+  "directionRemoveRefNamed": "Remove “{name}”",
+  "@directionRemoveRefNamed": {
+    "description": "New Direction's card, the button in a reference's corner, as screen readers name it: removes that reference.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Tegra · One Page Love"
+      }
+    }
+  },
+  "directionComposer": "What to make",
+  "@directionComposer": {
+    "description": "A direction: accessible name of the field the reader writes to Claude Code in."
+  },
+  "directionPlaceholder": "e.g. a settings page in this style",
+  "@directionPlaceholder": {
+    "description": "New Direction's field, with one reference: the example shown while it is empty."
+  },
+  "directionSend": "Send",
+  "@directionSend": {
+    "description": "A direction's field: sends what is written."
+  },
+  "directionStop": "Stop",
+  "@directionStop": {
+    "description": "A direction: stops the round under way."
+  },
+  "directionThinking": "Thinking…",
+  "@directionThinking": {
+    "description": "A direction's status: Claude Code started and is between steps."
+  },
+  "directionReading": "Reading references…",
+  "@directionReading": {
+    "description": "A direction's status: Claude Code reads the references through Trie."
+  },
+  "directionDrawing": "Drawing directions…",
+  "@directionDrawing": {
+    "description": "A direction's status: Claude Code draws on the board, in the first round."
+  },
+  "directionRevising": "Revising…",
+  "@directionRevising": {
+    "description": "A direction's status: Claude Code changes the board in a later round."
+  },
+  "directionWriting": "Writing the description…",
+  "@directionWriting": {
+    "description": "A direction's status: Claude Code writes the finalized direction's description."
+  },
+  "directionReadingRef": "Reading {name}…",
+  "@directionReadingRef": {
+    "description": "A direction's status and its steps: Claude Code reads one of the references through Trie, by its name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Linear"
+      }
+    }
+  },
+  "directionDrawingBoard": "Drawing {name}…",
+  "@directionDrawingBoard": {
+    "description": "A direction's status and its steps, in the first round: Claude Code draws one direction on the board, by its title there.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "A · Paper magazine"
+      }
+    }
+  },
+  "directionRevisingBoard": "Revising {name}…",
+  "@directionRevisingBoard": {
+    "description": "A direction's status and its steps, in a later round: Claude Code changes one direction on the board, by its title there.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "A · Paper magazine"
+      }
+    }
+  },
+  "directionChecking": "Checking the board…",
+  "@directionChecking": {
+    "description": "A direction's status and its steps: Claude Code checks the board it drew."
+  },
+  "directionSteps": "{n, plural, one {1 step} other {# steps}}",
+  "@directionSteps": {
+    "description": "A direction's sheet, at the top of a reply: how many steps the round took, before how long it took; a click shows or hides them.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "8"
+      }
+    }
+  },
+  "directionShowBoard": "Show {name} on the board",
+  "@directionShowBoard": {
+    "description": "A direction's sheet: a direction a round drew, as the screen reader names it; a click moves the board to it.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "A · Paper magazine"
+      }
+    }
+  },
+  "directionFoldTip": "Collapse · ⌘\\",
+  "@directionFoldTip": {
+    "description": "A direction's top band: the tip of the button that folds the conversation, with its shortcut."
+  },
+  "directionUnfoldTip": "Expand · ⌘\\",
+  "@directionUnfoldTip": {
+    "description": "A direction's top band: the tip of the button that unfolds the conversation, with its shortcut."
+  },
+  "directionQueued": "Waiting for the other direction…",
+  "@directionQueued": {
+    "description": "A direction's status: another direction's round runs first."
+  },
+  "directionStopped": "Stopped. Finished directions are kept.",
+  "@directionStopped": {
+    "description": "A direction's status after the reader stopped a round."
+  },
+  "directionQuiet": "{agent} Isn't Responding",
+  "@directionQuiet": {
+    "description": "A direction: title when a round said nothing for minutes; {agent} is the AI drawing it (Claude Code or Codex).",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "directionQuietBody": "Nothing has happened for {n} minutes. Keep waiting, or stop.",
+  "@directionQuietBody": {
+    "description": "A direction: under the not-responding title.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "directionKeepWaiting": "Keep Waiting",
+  "@directionKeepWaiting": {
+    "description": "A direction: waits longer for a round that said nothing."
+  },
+  "directionGetClaude": "Get Claude Code",
+  "@directionGetClaude": {
+    "description": "A direction's setup card, neither AI on this Mac: opens Claude Code's install page in the browser."
+  },
+  "directionGetCodex": "Get Codex",
+  "@directionGetCodex": {
+    "description": "A direction's setup card, neither AI on this Mac: opens Codex's install page in the browser."
+  },
+  "directionSignedOut": "{agent} Isn't Signed In",
+  "@directionSignedOut": {
+    "description": "A direction: title when the AI drawing it (Claude Code or Codex) is signed out.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "directionSignedOutBody": "Run claude auth login in Terminal, then try again.",
+  "@directionSignedOutBody": {
+    "description": "A direction: under the signed-out title."
+  },
+  "directionCodexSignedOutBody": "Run codex login in Terminal, then try again.",
+  "@directionCodexSignedOutBody": {
+    "description": "A direction: how to sign Codex in again, under its signed-out title or on its setup row."
+  },
+  "directionOldClaudeBody": "Run claude update in Terminal, then try again.",
+  "@directionOldClaudeBody": {
+    "description": "A direction: under the out-of-date title."
+  },
+  "directionOldCodexBody": "Run codex update in Terminal, then try again.",
+  "@directionOldCodexBody": {
+    "description": "A direction's setup card: the row of a Codex too old to draw directions."
+  },
+  "directionLimited": "{agent} Is Unavailable",
+  "@directionLimited": {
+    "description": "A direction: title when the AI drawing it (Claude Code or Codex) reached its usage limit.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
+      }
+    }
+  },
+  "directionLimitedBody": "Usage for this period is used up. It's available again at {time}. This round is saved.",
+  "@directionLimitedBody": {
+    "description": "A direction: under the usage-limit title, when Claude Code said when it lifts.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "17:00"
+      }
+    }
+  },
+  "directionLimitedSoon": "Usage for this period is used up. This round is saved.",
+  "@directionLimitedSoon": {
+    "description": "A direction: under the usage-limit title, when Claude Code did not say when it lifts."
+  },
+  "directionOffline": "Can't Reach Claude",
+  "@directionOffline": {
+    "description": "A direction: title when Claude cannot be reached, as Claude Code draws the direction."
+  },
+  "directionOfflineCodex": "Can't Reach OpenAI",
+  "@directionOfflineCodex": {
+    "description": "A direction: title when OpenAI cannot be reached, as Codex draws the direction."
+  },
+  "directionOfflineBody": "Check your connection, then try again. This round is saved.",
+  "@directionOfflineBody": {
+    "description": "A direction: under the offline title."
+  },
+  "directionFailed": "This Round Didn't Finish",
+  "@directionFailed": {
+    "description": "A direction: title when a round ended for another reason."
+  },
+  "directionFailedBody": "{agent} said: {words}",
+  "@directionFailedBody": {
+    "description": "A direction: under the round-failed title, the AI's own words; {agent} is Claude Code or Codex.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Codex"
       },
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "capture": "Capture",
-  "@capture": {
-    "description": "Reader toolbar: the button that captures the page, a folder of its screens, text, pictures and fonts for one's own AI; and its accessible name. Also the feature's name."
-  },
-  "captureTip": "Capture this page",
-  "@captureTip": {
-    "description": "Reader toolbar: tooltip of the Capture button before the page is captured."
-  },
-  "captureTakingTip": "Capturing this page…",
-  "@captureTakingTip": {
-    "description": "Reader toolbar: tooltip of the Capture button while the page is being captured or waits its turn."
-  },
-  "captureReadyTip": "Captured, open to see",
-  "@captureReadyTip": {
-    "description": "Reader toolbar: tooltip of the Capture button once the page is captured; pressing it opens the capture's card."
-  },
-  "captureFailedTip": "Not captured, open to see why",
-  "@captureFailedTip": {
-    "description": "Reader toolbar: tooltip of the Capture button once capturing the page failed; pressing it opens the capture's card, which says what happened and offers Try Again."
-  },
-  "captureIsland": "Captures",
-  "@captureIsland": {
-    "description": "Accessible name of the island at the top of the window holding the pages being captured and those just captured."
-  },
-  "captureHide": "Move to Favorites",
-  "@captureHide": {
-    "description": "Capture island: the button at its right end, shown while it is pointed at, that sends the island away and what it holds into Favorites (what is being captured goes on there); its accessible name and tooltip."
-  },
-  "captureMovedOne": "Moved to Favorites",
-  "@captureMovedOne": {
-    "description": "Announced to screen readers as the capture island, holding one page, goes into the Favorites tab. Echoes the button that did it."
-  },
-  "captureMovedMany": "{count, plural, one {# page} other {# pages}} moved to Favorites",
-  "@captureMovedMany": {
-    "description": "Announced to screen readers as the capture island, holding several pages, goes into the Favorites tab.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "captureTakingAt": "Capturing · {percent}%",
-  "@captureTakingAt": {
-    "description": "Announced after captureMovedOne or captureMovedMany while a page the island held is still being captured: how far it has come.",
-    "placeholders": {
-      "percent": {
-        "type": "int",
-        "example": "37"
-      }
-    }
-  },
-  "captureTabTaking": "Capturing {name} · {percent}%",
-  "@captureTabTaking": {
-    "description": "Tooltip of the Favorites tab after the Favorites tab name and a middle dot, while a page moved there with the capture island is being captured: which page, and how far it has come, as under the tab.",
-    "placeholders": {
-      "name": {
+      "words": {
         "type": "String",
-        "example": "Tegra"
-      },
-      "percent": {
-        "type": "int",
-        "example": "37"
+        "example": "Prompt is too long"
       }
     }
   },
-  "captureTakenNote": "Captured",
-  "@captureTakenNote": {
-    "description": "Under the Favorites tab's icon for a few seconds when a page finished while the island was in Favorites. Kept short: it sits under a 32 px tab."
+  "directionBoardFailed": "The Board Didn't Open",
+  "@directionBoardFailed": {
+    "description": "A direction: title when Artideck's board could not be started."
   },
-  "captureQueued": "Waiting",
-  "@captureQueued": {
-    "description": "A capture's card and its place in Favorites: in place of how far it has come while it waits its turn. Kept short."
+  "directionBoardFailedBody": "Artideck isn't running. Trying again restarts it.",
+  "@directionBoardFailedBody": {
+    "description": "A direction: under the board-failed title."
   },
-  "captureNotTakenShort": "Not captured",
-  "@captureNotTakenShort": {
-    "description": "A capture's place in Favorites, at its foot, and the first line of the note under the Favorites tab when a page could not be taken while the island was in Favorites. Kept short."
+  "directionKeepFailed": "This Round Wasn't Saved",
+  "@directionKeepFailed": {
+    "description": "A direction: title when a round finished drawing but its version could not be kept, so it does not count as a round yet."
   },
-  "captureWaiting": "{name}, waiting",
-  "@captureWaiting": {
-    "description": "Capture island: accessible name of a page's thumbnail while it waits its turn.",
+  "directionKeepFailedBody": "Its drawing is still on the board. Trying again saves it.",
+  "@directionKeepFailedBody": {
+    "description": "A direction: under the round-not-saved title."
+  },
+  "directionBoardTaken": "{agent} draws the next round",
+  "@directionBoardTaken": {
+    "description": "A direction's board, once the reader submitted their choices on it: Trie tells the AI drawing the direction itself, so the reader need not say done in the terminal; {agent} is Claude Code or Codex.",
     "placeholders": {
-      "name": {
+      "agent": {
         "type": "String",
-        "example": "Tegra"
+        "example": "Codex"
       }
     }
   },
-  "captureTaking": "{name}, being captured",
-  "@captureTaking": {
-    "description": "Capture island: accessible name of a page's thumbnail while it is being taken.",
+  "directionSetup": "{n, plural, one {One More Step} other {# More Steps}}",
+  "@directionSetup": {
+    "description": "A direction's setup card: its title, the things left to set up.",
     "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Tegra"
-      }
-    }
-  },
-  "captureReady": "{name}, ready",
-  "@captureReady": {
-    "description": "Capture island: accessible name of a page's thumbnail once it is captured.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Tegra"
-      }
-    }
-  },
-  "captureUsed": "{name}, copied",
-  "@captureUsed": {
-    "description": "Capture island: accessible name of a page's thumbnail just after its brief was copied.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Tegra"
-      }
-    }
-  },
-  "captureNotTaken": "{name}, not captured",
-  "@captureNotTaken": {
-    "description": "Capture island: accessible name of a page's thumbnail that could not be taken.",
-    "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "Tegra"
-      }
-    }
-  },
-  "captureScreens": "{count, plural, one {# screen} other {# screens}}",
-  "@captureScreens": {
-    "description": "Capture card: how many screens of the page were taken, in the line under the site's name.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "12"
-      }
-    }
-  },
-  "captureImages": "{count, plural, one {# image} other {# images}}",
-  "@captureImages": {
-    "description": "Capture card: how many of the page's pictures were saved, in the line under the site's name.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "34"
-      }
-    }
-  },
-  "captureFonts": "{count, plural, one {# font} other {# fonts}}",
-  "@captureFonts": {
-    "description": "Capture card: how many of the page's font files were saved, in the line under the site's name.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "captureFilms": "{count, plural, one {# film} other {# films}}",
-  "@captureFilms": {
-    "description": "Capture card: how many films (a work's recording, an article's videos) a content pack saved, for screen readers.",
-    "placeholders": {
-      "count": {
+      "n": {
         "type": "int",
         "example": "1"
       }
     }
   },
-  "captureTextOnly": "Text",
-  "@captureTextOnly": {
-    "description": "What a capture of an article with no pictures or films holds, said in place of its counts."
+  "directionArtideck": "Artideck",
+  "@directionArtideck": {
+    "description": "A direction's setup card: the row of the board engine."
   },
-  "captureCopyTip": "Copy a brief for AI with the materials' location",
-  "@captureCopyTip": {
-    "description": "Capture card: tooltip of the Copy button, which copies captureBrief: a short brief naming the page and the pack folder."
+  "directionNotInstalled": "Not installed",
+  "@directionNotInstalled": {
+    "description": "A direction's setup card: a tool that is not installed."
   },
-  "captureBrief": "Task: Rebuild the page below from its materials: its layout, type, colour and copy.\n\nPage: {name}\nSource: {url}\nMaterials: `{dir}`\n\nRead README.md in the materials folder first. It says what the materials hold, how to use them and what they leave out.",
-  "@captureBrief": {
-    "description": "Capture card: what Copy puts on the clipboard, to paste into the reader's own AI (Claude Code, Codex). The task comes first, bounded by the materials; page, source and materials line up; what the folder holds, how to use it and what it lacks are left to its README.",
+  "directionInstall": "Install",
+  "@directionInstall": {
+    "description": "A direction's setup card: installs the board engine."
+  },
+  "directionInstalling": "Installing…",
+  "@directionInstalling": {
+    "description": "A direction's setup card: the board engine being installed."
+  },
+  "directionPreparing": "Preparing… {percent}%",
+  "@directionPreparing": {
+    "description": "A direction's setup card: what the board engine runs on being downloaded.",
     "placeholders": {
-      "name": {
-        "type": "String",
-        "example": "What is a researcher’s worth?"
-      },
-      "url": {
-        "type": "String",
-        "example": "https://uxdesign.cc/what-is-a-researchers-worth-ea14c95c6d12"
-      },
-      "dir": {
-        "type": "String",
-        "example": "/Users/me/Library/Application Support/Trie/packs/what-is-a-researchers-worth"
+      "percent": {
+        "type": "int",
+        "example": "42"
       }
     }
   },
-  "captureBriefWork": "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\nRead README.md in the materials folder first. It says what the materials hold, how to use them and what they leave out.",
-  "@captureBriefWork": {
-    "description": "Capture card: what Copy puts on the clipboard for a design work captured as its own pictures and facts (not a live site). Same shape as captureBrief; the first label names the work.",
+  "directionUpdate": "Update",
+  "@directionUpdate": {
+    "description": "A direction's setup card: updates the board engine."
+  },
+  "directionOldArtideckBody": "Version {v} is too old for new directions.",
+  "@directionOldArtideckBody": {
+    "description": "A direction: under the Artideck out-of-date title.",
     "placeholders": {
-      "name": {
+      "v": {
         "type": "String",
-        "example": "Lumen Studio rebrand"
-      },
-      "url": {
-        "type": "String",
-        "example": "https://www.rebrand.gallery/post/lumen-studio"
-      },
-      "dir": {
-        "type": "String",
-        "example": "/Users/me/Library/Application Support/Trie/packs/lumen-studio-rebrand"
+        "example": "1.51.2"
       }
     }
   },
-  "captureBriefArticle": "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMaterials: `{dir}`\n\nRead README.md in the materials folder first. It says what the materials hold, how to use them and what they leave out.",
-  "@captureBriefArticle": {
-    "description": "Capture card: what Copy puts on the clipboard for an article captured as its own text and pictures. Same shape as captureBrief; the first label names the article.",
+  "directionSetupFailed": "Artideck Wasn't Installed",
+  "@directionSetupFailed": {
+    "description": "A direction: title when installing the board engine failed."
+  },
+  "directionSetupFailedBody": "Check your connection, then try again.",
+  "@directionSetupFailedBody": {
+    "description": "A direction: under the install-failed title."
+  },
+  "directionCut": "Stopped at {time}",
+  "@directionCut": {
+    "description": "A direction's note on its sheet, when Trie quit in the middle of a round: its title, when the round stopped (the top band says it did not finish).",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "17:02"
+      }
+    }
+  },
+  "directionCutBody": "Continue, or go back a round.",
+  "@directionCutBody": {
+    "description": "A direction's note on its sheet: under the cut-short title, the choice its two buttons give."
+  },
+  "directionContinue": "Continue",
+  "@directionContinue": {
+    "description": "A direction: goes on with a round cut short."
+  },
+  "directionGoBack": "Go Back a Round",
+  "@directionGoBack": {
+    "description": "A direction: shows the round before on the board."
+  },
+  "directionFinalizeTitle": "Finalize This Direction",
+  "@directionFinalizeTitle": {
+    "description": "A direction's finalize panel: its title."
+  },
+  "directionName": "Name",
+  "@directionName": {
+    "description": "A direction's finalize panel: the name field."
+  },
+  "directionFinalizeAction": "Finalize",
+  "@directionFinalizeAction": {
+    "description": "A direction's finalize panel: finalizes it."
+  },
+  "directionRunning": "A direction is being drawn",
+  "@directionRunning": {
+    "description": "Sidebar: accessible name of the mark beside Directions while a round runs."
+  },
+  "directionAddedTo": "Added to “{name}”",
+  "@directionAddedTo": {
+    "description": "Notice: the article or work was added to a direction as a reference, told with the next words.",
     "placeholders": {
       "name": {
         "type": "String",
-        "example": "Coming of Age in Graffiti’s Zine Era"
+        "example": "Settings page"
+      }
+    }
+  },
+  "directionPlaceholderMany": "e.g. a settings page in the style of these",
+  "@directionPlaceholderMany": {
+    "description": "New Direction's field, with several references: the example shown while it is empty."
+  },
+  "directionPlaceholderNone": "e.g. a dark, quiet settings page",
+  "@directionPlaceholderNone": {
+    "description": "New Direction's field, with no reference: the example shown while it is empty."
+  },
+  "directionRevisePlaceholder": "e.g. make the navigation tighter",
+  "@directionRevisePlaceholder": {
+    "description": "A direction's field once a round is drawn: the example shown while it is empty."
+  },
+  "directionNewTitle": "New Direction",
+  "@directionNewTitle": {
+    "description": "Title of the dialog that starts a direction: its references and what to make."
+  },
+  "directionRename": "Rename “{name}”",
+  "@directionRename": {
+    "description": "A direction's top band: accessible name of its name, which renames it in place.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "深夜仪器"
+      }
+    }
+  },
+  "directionOpenRef": "Open “{name}”",
+  "@directionOpenRef": {
+    "description": "A direction's references: accessible name of a reference's picture, which opens it.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Antimetal"
+      }
+    }
+  },
+  "directionClaude": "Claude Code",
+  "@directionClaude": {
+    "description": "The AI Claude Code, by its name: a row of a direction's setup card, the AI switch and its menu."
+  },
+  "directionCodex": "Codex",
+  "@directionCodex": {
+    "description": "The AI Codex, by its name: a row of a direction's setup card, the AI switch and its menu."
+  },
+  "directionAgents": "Claude Code or Codex",
+  "@directionAgents": {
+    "description": "A direction's setup card: the one row when neither AI that draws directions is on this Mac."
+  },
+  "directionAgentSwitch": "AI for this round: {agent}, {model}, {effort} effort",
+  "@directionAgentSwitch": {
+    "description": "The AI switch at the foot of a direction's composer and of New Direction: its name for screen readers, with all it shows: the AI the round goes to (Claude Code or Codex), its model and its reasoning effort.",
+    "placeholders": {
+      "agent": {
+        "type": "String",
+        "example": "Claude Code"
       },
-      "url": {
+      "model": {
         "type": "String",
-        "example": "https://letterformarchive.org/news/coming-of-age-in-graffitis-zine-era/"
+        "example": "Opus 5.5"
       },
-      "dir": {
+      "effort": {
         "type": "String",
-        "example": "/Users/me/Library/Application Support/Trie/packs/coming-of-age-in-graffitis-zine-era"
+        "example": "High"
       }
     }
   },
-  "captureReveal": "Show in Finder",
-  "@captureReveal": {
-    "description": "Capture card: button that shows the pack's folder in Finder."
+  "directionAgentMenu": "This Round",
+  "@directionAgentMenu": {
+    "description": "The AI switch's menu: its name for screen readers. It chooses the AI, the model and the reasoning effort the next round draws with."
   },
-  "captureDidNotLoad": "The page did not load. Check the network and try again.",
-  "@captureDidNotLoad": {
-    "description": "Capture card: what happened when the page could not be loaded."
+  "directionAgentGroup": "AI",
+  "@directionAgentGroup": {
+    "description": "The AI switch's menu: what screen readers call its row of the two AIs, Claude Code and Codex."
   },
-  "captureRefused": "The site would not show this page to the app. Try again in a while.",
-  "@captureRefused": {
-    "description": "Capture card: what happened when the site answered with a bot check or an error page."
+  "directionDefaultModel": "Default Model",
+  "@directionDefaultModel": {
+    "description": "The AI switch and its menu: the model Codex draws with when it does not list its models, its own default."
   },
-  "captureFailed": "This page could not be captured. Try again in a while.",
-  "@captureFailed": {
-    "description": "Capture card: what happened when taking the page failed for another reason."
+  "directionEffort": "Effort",
+  "@directionEffort": {
+    "description": "The AI switch's menu: the heading over the row of reasoning efforts, how hard the AI thinks, and that row's name for screen readers."
   },
-  "captureDone": "{name} is captured",
-  "@captureDone": {
-    "description": "Announced to screen readers when a page has been taken.",
+  "directionEffortLow": "Low",
+  "@directionEffortLow": {
+    "description": "A reasoning effort, on the AI switch and in its menu: the least."
+  },
+  "directionEffortMedium": "Medium",
+  "@directionEffortMedium": {
+    "description": "A reasoning effort, on the AI switch and in its menu: the second of five."
+  },
+  "directionEffortHigh": "High",
+  "@directionEffortHigh": {
+    "description": "A reasoning effort, on the AI switch and in its menu: the third of five, the one a round draws with until another is chosen."
+  },
+  "directionEffortXHigh": "Extra High",
+  "@directionEffortXHigh": {
+    "description": "A reasoning effort, on the AI switch and in its menu: the fourth of five."
+  },
+  "directionEffortMax": "Max",
+  "@directionEffortMax": {
+    "description": "A reasoning effort, on the AI switch and in its menu: the most."
+  },
+  "directionNoAgentBody": "New directions are drawn by Claude Code or Codex on this Mac. Install either one, then try again.",
+  "@directionNoAgentBody": {
+    "description": "A direction's setup card: under the row of neither AI on this Mac. In Chinese a no-break space keeps Claude Code on one line."
+  },
+  "directionFold": "Collapse",
+  "@directionFold": {
+    "description": "A direction's sheet: folds it to its spine, giving the board the room."
+  },
+  "directionUnfold": "Expand",
+  "@directionUnfold": {
+    "description": "A direction's folded sheet: opens it again."
+  },
+  "directionNoteBoard": "Comments and choices on the board",
+  "@directionNoteBoard": {
+    "description": "A round's note on the sheet, when the board's comments and choices asked for the round."
+  },
+  "directionNoteFinal": "Finalized as “{name}”",
+  "@directionNoteFinal": {
+    "description": "A round's note on the sheet, when finalizing asked for the round.",
     "placeholders": {
       "name": {
         "type": "String",
-        "example": "Tegra"
+        "example": "Night Instrument"
       }
     }
   },
-  "captureDidFail": "{name} could not be captured",
-  "@captureDidFail": {
-    "description": "Announced to screen readers when taking a page failed.",
+  "directionNoteCarry": "Carried on with the round left unfinished",
+  "@directionNoteCarry": {
+    "description": "A round's note on the sheet, when it went on with a round Trie quit in the middle of."
+  },
+  "directionRounds": "Rounds",
+  "@directionRounds": {
+    "description": "A direction's sheet: accessible name of the scale of its rounds."
+  },
+  "directionTook": "Took {time}",
+  "@directionTook": {
+    "description": "A direction's sheet, on a reply's last line after when it was drawn: how long the round took, as a stopwatch reads it.",
     "placeholders": {
-      "name": {
+      "time": {
         "type": "String",
-        "example": "Tegra"
+        "example": "1:49"
       }
     }
+  },
+  "directionRecommended": "Recommended",
+  "@directionRecommended": {
+    "description": "A direction's sheet: at the end of a board's row, among those a round drew, the one Claude Code recommends."
+  },
+  "directionShowVersion": "Show on Board",
+  "@directionShowVersion": {
+    "description": "A direction's sheet, at the end of a reply's last line while the reply is pointed at or reached by the keys: shows that version on the board."
+  },
+  "directionShowVersionAt": "Show on Board, {when}",
+  "@directionShowVersionAt": {
+    "description": "A direction's sheet: accessible name of the button that shows a version on the board, and of the folded sheet's tick for it; when is how long ago the version was drawn.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "48m ago"
+      }
+    }
+  },
+  "directionShowingVersion": "Showing the version from {when}",
+  "@directionShowingVersion": {
+    "description": "Notice: the board shows an earlier version, chosen from the sheet; when is how long ago it was drawn. It offers Undo.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "48m ago"
+      }
+    }
+  },
+  "directionShowingLatest": "Showing the latest version",
+  "@directionShowingLatest": {
+    "description": "Notice: the board shows the latest version again, chosen from the sheet. It offers Undo."
   }
 }

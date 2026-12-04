@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -25,7 +26,11 @@ import (
 // from one goroutine at a time.
 type Decoder struct {
 	o        *objects
-	w, h     int // the frames' size
+	cleanup  runtime.Cleanup // releases o for a decoder dropped unclosed; Close stops it
+	w, h     int             // the frames' size as the reader gives them, as stored
+	orient   turn            // how they are turned to show, which the reader does not do
+	up       bool            // Next turns them so (OpenUpright), into upImg
+	upImg    *image.RGBA
 	length   time.Duration
 	img      *image.RGBA
 	aheadAt  time.Duration // when o.ahead shows
@@ -84,11 +89,25 @@ func Open(path string, boxW, boxH int) (*Decoder, error) {
 	}
 	var d *Decoder
 	var err error
-	pooled(func() { d, err = open(path, boxW, boxH) })
+	pooled(func() { d, err = open(path, boxW, boxH, false) })
 	return d, err
 }
 
-func open(path string, boxW, boxH int) (*Decoder, error) {
+// OpenUpright opens the video file at path as a film plays: its frames
+// turned as its track's matrix says (a phone's film held upright is stored
+// on its side), scaled down to cover boxW×boxH as they show (0 for their
+// own size), Size their size so turned.
+func OpenUpright(path string, boxW, boxH int) (*Decoder, error) {
+	if err := load(); err != nil {
+		return nil, err
+	}
+	var d *Decoder
+	var err error
+	pooled(func() { d, err = open(path, boxW, boxH, true) })
+	return d, err
+}
+
+func open(path string, boxW, boxH int, up bool) (*Decoder, error) {
 	url := objc.ID(class("NSURL")).Send(sel("fileURLWithPath:"), nsString(path))
 	asset := objc.ID(class("AVURLAsset")).Send(sel("URLAssetWithURL:options:"), url, objc.ID(0))
 	if asset == 0 {
@@ -105,15 +124,25 @@ func open(path string, boxW, boxH int) (*Decoder, error) {
 	}
 	// CMVideoDimensions, two int32s, comes back in one register.
 	dims := videoDimensions(uintptr(descs.Send(sel("objectAtIndex:"), uint(0))))
-	w, h := fit(int(int32(dims)), int(int32(dims>>32)), boxW, boxH)
+	m := objc.Send[affine](track, sel("preferredTransform"))
+	orient := turn{int(math.Round(m.A)), int(math.Round(m.B)), int(math.Round(m.C)), int(math.Round(m.D))}
+	up = up && orient.turns()
+	w, h := int(int32(dims)), int(int32(dims>>32))
+	if up {
+		// The box is as the frames show: they cover it turned, and the reader gives them as stored.
+		tw, th := orient.size(w, h)
+		w, h = orient.size(fit(tw, th, boxW, boxH))
+	} else {
+		w, h = fit(w, h, boxW, boxH)
+	}
 	if w <= 0 || h <= 0 {
 		return nil, errors.New("video: the video has no size")
 	}
 	length := objc.Send[cmTime](asset, sel("duration"))
 	asset.Send(selRetain)
 	track.Send(selRetain)
-	d := &Decoder{o: &objects{asset: uintptr(asset), track: uintptr(track)}, w: w, h: h, length: length.duration()}
-	runtime.AddCleanup(d, (*objects).release, d.o)
+	d := &Decoder{o: &objects{asset: uintptr(asset), track: uintptr(track)}, w: w, h: h, length: length.duration(), orient: orient, up: up}
+	d.cleanup = runtime.AddCleanup(d, (*objects).release, d.o)
 	if err := d.start(); err != nil {
 		d.Close()
 		return nil, err
@@ -215,7 +244,33 @@ func (d *Decoder) next() (ui.VideoFrame, error) {
 	}
 	d.draw(sampleImage(s))
 	d.shown.Store(int64(at))
+	if d.up {
+		return ui.VideoFrame{Image: d.turned(), Duration: d.last}, nil
+	}
 	return ui.VideoFrame{Image: d.img, Duration: d.last}, nil
+}
+
+// turned is the frame drawn last turned to show, drawn into the decoder's upright picture.
+// ponytail: turned in Go, a pixel at a time, on the player's goroutine; vImage's rotation if turned films play large.
+func (d *Decoder) turned() *image.RGBA {
+	t, src := d.orient, d.img
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	ow, oh := t.size(w, h)
+	if d.upImg == nil || d.upImg.Rect.Dx() != ow || d.upImg.Rect.Dy() != oh {
+		d.upImg = image.NewRGBA(image.Rect(0, 0, ow, oh))
+	}
+	out := d.upImg
+	// Where the corner furthest up and left lands, as turn.upright moves it back into the picture.
+	ox, oy := min(0, t.a*(w-1))+min(0, t.c*(h-1)), min(0, t.b*(w-1))+min(0, t.d*(h-1))
+	for y := range h {
+		row := src.Pix[y*src.Stride : y*src.Stride+4*w]
+		for x := range w {
+			at := out.PixOffset(t.a*x+t.c*y-ox, t.b*x+t.d*y-oy)
+			p, q := out.Pix[at:at+4:at+4], row[4*x:4*x+4:4*x+4]
+			p[0], p[1], p[2], p[3] = q[0], q[1], q[2], q[3]
+		}
+	}
+	return out
 }
 
 // draw copies a decoded BGRA picture into the decoder's RGBA one.
@@ -256,12 +311,26 @@ func (d *Decoder) Close() error {
 		return nil
 	}
 	d.released = true
+	// The cleanup stops first: d, unused once its objects are loaded, may be dropped during their release, and its
+	// cleanup would then cancel and release the same reader at once, from another thread.
+	d.cleanup.Stop()
 	d.o.release()
 	return nil
 }
 
-// Size is the frames' size in pixels.
-func (d *Decoder) Size() (w, h int) { return d.w, d.h }
+// Size is the frames' size in pixels, as Next gives them.
+func (d *Decoder) Size() (w, h int) {
+	if d.up {
+		return d.orient.size(d.w, d.h)
+	}
+	return d.w, d.h
+}
+
+// orientation is how the frames are turned to show, as the track's preferred transform says.
+func (d *Decoder) orientation() turn { return d.orient }
+
+// Length is the video's length.
+func (d *Decoder) Length() time.Duration { return d.length }
 
 // Progress is how far through the video the frame Next returned last
 // begins, from 0 to 1, as the frames decoded ahead of the one showing are
@@ -290,6 +359,9 @@ func (t cmTime) duration() time.Duration {
 
 // sampleTiming is CMSampleTimingInfo.
 type sampleTiming struct{ Duration, PTS, DTS cmTime }
+
+// affine is CoreGraphics' CGAffineTransform.
+type affine struct{ A, B, C, D, Tx, Ty float64 }
 
 var (
 	loadOnce sync.Once

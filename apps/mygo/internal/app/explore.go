@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"image"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -43,6 +44,9 @@ const (
 	loaderWait, loaderStay = 400 * time.Millisecond, 600 * time.Millisecond // the loading plane
 )
 
+// The design room's doors under its picks, and the first screen's foot under the doors.
+const exUnder, exSill = 16, 24
+
 const (
 	design  = 0
 	writing = 1
@@ -57,7 +61,9 @@ type exWork struct {
 	publishedAt *string
 }
 
-func (w exWork) key() string { return w.entry.ID + "#" + strconv.Itoa(w.index) }
+// key is the work on the page: its gallery and its address, never its place in the gallery's list, so that a
+// control keyed by it stays this work's as the list is read again (a gallery lists an address once).
+func (w exWork) key() string { return w.entry.ID + "|" + w.url }
 
 func (w exWork) post() explore.Post {
 	p := explore.Post{Title: w.title, URL: w.url, PublishedAt: w.publishedAt}
@@ -87,6 +93,9 @@ type exPic struct {
 	// held: a place that shows it wherever it is asked for it (workPic), so it
 	// keeps its turn when a card of it is scrolled away (nearPic).
 	held bool
+	// The list (exploreState.lists) it was last asked for under: one that could not be had is asked for again under
+	// the next, the service answering as its own retry has it.
+	list int
 }
 
 // roomMove is the rooms on their spring, from where they were toward room
@@ -119,13 +128,14 @@ type swipeMove struct {
 // exploreState is what Explore keeps while the app runs: its cached list
 // and kept place, and its page's state.
 type exploreState struct {
-	entries []explore.Entry
-	loaded  bool // a list came at least once
-	loading bool
-	failed  string
-	req     int
-	askedAt time.Time
-	shownAt time.Time // the loader, since it showed
+	entries  []explore.Entry
+	loaded   bool // a list came at least once
+	loading  bool
+	failed   string
+	req      int
+	askedAt  time.Time
+	listedAt time.Time // when the list was last asked for (relistExplore)
+	shownAt  time.Time // the loader, since it showed
 	// The page's first arrival: the front pages come into focus, the far
 	// room last.
 	enter   bool
@@ -148,18 +158,25 @@ type exploreState struct {
 	x      float32 // where the track is (the frame before)
 
 	lead     int
-	leadRun  uint64
 	leadLeft time.Duration // the lead's work: how long it has held
 	leadAt   time.Time
 	turns    map[string]*pickTurns // a gallery's picks turning while pointed at
+	// leaving: Explore is being built as the page left, or unseen: it takes no pointer, and shows what it showed
+	// (hovers, turning).
+	leaving bool
 
 	pics     map[string]*exPic
+	lists    int               // the lists derived so far, which a picture is asked for under (exPic.list)
+	grounds  map[string]string // a writer's ground of each kind, by its picture: the one size it is kept at (ground)
+	keys     map[string]string // addresses as web.URLKey has them, and sites by host and path (keyOf, siteOf)
+	sitesOf  map[string]string
 	auras    map[auraKey]*ui.Bitmap
 	px       float32              // the screen's pixels a DIP, as the last frame drew the rooms
 	loads    chan struct{}        // work pictures come a few at a time
 	away     sync.Map             // work pictures waiting their turn whose card was scrolled away (nearPic)
 	busy     map[string]time.Time // the sources being subscribed or let go, and since when
 	fresh2   map[string]bool      // a pill just pressed: no 取消订阅 hint until the pointer leaves
+	tookAs   map[string]string    // the source a pill here subscribed, by the feed it subscribed at (subscribedSource)
 	live     string
 	focus    string // "card:<id>", "who:<id>", "post:<url>", "door"
 	opener   string // what opened the author's page last opened from here: the focus going back by the keys
@@ -168,6 +185,10 @@ type exploreState struct {
 		at         time.Time
 		done       map[string]bool
 	}
+	// Where a post was last opened here (reach): the kind of place (the lead, a story, a cover...), whose it is and
+	// the post's address. Back by the keys, the focus goes to the link of the post there, wherever it now stands,
+	// where the page shows the post more than once.
+	openedBy struct{ place, entry, url string }
 	// Where the faces on the pills were, the frame before, for the faces
 	// flying back to them.
 	faces map[string]ui.Rect
@@ -177,12 +198,11 @@ type exploreState struct {
 	kindOf     map[string][]string  // and what each work is shelved under, by its address
 	walls      map[string]*kindWall // the kinds' pages
 	pills      map[string]*pillState
-	hoverPost  string    // the post under the pointer
-	leadHeld   bool      // the lead is pointed at, in focus or out at the edge
-	leadWords  float32   // how tall the lead's words were, for their band
-	leadSeen   bool      // the lead showed in the frame before
-	leadPrev   int       // the work the one on show covers as it fades in
-	leadPrevAt time.Time // since when
+	hoverPost  string  // the post under the pointer
+	leadHeld   bool    // the lead is pointed at, in focus or out at the edge
+	leadWords  float32 // how tall the lead's words were, for their band
+	leadSeen   bool    // the lead showed in the frame before
+	leadLayers []layer // the lead's works on show, the one on show on top of those it is covering (covered)
 
 	ask     *roomAsk   // a crossing a swipe asked for, made in the next build
 	jump    bool       // the rooms change at once in the next build
@@ -191,6 +211,7 @@ type exploreState struct {
 	peekHot bool       // the pointer is on the way across
 	focusIn [2]bool    // the focus is inside a room
 	roomEnd [2]float32 // where each room's content ends, in the page
+	lit     [2]float32 // how bright each room showed, the frame before: where a crossing takes it from
 }
 
 func newExploreState() *exploreState {
@@ -218,6 +239,7 @@ func (a *App) loadExplore() {
 	}
 	ex.req++
 	req := ex.req
+	ex.listedAt = time.Now()
 	if !ex.loaded {
 		ex.loading, ex.failed = true, ""
 	}
@@ -263,6 +285,18 @@ func (a *App) loadExplore() {
 	})
 }
 
+// exploreRelist is how long a list of Explore stands before a page that shows it asks for it again: what was read
+// behind it since, the snapshot's next pull and the feeds gone stale come with the next list (explore.List), and
+// the app stays open for days.
+const exploreRelist = time.Hour
+
+// relistExplore asks for Explore's list again, for a page that shows it, once the last was asked for exploreRelist ago.
+func (a *App) relistExplore() {
+	if ex := a.ex; ex.loaded && a.opt.Explore != nil && time.Since(ex.listedAt) > exploreRelist {
+		a.loadExplore()
+	}
+}
+
 // exTime is Date.parse(value) || 0.
 func exTime(v *string) float64 {
 	if v == nil || *v == "" {
@@ -296,6 +330,11 @@ func (ex *exploreState) derive() {
 		e := &ex.entries[i]
 		switch e.Kind {
 		case "site":
+			// A design site the service has found has no first screen, and no small capture to stand on, is left out
+			// as the stream is built again, whatever the list says; a gallery stands on its works.
+			if t := ex.pics["thumb:"+e.ID]; len(e.Works) == 0 && failed(ex.pics[shotKey(e)]) && (t == nil || t.bmp == nil) {
+				continue
+			}
 			ex.sites = append(ex.sites, e)
 		case "blog":
 			ex.writers = append(ex.writers, e)
@@ -366,15 +405,17 @@ func (ex *exploreState) derive() {
 			spread = append(spread, q[round])
 		}
 	}
-	// 首页 opens on the newest gallery work (exampleOf); the lead starts on the next, and that work stands
-	// first among the frames instead.
-	if home := exampleOf(ex.entries); home != nil && len(spread) > 1 {
-		if i := slices.IndexFunc(spread, func(w exWork) bool { return w.entry == home.entry && w.index == home.index }); i >= 0 && i < 5 {
-			w := spread[i]
-			spread = slices.Insert(slices.Delete(spread, i, i+1), min(5, len(spread)-1), w)
+	// 首页 opens on the newest gallery work (exampleOf): however few the works, the lead leaves it out, taking up to
+	// five of the rest, and it stands first among the frames instead.
+	var first []exWork
+	if home := exampleOf(ex.entries); home != nil {
+		if i := slices.IndexFunc(spread, func(w exWork) bool { return w.entry == home.entry && w.index == home.index }); i >= 0 {
+			first = []exWork{spread[i]}
+			spread = slices.Delete(spread, i, i+1)
 		}
 	}
-	ex.leads, ex.frames = spread[:min(5, len(spread))], spread[min(5, len(spread)):min(13, len(spread))]
+	n := min(5, len(spread))
+	ex.leads, ex.frames = spread[:n], append(first, spread[n:min(n+8-len(first), len(spread))]...)
 	onFront := map[string]bool{}
 	for _, w := range append(slices.Clone(ex.leads), ex.frames...) {
 		onFront[w.key()] = true
@@ -427,6 +468,28 @@ func (ex *exploreState) derive() {
 		}
 	}
 	ex.lead = min(ex.lead, max(0, len(ex.leads)-1))
+	ex.lists++
+	ex.forget()
+}
+
+// forget lets go of what the list no longer refers to: the pictures of works, sites and writers it does not show
+// (their grounds with them), and the turns of galleries gone; a gallery still there lets go of the pictures its
+// turns held, which its card takes again from those kept as it is next built (turning).
+func (ex *exploreState) forget() {
+	keep := map[string]bool{}
+	for i := range ex.entries {
+		e := &ex.entries[i]
+		keep["icon:"+e.ID], keep["thumb:"+e.ID], keep[shotKey(e)] = true, true, true
+	}
+	for _, w := range ex.works {
+		keep[workKey(w)] = true
+	}
+	maps.DeleteFunc(ex.pics, func(k string, _ *exPic) bool { return !keep[k] && !keep[groundOf(k)] })
+	maps.DeleteFunc(ex.grounds, func(_, k string) bool { return ex.pics[k] == nil })
+	maps.DeleteFunc(ex.turns, func(id string, _ *pickTurns) bool { return len(ex.picks[id]) == 0 })
+	for _, t := range ex.turns {
+		t.pics = nil
+	}
 }
 
 func cmpDesc(x, y float64) int {
@@ -540,21 +603,33 @@ func decodeData(data string) image.Image {
 // setting up each connection takes longer than the picture; one whose card
 // was scrolled away before its turn (nearPic) gives its place to the next
 // and is asked for again once the card comes near. top keeps only the top
-// of a tall one (topOf), for a picture every box holds by its top.
+// of a tall one (topOf), for a picture every box holds by its top. One that
+// could not be had is asked for again under the next list, the service
+// answering as its own retry has it; it shows as none until then.
 func (a *App) picture(key string, queued, top bool, load func() string) *exPic {
 	ex := a.ex
-	if p := ex.pics[key]; p != nil || a.warming {
+	p := ex.pics[key]
+	if p != nil && !(failed(p) && p.list != ex.lists) || a.warming {
 		return p
 	}
-	p := &exPic{}
-	ex.pics[key] = p
+	if p == nil {
+		p = &exPic{}
+		ex.pics[key] = p
+	}
+	p.list = ex.lists
+	list, asked := ex.lists, a.page
 	a.do(func() func() {
 		if queued && !a.opt.Sync {
 			ex.loads <- struct{}{}
 			defer func() { <-ex.loads }()
-			if _, gone := ex.away.LoadAndDelete(key); gone {
+			if !a.wanted(key, p, asked) {
+				// Given up, it is asked for again once a page wants it: one that could not be had stays so till then.
 				return func() {
-					if ex.pics[key] == p {
+					switch {
+					case ex.pics[key] != p:
+					case p.done:
+						p.list = -1
+					default:
 						delete(ex.pics, key)
 					}
 				}
@@ -568,24 +643,43 @@ func (a *App) picture(key string, queued, top bool, load func() string) *exPic {
 			}
 			got = picOf(img, true)
 		}
+		got.list = list
 		return func() { *p = *got }
 	})
 	return p
 }
 
-// workKey is the key of a work's picture: its address, so that a gallery
-// read again, its works in new places, never shows one work's picture on
-// another.
-func workKey(w exWork) string {
-	if w.index < len(w.entry.Works) && w.entry.Works[w.index].Image != "" {
-		return "work:" + w.entry.Works[w.index].Image
+// wanted tells whether p, a picture whose turn has come, is still wanted: its
+// card not scrolled away (nearPic), the list still holding it (forget), and
+// the page that asked for it, asked, still the one on. Those are read on the
+// window's thread, where they change.
+func (a *App) wanted(key string, p *exPic, asked page) bool {
+	if _, gone := a.ex.away.LoadAndDelete(key); gone {
+		return false
 	}
-	return "work:" + w.key()
+	on := make(chan bool, 1)
+	a.post(func() { on <- a.page == asked && a.ex.pics[key] == p })
+	return <-on
 }
 
-// workPic is a work's picture for a place that shows it wherever it is (a
-// door, a wall, the lead): held, it keeps its turn while a card of the same
-// work is scrolled away.
+// workKey is the key of a work's picture (workPicKey).
+func workKey(w exWork) string {
+	src := ""
+	if w.index < len(w.entry.Works) {
+		src = w.entry.Works[w.index].Image
+	}
+	return workPicKey(w.entry.ID, w.url, src)
+}
+
+// workPicKey is the key of the picture of gallery id's work at url, listed with the picture at src: the work and the
+// picture it stands on first, so that a gallery read again, its works in new places, never shows one work's picture on
+// another, and two works listed with the same picture each stand on their own others when it cannot be had
+// (explore.WorkPicture), which the service keeps once, by its address.
+func workPicKey(id, url, src string) string { return "work:" + id + "|" + url + "|" + src }
+
+// workPic is a work's picture for a place that shows it wherever it is (the
+// lead, a gallery card's picks): held, it keeps its turn while a card of the
+// same work is scrolled away.
 func (a *App) workPic(w exWork) *exPic {
 	p := a.loadWork(w)
 	if p != nil {
@@ -595,9 +689,9 @@ func (a *App) workPic(w exWork) *exPic {
 	return p
 }
 
-// loadWork asks for a work's picture, by its address (workKey).
+// loadWork asks for a work's picture (workKey).
 func (a *App) loadWork(w exWork) *exPic {
-	svc, src := a.opt.Explore, ""
+	svc, id, url, src := a.opt.Explore, w.entry.ID, w.url, ""
 	if w.index < len(w.entry.Works) {
 		src = w.entry.Works[w.index].Image
 	}
@@ -607,7 +701,7 @@ func (a *App) loadWork(w exWork) *exPic {
 		if src == "" {
 			return ""
 		}
-		return svc.Picture(bg, src)
+		return svc.WorkPicture(bg, id, url, src)
 	})
 }
 
@@ -627,40 +721,63 @@ func (a *App) nearPic(b ui.Element, w exWork) *exPic {
 	return p
 }
 
+// shotPost is the post a writer stands on as the page lists them, their
+// latest; "" for a site, which stands on its first screen.
+func shotPost(e *explore.Entry) string {
+	if e.Kind == "blog" && len(e.Posts) > 0 {
+		return e.Posts[0].URL
+	}
+	return ""
+}
+
 // shotKey is the key of what stands behind an entry: a writer stands on
 // their latest post, so a newer post brings its own picture.
 func shotKey(e *explore.Entry) string {
-	if e.Kind == "blog" && len(e.Posts) > 0 {
-		return "shot:" + e.ID + "|" + e.Posts[0].URL
+	if post := shotPost(e); post != "" {
+		return "shot:" + e.ID + "|" + post
 	}
 	return "shot:" + e.ID
 }
 
 // fullShot is the site at full size (loadExploreShot): a design site's large
-// capture, a writer's latest post's picture.
+// capture, a writer's latest post's picture, of the post the page lists.
 func (a *App) fullShot(e *explore.Entry) *exPic {
-	svc, id := a.opt.Explore, e.ID
+	svc, id, post := a.opt.Explore, e.ID, shotPost(e)
 	return a.picture(shotKey(e), false, false, func() string {
-		data, _ := svc.Shot(bg, id)
+		data, _ := svc.PostShot(bg, id, post)
 		return data
 	})
 }
 
 // ground is a writer's latest picture sunk into a box w×h (bakeGround), baked
 // off the window's thread for its size, in steps of 16 so that a window
-// being resized does not bake one at every step; nil until it is.
+// being resized does not bake one at every step; nil until it is. Each kind
+// of a writer's ground is kept at one size: baked for the next, it lets go
+// of the last. One that could not be baked is baked again under the next
+// list, as a picture is asked for again (picture).
 func (a *App) ground(e *explore.Entry, kind groundKind, w, h float32) *exPic {
-	ex, svc, id := a.ex, a.opt.Explore, e.ID
+	ex, svc, id, post := a.ex, a.opt.Explore, e.ID, shotPost(e)
 	w, h = float32(math.Ceil(float64(w)/16)*16), float32(math.Ceil(float64(h)/16)*16)
-	key := "ground:" + strconv.Itoa(int(kind)) + ":" + shotKey(e) + ":" + strconv.Itoa(int(w)) + "x" + strconv.Itoa(int(h))
-	if p := ex.pics[key]; p != nil || a.warming {
+	of := "ground:" + strconv.Itoa(int(kind)) + ":" + shotKey(e)
+	key := of + ":" + strconv.Itoa(int(w)) + "x" + strconv.Itoa(int(h))
+	p := ex.pics[key]
+	if p != nil && !(failed(p) && p.list != ex.lists) || a.warming {
 		return p
 	}
-	p := &exPic{}
-	ex.pics[key] = p
+	if p == nil {
+		if ex.grounds == nil {
+			ex.grounds = map[string]string{}
+		}
+		delete(ex.pics, ex.grounds[of])
+		ex.grounds[of] = key
+		p = &exPic{}
+		ex.pics[key] = p
+	}
+	p.list = ex.lists
+	list := ex.lists
 	a.do(func() func() {
-		got := &exPic{done: true}
-		if data, _ := svc.Shot(bg, id); data != "" {
+		got := &exPic{done: true, list: list}
+		if data, _ := svc.PostShot(bg, id, post); data != "" {
 			if img := decodeData(data); img != nil {
 				got.bmp = ui.NewBitmap(bakeGround(img, kind, w, h))
 			}
@@ -668,6 +785,20 @@ func (a *App) ground(e *explore.Entry, kind groundKind, w, h float32) *exPic {
 		return func() { *p = *got }
 	})
 	return p
+}
+
+// groundOf is the key of the picture a ground's key (ground) is baked from, ""
+// for any other key.
+func groundOf(key string) string {
+	rest, ok := strings.CutPrefix(key, "ground:")
+	if !ok {
+		return ""
+	}
+	_, rest, _ = strings.Cut(rest, ":") // its kind
+	if i := strings.LastIndexByte(rest, ':'); i >= 0 {
+		return rest[:i]
+	}
+	return ""
 }
 
 // arrived reports how far p has faded in, over d from the frame it first
@@ -751,9 +882,11 @@ func isPress(e *explore.Entry) bool { return strings.HasPrefix(e.Section, "设�
 // --- The page.
 
 // exGeometry is the page's measures at the content area's width: the
-// page's content box (cw), a room (w), the front pages' height.
+// page's content box (cw), a room (w), the front pages' height (front);
+// within the design room's, its picks' (the lead and the frames) and, at
+// its foot, its doors' (doors, 0 for none).
 type exGeometry struct {
-	cw, w, front float32
+	cw, w, front, picks, doors float32
 }
 
 func (a *App) exGeometry(c *ui.Context) exGeometry {
@@ -761,10 +894,21 @@ func (a *App) exGeometry(c *ui.Context) exGeometry {
 	return a.geometryAt(winH)
 }
 
-// geometryAt is the page's measures in a window winH high.
+// geometryAt is the page's measures in a window winH high. With doors, the
+// design room's front page is the first screen: its picks, no lower than
+// 480, and its doors under them, 130 to 180 high, fill the window to exSill
+// above its foot; the writing room's is as high.
 func (a *App) geometryAt(winH float32) exGeometry {
 	cw := a.area.W - 2*exPad
-	return exGeometry{cw: cw, w: cw - exShift, front: max(600, min(winH-130, 920))}
+	g := exGeometry{cw: cw, w: cw - exShift, front: max(600, min(winH-130, 920))}
+	g.picks = g.front
+	if n := len(a.doorKinds()); n > 0 {
+		room := winH - exTop - exUnder - exSill
+		g.doors = max(130, min(g.w/float32(n)*6/7, 180, room-480))
+		g.picks = max(480, min(room-g.doors, 920))
+		g.front = g.picks + exUnder + g.doors
+	}
+	return g
 }
 
 // restX is where the track stands for a room.
@@ -779,12 +923,14 @@ func (g exGeometry) restX(room int) float32 {
 // its exit.
 func (a *App) explorePage(c *ui.Context, live bool) {
 	ex := a.ex
+	ex.leaving = !live
 	if !ex.loaded && !ex.loading && ex.failed == "" && a.opt.Explore != nil {
 		ex.askedAt = c.Now()
 		a.loadExplore()
 	}
 	if live {
 		a.scrolling = nil
+		a.relistExplore()
 	}
 	if !ex.loaded {
 		a.exploreWaiting(c)
@@ -817,6 +963,7 @@ func (a *App) explorePage(c *ui.Context, live bool) {
 	if live {
 		a.leadClock(c)
 		a.prefetchPost(c)
+		a.openerGone(c)
 	}
 }
 
@@ -897,7 +1044,8 @@ func (a *App) rooms(c *ui.Context, g exGeometry, live bool) {
 		var p float32 = 1
 		switch m := ex.move; {
 		case m != nil:
-			spring := ui.Animation{Spring: ui.SpringOptions{Stiffness: 170, Damping: 28, Precision: 0.5}}
+			spring := motion.Carry
+			spring.Spring.Precision = 0.5
 			if !m.started {
 				m.started = true
 				track.Jump("x", m.x0)
@@ -947,7 +1095,7 @@ func (a *App) rooms(c *ui.Context, g exGeometry, live bool) {
 		if peekHot && !a.still(c) {
 			lean = map[int]float32{design: -12, writing: 12}[ex.room]
 		}
-		lean = track.AnimateTo("lean", lean, ui.Animation{Duration: 200 * time.Millisecond, Ease: motion.Ease})
+		lean = track.AnimateTo("lean", lean, motion.Follow)
 		// On whole pixels of the screen, so that the words keep the place
 		// within a pixel their glyphs were drawn for: moving by fractions of a
 		// pixel, every frame of a crossing drew glyphs anew, and the GPU waited
@@ -989,35 +1137,33 @@ func (a *App) room(c *ui.Context, g exGeometry, room int, live, both bool, p flo
 	case a.kbd || ex.jumping || a.still(c) && !peekHot:
 		o = r.Jump("o", target)
 	default:
-		d := 320 * time.Millisecond
-		if peekHot {
-			d = 200 * time.Millisecond
-		}
-		o = r.AnimateTo("o", target, ui.Animation{Duration: d, Ease: motion.Ease, NonMotion: true})
+		o = r.AnimateTo("o", target, ui.Animation{Duration: motion.FadeIn, Ease: motion.Ease, NonMotion: true})
 	}
 	ex.focusIn[room] = r.FocusWithin()
 	// On the way into Explore the far room comes last, from just past the
 	// window's edge, once the front page has come into focus; under less
 	// motion it only fades in.
 	if !on && ex.enter {
-		in := 460 * time.Millisecond
+		const wait = 160 * time.Millisecond
+		in, ease := wait+motion.CarryFor, motion.TravelEase
 		if a.still(c) {
-			in = 360 * time.Millisecond
+			in, ease = wait+motion.FadeIn, motion.Ease
 		}
-		k := r.Keyframes("edge", []ui.Keyframe{{Value: 0}, {At: 160 * time.Millisecond, Value: 0}, {At: in, Value: 1, Ease: motion.Ease}},
+		k := r.Keyframes("edge", []ui.Keyframe{{Value: 0}, {At: wait, Value: 0}, {At: in, Value: 1, Ease: ease}},
 			ui.KeyframeOptions{Run: ex.run, NonMotion: true})
 		o *= k
 		if !a.still(c) {
 			r.Translate(ex.snap(map[int]float32{design: -16, writing: 16}[room]*(1-k)), 0)
 		}
 	}
+	ex.lit[room] = o
 	// The room dims under the window's own colour rather than fading as one
 	// layer: the same pixels over the window's plain ground, without drawing
 	// the room again into a bitmap in every frame (dim).
 	r.Children(func() {
 		ui.Box(c.Key("front")).Children(func() {
 			if room == design {
-				a.designFront(c, g, on)
+				a.designFront(c, g, on, live)
 			} else {
 				a.frontPaper(c, g, on)
 			}
@@ -1044,7 +1190,6 @@ func (a *App) room(c *ui.Context, g exGeometry, room int, live, both bool, p flo
 		}
 		part.Children(func() {
 			if room == design {
-				a.kindShelf(c, g, live)
 				a.siteStream(c, g, live && on)
 			} else {
 				a.coverStream(c, g, live && on)
@@ -1088,7 +1233,7 @@ func (a *App) door(c *ui.Context, g exGeometry) {
 		ex.focus = ""
 		b.Focus()
 	}
-	ex.peekHot = b.Hovered()
+	ex.peekHot = a.hovers(b)
 	if b.Clicked() {
 		a.enterRoom(c, 1-ex.room, a.kbd, 0)
 	}
@@ -1130,6 +1275,15 @@ func (a *App) exploreWheel(ev ui.InputEvent, g exGeometry) bool {
 	// (or a new one) does not take them again.
 	if s.done || ex.move != nil {
 		s.done = true
+		return true
+	}
+	// What comes after the fingers lift is not theirs: the first of it hands the swipe to the spring at once, with
+	// the pull and the speed the fingers left.
+	if ev.Momentum {
+		s.done = true
+		if !s.release.IsZero() {
+			s.release = now
+		}
 		return true
 	}
 	a.kbd = false
@@ -1202,15 +1356,12 @@ func (a *App) enterRoom(c *ui.Context, next int, kbd bool, velocity float32) {
 }
 
 // glideRooms puts the rooms on their spring toward to, from wherever they
-// are; the page keeps its depth, easing up only as far as the room arriving
-// reaches.
+// are, each as bright as it showed; the page keeps its depth, easing up only
+// as far as the room arriving reaches.
 func (a *App) glideRooms(c *ui.Context, from, to int, velocity float32) {
 	ex := a.ex
 	g := a.exGeometry(c)
-	m := &roomMove{from: from, to: to, x0: ex.x, x1: g.restX(to), velocity: velocity, top0: ex.scroll.Y}
-	for room := range 2 {
-		m.o0[room] = map[bool]float32{true: 1, false: 0.6}[room == from]
-	}
+	m := &roomMove{from: from, to: to, x0: ex.x, x1: g.restX(to), velocity: velocity, top0: ex.scroll.Y, o0: ex.lit}
 	m.top1 = m.top0
 	if end := ex.roomEnd[to]; end > 0 {
 		m.top1 = max(0, min(m.top0, end+exFoot-a.area.H))

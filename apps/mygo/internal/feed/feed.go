@@ -64,14 +64,21 @@ func baseOf(n *node, fallback string) string {
 	return fallback
 }
 
-// alternate is an Atom element's first link without rel or with rel="alternate".
+// alternate is an Atom element's link without rel or with rel="alternate": the first that is a page (no type, or an
+// HTML one), else the first (an entry may offer its PDF ahead of its page).
 func alternate(n *node) *node {
+	var first *node
 	for _, l := range children(n, "link") {
 		if rel, ok := l.get("rel"); !ok || rel == "" || rel == "alternate" {
-			return l
+			if t := lower(l.attr("type")); t == "" || strings.Contains(t, "html") {
+				return l
+			}
+			if first == nil {
+				first = l
+			}
 		}
 	}
-	return nil
+	return first
 }
 
 func atomLink(n *node, base string) *string {
@@ -181,6 +188,9 @@ func errDeep() error    { return errors.New(locales.SubscribeFeedTooDeep()) }
 func errChannel() error { return errors.New(locales.SubscribeFeedNoChannel()) }
 func errTooMany() error { return errors.New(locales.SubscribeFeedTooMany()) }
 
+// A feed has at most maxElements elements, none with more than maxDepth ancestors.
+const maxElements, maxDepth = 50000, 80
+
 // Parse reads the feed at feedURL, whose document is xml.
 func Parse(xml, feedURL string) (library.ParsedFeed, error) {
 	u, err := fetch.PublicURL(feedURL)
@@ -204,9 +214,9 @@ func Parse(xml, feedURL string) (library.ParsedFeed, error) {
 	switch {
 	case kind != "rss" && kind != "rdf" && kind != "feed":
 		return library.ParsedFeed{}, errNotFeed()
-	case count > 50000:
+	case count > maxElements:
 		return library.ParsedFeed{}, errHuge()
-	case deepest > 80:
+	case deepest > maxDepth:
 		return library.ParsedFeed{}, errDeep()
 	}
 	atom := kind == "feed"
@@ -291,9 +301,9 @@ func Parse(xml, feedURL string) (library.ParsedFeed, error) {
 				authors = append(authors, name)
 			}
 		}
-		body, summary := child(item, "encoded"), child(item, "description")
+		body, summary := own(item, "encoded"), own(item, "description")
 		if atom {
-			body, summary = child(item, "content"), child(item, "summary")
+			body, summary = own(item, "content"), own(item, "summary")
 		}
 		content := body
 		if content == nil {
@@ -340,7 +350,12 @@ func Parse(xml, feedURL string) (library.ParsedFeed, error) {
 			feedBody = &library.FeedBody{HTML: html, Kind: bodyKind, BaseURL: &bodyBase, FeedURL: feedURL, Version: hex.EncodeToString(sum[:])}
 		}
 		// Design galleries prefix every entry with their own label ("Website Inspiration: Pete Sena"); the work's name is the title.
-		name := plain(child(item, "title").textContent())
+		// An Atom title is text unless it says it is markup: its angle brackets are words ("The <dialog> element").
+		heading := own(item, "title")
+		name := plain(heading.textContent())
+		if t := heading.attr("type"); atom && (t == "" || t == "text") {
+			name = literal(heading.textContent())
+		}
 		if loc := gallery.FindStringIndex(lower(name)); loc != nil {
 			name = name[loc[1]:]
 		}
@@ -382,11 +397,40 @@ func hasBase(n *node) bool {
 	return false
 }
 
-// attached is a picture the feed attaches to the entry rather than placing in its body (Media RSS, image enclosures).
+// own is child, leaving out Media RSS's elements of the same name (media:content, media:description, media:title),
+// which attach a picture or a film to the item rather than say what it is.
+func own(n *node, name string) *node {
+	for _, c := range children(n, name) {
+		if c.space != mrssNS {
+			return c
+		}
+	}
+	return nil
+}
+
+// attached is a picture the feed attaches to the entry rather than placing in its body (Media RSS, image enclosures):
+// the first that is a picture at a public address, a film's media:content passed over for its media:thumbnail, also
+// within a media:group.
 func attached(item *node, base string) *string {
-	for _, n := range append(append(children(item, "content"), children(item, "thumbnail")...), children(item, "enclosure")...) {
-		if n.space == mrssNS || n.local == "enclosure" && strings.HasPrefix(n.attr("type"), "image/") {
-			return address(n.attr("url"), base)
+	var media []*node
+	for _, at := range append([]*node{item}, children(item, "group")...) {
+		if at == item || at.space == mrssNS {
+			media = append(append(media, children(at, "content")...), children(at, "thumbnail")...)
+		}
+	}
+	for _, n := range append(media, children(item, "enclosure")...) {
+		kind, medium := n.attr("type"), n.attr("medium")
+		picture := false
+		switch {
+		case n.space == mrssNS && n.local == "thumbnail":
+			picture = true
+		case n.space == mrssNS: // media:content is a picture unless it says it is something else
+			picture = (medium == "" || medium == "image") && (kind == "" || strings.HasPrefix(kind, "image/"))
+		case n.local == "enclosure":
+			picture = strings.HasPrefix(kind, "image/")
+		}
+		if u := address(n.attr("url"), base); picture && u != nil {
+			return u
 		}
 	}
 	return nil

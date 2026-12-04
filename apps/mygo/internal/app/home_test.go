@@ -55,7 +55,7 @@ func homeEntries(now time.Time) []explore.Entry {
 		for i := range 3 {
 			home := fmt.Sprintf("https://%s.example/%d", strings.ToLower(strings.ReplaceAll(sec, " ", "")), i+1)
 			out = append(out, explore.Entry{ID: fmt.Sprintf("%s-%d", sec, i), Name: fmt.Sprintf("站点 %d", i), Kind: "blog", Section: sec, HomeURL: home,
-				Posts: []explore.Post{{Title: fmt.Sprintf("%s 第 %d", sec, i+1), URL: home + "/post", PublishedAt: at(i), Excerpt: "开头的几句话。"}}})
+				Posts: []explore.Post{{Title: fmt.Sprintf("%s 第 %d", sec, i+1), URL: home + "/post", PublishedAt: at(i), Excerpt: "开头的几句话。", From: sec, Rank: i}}})
 		}
 	}
 	for i := range 12 {
@@ -164,7 +164,7 @@ func TestHomePage(t *testing.T) {
 		}
 	}
 	// The people followed are not on the first screen.
-	follows := followsOf(a.homeItems(""))
+	follows := a.followsOf(a.homeItems(""))
 	if len(follows) == 0 {
 		t.Fatal("no one followed")
 	}
@@ -211,7 +211,7 @@ func TestHomeOpenAndBack(t *testing.T) {
 	}
 	settle(tt)
 	// A followed author's newest piece.
-	follows := followsOf(a.homeItems(""))
+	follows := a.followsOf(a.homeItems(""))
 	art := follows[0]
 	hs.scroll.Y = 900
 	tt.Frame()
@@ -251,7 +251,7 @@ func TestHomeKeysAndSearch(t *testing.T) {
 	a, tt, store, _ := newHomeApp(t, ui.Preferences{})
 	unread(t, a, tt)
 	hs := a.homeSt()
-	follows := followsOf(a.homeItems(""))
+	follows := a.followsOf(a.homeItems(""))
 	if len(follows) < 2 {
 		t.Fatal("two people followed at least")
 	}
@@ -472,7 +472,7 @@ func TestHomeFrames(t *testing.T) {
 			{clickTitle("流行", func(a *App) string { return trendingOf(a.ex.entries)[1].post.Title }), 900 * time.Millisecond},
 			{back, 800 * time.Millisecond}}},
 		{"home-open-follow-back", func(a *App, tt *ui.Tester) { homeAt(t, a, tt, "订阅的作者") }, []phase{
-			{clickTitle("订阅的作者", func(a *App) string { return titleOf(followsOf(a.homeItems(""))[0].Title) }), 900 * time.Millisecond},
+			{clickTitle("订阅的作者", func(a *App) string { return titleOf(a.followsOf(a.homeItems(""))[0].Title) }), 900 * time.Millisecond},
 			{back, 900 * time.Millisecond}}},
 	}
 	for _, s := range scenarios {
@@ -518,7 +518,7 @@ func TestHomeOffline(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleRegion, "今天的设计例子"); ok {
 		t.Error("no design example without the catalog")
 	}
-	follows := followsOf(a.homeItems(""))
+	follows := a.followsOf(a.homeItems(""))
 	if r, ok := tt.Find(titleOf(follows[0].Title)); !ok || r.Y > 200 {
 		t.Errorf("with nothing to stand on, the people followed start the page: %v %v", ok, r)
 	}
@@ -544,5 +544,40 @@ func TestHomeOffline(t *testing.T) {
 	}
 	if b, ok := tt.AccessByRole(ui.RoleButton, titleOf(art.Title)); !ok || !b.Focused || b.Bounds.Y > 100 {
 		t.Errorf("the focus is back on the first screen: %v %v %v", ok, b.Focused, b.Bounds)
+	}
+}
+
+// 流行 takes each aggregator's own picks in its own order: a writer two of them recommend counts once, under the one
+// whose pick comes first, with the post that one picked.
+func TestTrendingTakesEachUpstreamsOwnPicks(t *testing.T) {
+	post := func(title, from string, rank int) explore.Post {
+		return explore.Post{Title: title, URL: "https://x.example/" + title, From: from, Rank: rank}
+	}
+	entries := []explore.Entry{
+		{ID: "both", Section: "Hacker News", Posts: []explore.Post{post("lobsters-0", "Lobsters", 0), post("hn-1", "Hacker News", 1)}},
+		{ID: "hn", Section: "Hacker News", Posts: []explore.Post{post("hn-0", "Hacker News", 0)}},
+		{ID: "lobsters", Section: "Lobsters", Posts: []explore.Post{post("lobsters-1", "Lobsters", 1)}},
+	}
+	var got []string
+	for _, it := range trendingOf(entries) {
+		got = append(got, it.post.Title)
+	}
+	if want := []string{"hn-0", "lobsters-0", "lobsters-1"}; !slices.Equal(got, want) {
+		t.Errorf("trending: %v, want %v", got, want)
+	}
+}
+
+// In each aggregator's list a writer stands on their best-ranked post there, not on their newest.
+func TestTrendingStandsOnAWritersBestRankedPost(t *testing.T) {
+	entries := []explore.Entry{
+		{ID: "writer", Posts: []explore.Post{{Title: "Newest", From: "Hacker News", Rank: 9}, {Title: "First in feed", From: "Hacker News", Rank: 0}}},
+		{ID: "other", Posts: []explore.Post{{Title: "Second in feed", From: "Hacker News", Rank: 1}}},
+	}
+	var got []string
+	for _, it := range trendingOf(entries) {
+		got = append(got, it.post.Title)
+	}
+	if want := []string{"First in feed", "Second in feed"}; !slices.Equal(got, want) {
+		t.Errorf("trending: %v, want %v", got, want)
 	}
 }

@@ -146,9 +146,6 @@ func TestLayerFrames(t *testing.T) {
 		{"l4-sheet-close", false, []step_{click(locales.Settings())}, at(200, 120), 500 * time.Millisecond},
 		{"l5-menu-glide", false, []step_{click(menu), over(locales.SidebarRename())}, over(locales.CommonUnfollow()), 260 * time.Millisecond},
 		{"l6-side-glide", false, []step_{over("Innei")}, over("Nielsen Norman Group"), 260 * time.Millisecond},
-		{"l7-clip-open", true, []step_{click("摘录")}, click(leadText), 480 * time.Millisecond},
-		{"l8-clip-close", true, []step_{click("摘录"), click(leadText)}, at(1250, 830), 700 * time.Millisecond},
-		{"l9-clip-article", true, []step_{click("摘录"), click(leadText)}, func(_ *App, tt *ui.Tester) { tt.ClickAt(cardCite(t, tt)) }, 640 * time.Millisecond},
 		{"l10-notice-change", false, []step_{notice("已复制", false)}, notice(locales.NoticeUnfollowed("Nielsen Norman Group"), true), 400 * time.Millisecond},
 	}
 	for _, s := range scenarios {
@@ -221,31 +218,6 @@ func TestGrowSurface(t *testing.T) {
 	tt.Advance(50 * time.Millisecond)
 	if !a.layers.sheet || a.layers.grows["sheet"] != nil {
 		t.Fatal("under less motion the settings should come into focus in place")
-	}
-
-	// A passage on the stage: pressing its article's title readies the stage to let go with its page
-	// rather than go back into the passage.
-	a, _ = newSeededApp(t)
-	tt = ui.NewTester(a.View, 1280, 850)
-	settle(tt)
-	must(t, tt.Click("摘录"))
-	settle(tt)
-	must(t, tt.Click(leadText))
-	tt.Advance(time.Second)
-	s := a.clips.stage
-	if s == nil || !s.open || !s.built {
-		t.Fatalf("the passage should be on the stage: %+v", s)
-	}
-	x, y := cardCite(t, tt)
-	tt.Press(x, y)
-	tt.Advance(50 * time.Millisecond)
-	if !s.leave {
-		t.Fatal("pressed, the article's title should ready the stage to leave with its page")
-	}
-	tt.Release(x, y)
-	tt.Advance(50 * time.Millisecond)
-	if a.page.kind != "reader" || a.clips.stage != nil {
-		t.Fatalf("the article should open, the stage gone: page %v", a.page)
 	}
 }
 

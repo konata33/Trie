@@ -31,18 +31,16 @@ type kindWall struct {
 	// The crossing run the gallery was picked in and when, its works unfolding under the index.
 	pick   uint64
 	pickAt time.Time
-	// The index going up and away as the wall is read down, and coming back as it is scrolled up (trackIndex).
-	lastY, way float32
-	wayAt      time.Time
-	away       bool
-	strip      ui.ScrollState // the index scrolled sideways, with more galleries than its width holds
-	focus      string         // the gallery in the index the keys are on, "" for none
-	doorAt     ui.Rect        // where the door was last shown, in the window (doorGround)
-	art        ui.Rect        // where its drawing lay on it (doorArtBox)
-	// How far the door was lit, its amber lit and its drawing acted, as it was last shown live: the ground
-	// opening out of it starts as it was.
-	lit, amber, look float32
-	acting           doorActing
+	gen    uint64         // which wall shows: a gallery picked builds a new one
+	shows  wallView       // the wall as it was last built live
+	gone   []goneWall     // the walls left as galleries were picked, going where they stood (goneWalls)
+	tuck                  // the index, pushed out of the way as the wall is read down
+	strip  ui.ScrollState // the index scrolled sideways, with more galleries than its width holds
+	focus  string         // the gallery in the index the keys are on, "" for none
+	doorAt ui.Rect        // where the door was last shown, in the window (doorGround)
+	art    ui.Rect        // where its drawing lay on it (doorArtBox)
+	// How the door's drawing stood as it was last shown live: the ground opening out of it starts as it was.
+	seen doorLit
 	// When the pointer came onto the door, and onto the way back from the page; zero when it is elsewhere (stage
 	// lays the page coming out unseen).
 	held, back time.Time
@@ -52,6 +50,24 @@ type kindWall struct {
 	// back before it has opened, the ground draws back from there and the wall goes on from where it was.
 	reach, veil, shade float32
 	run                uint64
+}
+
+// wallView is a wall as it is built: the works standing on it, and how they unfold, come in through the door in
+// crossing run or picked in the index, from after on, from the door's side, doorCol (wallRows).
+type wallView struct {
+	gen     uint64
+	works   []exWork
+	run     uint64
+	after   time.Duration
+	doorCol float32
+}
+
+// goneWall is a wall left as a gallery was picked, as it was last built: from at it goes out of focus where it
+// stood, the page having scrolled up by up as it was left; seen is how far down it the view began, once known.
+type goneWall struct {
+	wallView
+	at       time.Time
+	up, seen float32
 }
 
 // doorGround is the door spreading into the ground of its kind's page
@@ -100,13 +116,13 @@ func (a *App) doorGround(c *ui.Context, m *move, open bool) {
 	// Opening, as the door was when it was pressed; closing, as it rests, the pointer away on the way back.
 	var l doorLit
 	if open {
-		l = doorLit{kw.lit, kw.amber, kw.look, kw.acting.beat}
+		l = kw.seen
 	}
 	g.Children(func() {
 		if v < 1 {
 			ui.Box(c).Absolute().Left(t*(d.X-r.X)).Top(t*(d.Y-r.Y)).Size(d.W, d.H).Children(func() {
 				ui.Box(c).Absolute().Left(kw.art.X).Top(kw.art.Y).Size(kw.art.W, kw.art.H).Children(func() {
-					a.doorDrawing(c, m.door, kw.art.W, kw.art.H, l)
+					doorDrawing(c, m.door, kw.art.W, kw.art.H, l)
 				})
 				if sh > 0.001 {
 					doorCaption(c, kindName(m.door), l.light).Opacity(sh)
@@ -117,26 +133,6 @@ func (a *App) doorGround(c *ui.Context, m *move, open bool) {
 			ui.Box(c).Absolute().Fill().Background(theme.Window).Opacity(v)
 		}
 	})
-}
-
-// doorLeave is the page left as a door opens (Explore, under the door's
-// ground) or closes back (the kind's page, over it): built on while it goes
-// out of focus and fades over motion.DoorLeave, inert, rather than left to
-// a copy, which would lay all its text out anew in the crossing's first
-// frames.
-func (a *App) doorLeave(e ui.Element, m *move) {
-	z := 1
-	if m.depth == motion.Back {
-		z = 2
-	}
-	k := e.Keyframes("leave", []ui.Keyframe{{Value: 0}, {At: motion.DoorLeave, Value: 1, Ease: motion.Ease}}, ui.KeyframeOptions{Run: m.run})
-	e.ZIndex(z).IgnoreInput(true).AccessHidden(true).Opacity(1 - k)
-	if b := motion.Defocus * k; b > 0.01 {
-		e.Blur(b)
-	}
-	if s := lerpf(1, m.depth.Crossing().To, k); s != 1 {
-		e.TransformOrigin(0.5, 0.5).Scale(s, s)
-	}
 }
 
 // wall is kind k's page's state.
@@ -180,9 +176,9 @@ var wallLooks = map[string]wallLook{
 // heights.
 const wallScroll = 0.3
 
-// kindPage is a kind's page: the way back, then the wall, the next batch
-// coming as its end nears.
-func (a *App) kindPage(c *ui.Context, k string, live bool) {
+// kindPage is a kind's page: the way back, to the last of from, then the
+// wall, the next batch coming as its end nears.
+func (a *App) kindPage(c *ui.Context, k string, from []page, live bool) {
 	ex := a.ex
 	kw := a.wall(k)
 	works := ex.kinds[k]
@@ -202,15 +198,6 @@ func (a *App) kindPage(c *ui.Context, k string, live bool) {
 	w := min(1200, a.area.W) - 64
 	cols := l.cols
 	batch := cols * 4
-	if kw.shown == 0 {
-		kw.shown = batch
-	}
-	n := min(kw.shown, len(kw.order))
-	// Built for its exit, the page keeps the way back it had.
-	back := a.backTo()
-	if l := a.left; !live && l != nil && l.page == (page{"kind", k}) && len(l.from) > 0 {
-		back = l.from[len(l.from)-1]
-	}
 	sc := ui.Scroll(c.Key("scroll")).TrackScroll(&kw.scroll).Grow(1).FillWidth().Scrollbars(false)
 	if live {
 		a.scrolling = &kw.scroll
@@ -218,26 +205,22 @@ func (a *App) kindPage(c *ui.Context, k string, live bool) {
 	tw := (w - float32(cols-1)*16) / float32(cols)
 	th := tw * l.aspect
 	// Come in through the door, the wall unfolds under the band from the door's side: a row later for each row
-	// down, half a row for each column away from the door. Gone back through it before the wall is in, the wall
-	// goes on from where it was as it leaves; come in any other way, it is there.
+	// down, half a row for each column away from the door. Left before the wall is in, back through the door or
+	// elsewhere, the page goes on from where it was as it leaves; come in any other way, it is there.
 	run := uint64(0)
-	switch m, l := a.came, a.left; {
+	goes := a.left != nil && a.left.page == (page{"kind", k}) // the page left
+	switch m := a.came; {
 	case live && m != nil && m.to == (page{"kind", k}) && m.door == k && m.depth == motion.Deep:
 		run = m.run
 	case live:
 		kw.run = 0
-	case l != nil && l.page == (page{"kind", k}) && l.move.door == k:
+	case goes:
 		run = kw.run
 	}
 	doorCol := float32(0)
 	if d := kw.doorAt; d.W > 0 {
 		left := a.area.X + (a.area.W-w)/2
 		doorCol = min(float32(cols-1), max(0, (d.X+d.W/2-left)/(tw+16)-0.5))
-	}
-	// A gallery just picked in the index: its works unfold under it from the left, at once.
-	wallRun, after := run, motion.Unfold.After
-	if live && run == 0 && kw.pick != 0 && c.Now().Sub(kw.pickAt) < motion.Unfold.In+8*motion.Unfold.Row {
-		wallRun, after, doorCol = kw.pick, 0, 0
 	}
 	sc.Children(func() {
 		frame(c).Padding(0, 32, 140, 32).Children(func() {
@@ -254,15 +237,37 @@ func (a *App) kindPage(c *ui.Context, k string, live bool) {
 						way.Opacity(in)
 					}
 				}
-				way.Children(func() { a.backLink(c, backLabel(a, back)) })
+				way.Children(func() { a.backLink(c, backLabel(a, backOf(from))) })
 				// The page's name, for a screen reader only: on the screen the works say what kind they are.
 				ui.Box(c.Key("name")).Size(0, 0).Role(ui.RoleHeading).Level(1).Label(kindName(k))
 			}, func() {})
 			a.kindIndex(c, kw, w, live, run)
-			ui.Column(c.Key("wall")).Gap(16).Role(ui.RoleList).Label(kindName(k)).Children(func() {
-				a.wallRows(c, k, kw, l, n, cols, tw, th, wallRun, after, doorCol)
+			// The wall as the index leaves it, a gallery picked there in this build too.
+			if kw.shown == 0 {
+				kw.shown = batch
+			}
+			stands := a.stands(kw.order, kw.all)
+			wv := wallView{gen: kw.gen, works: stands[:min(kw.shown, len(stands))], run: run, after: motion.Unfold.After, doorCol: doorCol}
+			switch {
+			case live && kw.pick != 0 && (run != 0 || c.Now().Sub(kw.pickAt) < motion.CarryFor+8*motion.Unfold.Row):
+				// A gallery picked in the index: its works unfold under it from the left, at once, in the pick's own
+				// crossing, which a wall come in through the door keeps from then on.
+				wv.run, wv.after, wv.doorCol = kw.pick, 0, 0
+			case goes:
+				// The page left keeps its wall as it was last built (DESIGN.md The Leaving Page Rule).
+				wv.run, wv.after, wv.doorCol = kw.shows.run, kw.shows.after, kw.shows.doorCol
+			}
+			if live {
+				kw.shows = wv
+			}
+			// The walls left go under it, where they stood.
+			ui.Column(c.Key("walls")).Children(func() {
+				a.goneWalls(c, k, kw, l, cols, tw, th)
+				ui.Column(c.Key(wv.gen)).Gap(16).Role(ui.RoleList).Label(kindName(k)).Children(func() {
+					a.wallRows(c, k, l, wv, cols, tw, th, 0)
+				})
 			})
-			if n < len(kw.order) {
+			if len(wv.works) < len(stands) {
 				end := ui.Box(c.Key("end")).Height(1).FillWidth().AccessHidden(true)
 				if live && !a.warming {
 					if y := end.LayoutBounds().Y; end.InViewMargin(0, 0, 600, 0) && y != kw.endY {
@@ -274,43 +279,63 @@ func (a *App) kindPage(c *ui.Context, k string, live bool) {
 			}
 		})
 	})
+	if live {
+		a.openerGone(c)
+	}
 }
 
-// wallRows is the first n of the wall's works, cols across, each tw×th;
-// come in through the door in crossing run, or picked in the index, they
-// unfold from after on, from the door's side, doorCol. A work whose picture
-// cannot be had is left off the wall, as a site whose first screen cannot
-// be taken is left out of Explore's stream; unless none can be (offline,
-// none kept), when the tiles wait for them.
-func (a *App) wallRows(c *ui.Context, k string, kw *kindWall, l wallLook, n, cols int, tw, th float32, run uint64, after time.Duration, doorCol float32) {
-	n = min(n, len(kw.order)) // a gallery picked as the page builds
-	works, seen := make([]exWork, 0, n), false
-	for _, w := range kw.order[:n] {
-		p := a.workPic(w)
-		if failed(p) {
-			continue
-		}
-		works, seen = append(works, w), seen || p != nil && p.bmp != nil
-	}
-	if !seen {
-		works = kw.order[:n]
-	}
-	n = len(works)
+// wallRows are the works of wall v, cols across, each tw×th, from cut above
+// its top; come in through the door, or picked in the index, they unfold as
+// v says, and take the pointer once they show.
+func (a *App) wallRows(c *ui.Context, k string, l wallLook, v wallView, cols int, tw, th, cut float32) {
+	works, n := v.works, len(v.works)
 	for row := 0; row*cols < n; row++ {
-		ui.Row(c.Key(row)).Gap(16).Children(func() {
+		r := ui.Row(c.Key(row)).Gap(16)
+		if row == 0 && cut > 0 {
+			r.Margin(-cut, 0, 0, 0)
+		}
+		r.Children(func() {
 			for col := range cols {
 				if i := row*cols + col; i < n {
 					cell := ui.Box(c.Key(works[i].key())).Role(ui.RoleListItem)
 					in := float32(1)
-					if run != 0 && row < 4 {
-						away := float32(row) + 0.5*max(float32(col)-doorCol, doorCol-float32(col))
-						in = unfolding(cell, run, after+time.Duration(away*float32(motion.Unfold.Row)))
+					if v.run != 0 && row < 4 {
+						away := float32(row) + 0.5*max(float32(col)-v.doorCol, v.doorCol-float32(col))
+						in = unfolding(cell, v.run, v.after+time.Duration(away*float32(motion.Unfold.Row)))
 					}
+					// Not come in yet, it takes no pointer: a click there falls through to the page.
+					cell.IgnoreInput(in <= 0)
 					a.cellIn(cell, in)
 					cell.Children(func() { a.kindTile(c, k, works[i], l, tw, th) })
 				}
 			}
 		})
+	}
+}
+
+// goneWalls are the walls left as galleries were picked in the index, under the one picked coming in (DESIGN.md
+// 同级切换): each where it stood, inert and unread, going out of focus as a page left does, over the crossing between
+// tabs; then gone. Of each only the part the view showed goes, cut to the view's height: what blurs, backing away round
+// its middle, is no larger than the view, however far down the wall was read.
+func (a *App) goneWalls(c *ui.Context, k string, kw *kindWall, l wallLook, cols int, tw, th float32) {
+	out := motion.Side.Crossing().Out
+	kw.gone = slices.DeleteFunc(kw.gone, func(g goneWall) bool { return c.Now().Sub(g.at) >= out })
+	for i := range kw.gone {
+		g := &kw.gone[i]
+		c.AnimationFrame()
+		e := ui.Column(c.Key(g.gen)).Gap(16).Absolute().Left(0).Right(0).Height(a.area.H).ClipY().IgnoreInput(true).AccessHidden(true)
+		if g.seen < 0 {
+			g.seen = max(0, a.area.Y-e.LayoutBounds().Y) // as the frame it was left in laid it out
+		}
+		t := motion.FollowEase(min(1, float32(c.Now().Sub(g.at))/float32(out)))
+		e.Top(g.seen - g.up).Opacity(1 - t)
+		if b := motion.Defocus * t; b > 0.01 {
+			e.Blur(b)
+		}
+		if s := lerpf(1, motion.Recede, t); !a.still(c) && s != 1 {
+			e.TransformOrigin(0.5, 0.5).Scale(s, s)
+		}
+		e.Children(func() { a.wallRows(c, k, l, g.wallView, cols, tw, th, g.seen) })
 	}
 }
 
@@ -330,12 +355,8 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 	}
 	items := []item{{name: locales.KindAll()}}
 	at := map[string]int{}
-	// Counted as the wall stands them: a work whose picture cannot be had is left off, unless none can be had.
-	seen := slices.ContainsFunc(kw.all, func(w exWork) bool { p := a.ex.pics[workKey(w)]; return p != nil && p.bmp != nil })
-	for _, wk := range kw.all {
-		if seen && failed(a.ex.pics[workKey(wk)]) {
-			continue
-		}
+	// Counted as the wall stands them (stands).
+	for _, wk := range a.stands(kw.all, kw.all) {
 		i, ok := at[wk.entry.ID]
 		if !ok {
 			i, at[wk.entry.ID] = len(items), len(items)
@@ -351,7 +372,7 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 		return
 	}
 	if live {
-		kw.trackIndex(c.Now())
+		kw.follow(kw.scroll.Y, kindIndexTop+200, 49, c.Now(), false, a.kbd)
 	}
 	// Each gallery with its face, 32 between, else 24 or 20; else 16, the index scrolling sideways when that does not
 	// hold them either.
@@ -371,23 +392,9 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 	}
 	row := ui.Row(c.Key("index")).Width(w).Height(48).Margin(0, 0, 24, 0).Sticky().Top(0).ZIndex(4).
 		Background(theme.Window).Role(ui.RoleRadioGroup).Label(locales.KindIndex())
-	// Sent away: up by its height and a pixel, faded, out of the pointer's way, as the reader's bar; it stays while one
-	// of its galleries has the focus. Under less motion it fades where it is; from the keys it is there or gone at once.
-	away := kw.away && !row.FocusWithin()
-	ty, op := float32(0), float32(1)
-	if away {
-		ty, op = -49, 0
-	}
-	if a.still(c) {
-		ty = 0
-	}
-	var y, o float32
-	if a.kbd || !live {
-		y, o = row.Jump("y", ty), row.Jump("op", op)
-	} else {
-		y = row.AnimateTo("y", ty, ui.Animation{Duration: motion.BarAway, Ease: motion.Ease})
-		o = row.AnimateTo("op", op, a.ease(motion.BarFade))
-	}
+	// Pushed out of the way as the wall is read down, as the reader's bar (tuck); it comes down while one of its
+	// galleries has the focus. Under less motion it fades where it is; from the keys it is there or gone at once.
+	y, o := kw.stand(c, row, 49, row.FocusWithin(), a.kbd || !live, a.still(c))
 	// Come in through the door, it comes in with the wall.
 	if run != 0 {
 		o *= unfolding(row, run, motion.Unfold.After)
@@ -398,7 +405,8 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 	if o < 1 {
 		row.Opacity(o)
 	}
-	if away {
+	// Away, or not come in yet through the door, it takes no pointer.
+	if kw.away || o <= 0 {
 		row.IgnoreInput(true)
 	}
 	row.Children(func() {
@@ -419,7 +427,7 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 			if r.X < box.X+32 || r.X+r.W > box.X+box.W-32 {
 				o := ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter}
 				if glide {
-					o.Animation = &motion.Carry
+					o.Animation = &motion.Scroll
 				}
 				b.ScrollIntoView(o)
 			}
@@ -452,7 +460,7 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 					if on || b.Hovered() || focus && a.kbd {
 						lit = 1
 					}
-					light := b.AnimateTo("light", lit, a.ease(motion.Hover))
+					light := b.AnimateTo("light", lit, a.ease(motion.FadeIn))
 					b.Children(func() {
 						if it.e != nil {
 							a.exFace(c, it.e, 20, false, 11).Opacity(lerpf(0.56, 1, light))
@@ -466,14 +474,14 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 					})
 				}
 				// The amber line under the one picked, on the index's foot: one line that slides along to the one picked on
-				// Carry, as wide as it (DESIGN.md 选中的光是一份).
+				// Carry, as wide as it.
 				if box := shelf.LayoutBounds(); picked.W > 0 {
 					line := ui.Box(c.Key("mark")).Absolute().Bottom(0).Height(2).Radius(1).Background(theme.Accent).IgnoreInput(true).AccessHidden(true)
 					lo, hi := picked.X-box.X+8, picked.X-box.X+picked.W-8
 					if a.kbd || a.still(c) {
 						lo, hi = line.Jump("lo", lo), line.Jump("hi", hi)
 					} else {
-						lo, hi = line.AnimateTo("lo", lo, motion.Carry), line.AnimateTo("hi", hi, motion.Carry)
+						lo, hi = line.AnimateTo("lo", lo, motion.Follow), line.AnimateTo("hi", hi, motion.Follow)
 					}
 					line.Left(lo).Width(max(0, hi-lo))
 				}
@@ -483,27 +491,10 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 	})
 }
 
-// trackIndex follows the wall's scroll for its index, as trackBar the reader's bar: reading down well past where the
-// index stands sends it up and away, scrolling up brings it back, by more than 6 a scroll either way.
-func (kw *kindWall) trackIndex(now time.Time) {
-	y := kw.scroll.Y
-	delta := y - kw.lastY
-	kw.lastY = y
-	if delta == 0 {
-		return
-	}
-	if delta*kw.way < 0 || now.Sub(kw.wayAt) > scrollGap {
-		kw.way = 0
-	}
-	kw.way, kw.wayAt = kw.way+delta, now
-	if kw.way > 6 || kw.way < -6 {
-		kw.away = kw.way > 0 && y > kindIndexTop+200
-	}
-}
-
 // pickGallery has the wall show the works of the gallery id alone, or all of them for ""; the one picked, picked
 // again, is all of them. The wall comes back to its start under the index, the works unfolding there from the
-// left; from the keys or under less motion they are there at once.
+// left, while the wall left goes out of focus where it stood (goneWalls); from the keys or under less motion the
+// one picked is there at once.
 func (a *App) pickGallery(c *ui.Context, kw *kindWall, id string) {
 	if id == kw.only {
 		id = ""
@@ -511,12 +502,31 @@ func (a *App) pickGallery(c *ui.Context, kw *kindWall, id string) {
 	if id == kw.only {
 		return
 	}
-	kw.only, kw.order, kw.shown, kw.endY = id, onlyOf(kw.all, id), 0, 0
+	was := kw.scroll.Y
+	kw.only, kw.order, kw.shown, kw.endY, kw.gen = id, onlyOf(kw.all, id), 0, 0, kw.gen+1
+	// The works it leaves off give their places in the queue up (wanted), as works scrolled away do.
+	shown := map[string]bool{}
+	for _, w := range kw.order {
+		shown[workKey(w)] = true
+	}
+	for _, w := range kw.all {
+		if k := workKey(w); !shown[k] {
+			if p := a.ex.pics[k]; p != nil && !p.done {
+				a.ex.away.Store(k, true)
+			}
+		}
+	}
 	kw.scroll.Y = min(kw.scroll.Y, kindIndexTop)
 	kw.pick = 0
 	if !a.kbd && !a.still(c) {
 		a.run++
 		kw.pick, kw.pickAt = a.run, c.Now()
+		// The walls left stay where they stood as the page scrolls up.
+		up := was - kw.scroll.Y
+		for i := range kw.gone {
+			kw.gone[i].up += up
+		}
+		kw.gone = append(kw.gone, goneWall{wallView: kw.shows, at: c.Now(), up: up, seen: -1})
 	}
 }
 
@@ -537,15 +547,28 @@ func onlyOf(works []exWork, id string) []exWork {
 // failed reports whether p is a picture that could not be had.
 func failed(p *exPic) bool { return p != nil && p.done && p.bmp == nil }
 
+// stands is what of works stands on a kind's wall, and so in its index's
+// counts (PAGES.md 类别页): a work whose picture cannot be had under the list
+// now shown is left off, as a site whose first screen cannot be taken is left
+// out of Explore's stream, the next standing in its place; unless no work of
+// the kind, all, has a picture to show (offline, none kept), when all stand,
+// waiting for theirs. One that could not be had under an earlier list stands
+// again, its picture asked for anew as it comes near the window (nearPic).
+func (a *App) stands(works, all []exWork) []exWork {
+	if !slices.ContainsFunc(all, func(w exWork) bool { p := a.ex.pics[workKey(w)]; return p != nil && p.bmp != nil }) {
+		return works
+	}
+	return slices.DeleteFunc(slices.Clone(works), func(w exWork) bool { p := a.ex.pics[workKey(w)]; return failed(p) && p.list == a.ex.lists })
+}
+
 // unfolding is how far e has come in, come in through the door: from 0
-// until delay into crossing run, to 1 over motion.Unfold.In.
+// until delay into crossing run, to 1 along Carry.
 func unfolding(e ui.Element, run uint64, delay time.Duration) float32 {
-	u := motion.Unfold
 	frames := []ui.Keyframe{{Value: 0}}
 	if delay > 0 { // a work picked in the index unfolds first at once: keyframes' times strictly increase
 		frames = append(frames, ui.Keyframe{At: delay, Value: 0})
 	}
-	frames = append(frames, ui.Keyframe{At: delay + u.In, Value: 1, Ease: motion.Ease})
+	frames = append(frames, ui.Keyframe{At: delay + motion.CarryFor, Value: 1, Ease: motion.TravelEase})
 	return e.Keyframes("unfold", frames, ui.KeyframeOptions{Run: run, NonMotion: true})
 }
 
@@ -575,10 +598,11 @@ func (a *App) cellIn(e ui.Element, in float32) {
 // lighting with it, and the gallery's face rises there as it lights. Opened, its ground spreads
 // into the work's page, and gathers back into it on the way back.
 func (a *App) kindTile(c *ui.Context, k string, w exWork, l wallLook, tw, th float32) {
-	pic := a.workPic(w)
 	b := ui.ButtonBase(c.Key(w.key())).Label(locales.ExploreWorkCard(w.title, w.entry.Name)).Size(tw, th).Radius(10).ClipX().ClipY().
 		Background(theme.Surface).FocusRing(false)
-	a.reach(c, b, w.entry.ID, w.url)
+	// Asked for as it comes near the window; gone far while it waits its turn, it gives its place up (nearPic).
+	pic := a.nearPic(b, w)
+	a.reach(c, b, "wall", w.entry.ID, w.url)
 	if a.lay != nil && a.layRow != "" {
 		a.layInto(page{"kind", k}, a.postID(w.url), b.LayoutBounds())
 	}
@@ -586,19 +610,12 @@ func (a *App) kindTile(c *ui.Context, k string, w exWork, l wallLook, tw, th flo
 	if focus {
 		b.FocusRing(true).FocusRingOffset(-2)
 	}
-	if !a.still(c) {
-		s := float32(1)
-		if b.Pressed() && !a.kbd {
-			s = 0.99
-		}
-		p := b.AnimateTo("press", s, ui.Animation{Duration: motion.Press, Ease: motion.Ease})
-		b.TransformOrigin(0.5, 0.5).Scale(p, p)
-	}
+	a.give(b, 0.99)
 	on := float32(0)
 	if b.Hovered() || focus {
 		on = 1
 	}
-	light := b.AnimateTo("light", on, a.ease(motion.Lean))
+	light := b.AnimateTo("light", on, a.glow())
 	look := light
 	if a.still(c) {
 		look = 0
@@ -613,7 +630,7 @@ func (a *App) kindTile(c *ui.Context, k string, w exWork, l wallLook, tw, th flo
 			if d := overhang(pic, tw, th); l.scroll && d > 1 {
 				py, z = lerpf(l.py, min(1, wallScroll*th/d), look), 1
 			}
-			img := ui.Image(c, pic.bmp).Fit(ui.Cover).ObjectPosition(l.px, py).Absolute().Opacity(a.arrived(c, pic, motion.SwapIn))
+			img := ui.Image(c, pic.bmp).Fit(ui.Cover).ObjectPosition(l.px, py).Absolute().Opacity(a.arrived(c, pic, motion.PictureIn))
 			grown(img, tw, th, z)
 			// Half as dim as a picture alone rests (toneOf): a wall of white pages stays a wall of pages, and the one
 			// under the pointer comes up whole.
@@ -621,7 +638,7 @@ func (a *App) kindTile(c *ui.Context, k string, w exWork, l wallLook, tw, th flo
 				ui.Box(c).Absolute().Fill().Background(theme.Darken).Opacity(v).IgnoreInput(true)
 			}
 		}
-		if pic == nil || !pic.done {
+		if pic != nil && !pic.done {
 			a.breathing(c, theme.Hover)
 		}
 		// The title always stands on the words' band (baked for the picture at rest), text-2, lit to text; the

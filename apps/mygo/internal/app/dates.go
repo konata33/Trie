@@ -108,6 +108,21 @@ func dateText(v *string) string { return absolute(dated(v)) }
 // recentText is a date in Home's recent lists: 今天, 昨天, else the absolute form.
 func recentText(v *string) string { return recent(dated(v)) }
 
+// ago is how long ago t was, as agents' runs are dated: 刚刚, 12 分钟前, 5 小时前, 3 天前; the absolute form past 30 days.
+func ago(t time.Time) string {
+	switch since := dateNow().Sub(t); {
+	case since < time.Minute:
+		return locales.DateJustNow()
+	case since < time.Hour:
+		return locales.DateMinutesAgo(int(since / time.Minute))
+	case since < 24*time.Hour:
+		return locales.DateHoursAgo(int(since / time.Hour))
+	case since < 30*24*time.Hour:
+		return locales.DateDaysAgo(int(since / (24 * time.Hour)))
+	}
+	return absolute(t, withTime)
+}
+
 func recent(t time.Time, p int) string {
 	if p >= dayOnly {
 		switch daysSince(t, dateNow()) {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,7 +19,9 @@ import (
 // reader's byline), goes to their author page, subscribed or not. Someone
 // not subscribed to has the page of what Explore has of them, its ID their
 // source's under Explore, "explore:<entry ID>"; its head offers the subscribe
-// pill where the menu would be.
+// pill where the menu would be. One Explore does not have, whom the library
+// keeps (a writer let go of), has the same page of what the library keeps of
+// them, "explore:<source ID>" (keptPerson).
 
 // entryPage is the author page of entry e: the subscribed source's, else
 // Explore's own.
@@ -50,7 +53,8 @@ func (a *App) openFromExplore(c *ui.Context, e *explore.Entry, opener string) {
 }
 
 // bylinePage is the page of src, the author an article shows under, when
-// there is one: a subscribed author's, or Explore's.
+// there is one: a subscribed author's, Explore's, else that of what the
+// library keeps of them.
 func (a *App) bylinePage(src *library.Source) (page, bool) {
 	if src == nil {
 		return page{}, false
@@ -70,6 +74,9 @@ func (a *App) bylinePage(src *library.Source) (page, bool) {
 		if src.FeedURL != nil && *src.FeedURL != "" && e.FeedURL != nil && *e.FeedURL == *src.FeedURL || src.ID == subscription.PersonID(e.ID) {
 			return a.entryPage(e), true
 		}
+	}
+	if a.source(src.ID) != nil {
+		return page{"author", "explore:" + src.ID}, true
 	}
 	return page{}, false
 }
@@ -93,9 +100,12 @@ func (a *App) exPersonOf(id string) *exPerson {
 	if !ok {
 		return nil
 	}
+	if a.ex.people == nil {
+		a.ex.people = map[string]*exPerson{}
+	}
 	e := a.ex.find(eid)
 	if e == nil {
-		return nil
+		return a.keptPerson(eid)
 	}
 	sig := strconv.Itoa(len(e.Posts)) + "/" + strconv.Itoa(len(e.Works)) + "/" + strconv.Itoa(a.lib.Revision)
 	if len(e.Posts) > 0 {
@@ -103,9 +113,6 @@ func (a *App) exPersonOf(id string) *exPerson {
 	}
 	if len(e.Works) > 0 {
 		sig += e.Works[0].URL
-	}
-	if a.ex.people == nil {
-		a.ex.people = map[string]*exPerson{}
 	}
 	if p := a.ex.people[eid]; p != nil && p.entry == e && p.sig == sig {
 		return p
@@ -123,6 +130,9 @@ func (a *App) exPersonOf(id string) *exPerson {
 	for _, post := range posts {
 		t := a.newTrial(e, post)
 		art := t.art
+		if _, listed := p.posts[art.ID]; listed {
+			continue // a post that moved, listed at both addresses, is one article: the newest, as Explore lists them newest first
+		}
 		if kept := a.libArticle(art.ID); kept != nil {
 			art = *kept
 		}
@@ -147,6 +157,33 @@ func (a *App) exPersonOf(id string) *exPerson {
 	return p
 }
 
+// keptPerson is someone the library keeps under source id whom Explore does
+// not have, nor the sidebar (a writer let go of), as their page shows them:
+// the source as an entry, for the pill that subscribes again, and what the
+// library keeps of them, newest first; built again once the library changes.
+func (a *App) keptPerson(id string) *exPerson {
+	i := slices.IndexFunc(a.lib.Sources, func(s library.Source) bool { return s.ID == id })
+	if i < 0 {
+		return nil
+	}
+	sig := "kept/" + strconv.Itoa(a.lib.Revision)
+	if p := a.ex.people[id]; p != nil && p.sig == sig {
+		return p
+	}
+	s := &a.lib.Sources[i]
+	e := &explore.Entry{ID: id, Name: s.DisplayName, Host: s.Host, HomeURL: s.HomeURL, Icon: s.Icon, FeedURL: s.FeedURL, SubscribedSourceID: &id}
+	src := exploreSource(e)
+	p := &exPerson{entry: e, sig: sig, au: &author{src: &src, days: -1}, works: map[string]int{}, posts: map[string]*trial{}}
+	for i := range a.lib.Articles {
+		if art := &a.lib.Articles[i]; slices.Contains(memberships(art), id) {
+			p.au.arts = append(p.au.arts, art)
+		}
+	}
+	slices.SortStableFunc(p.au.arts, byDate)
+	a.ex.people[id] = p
+	return p
+}
+
 // listedPost is the post an unsubscribed person's page lists as article id.
 func (a *App) listedPost(id string) *trial {
 	for _, p := range a.ex.people {
@@ -162,13 +199,13 @@ func (a *App) listedPost(id string) *trial {
 func (a *App) entryPic(p page, art *library.Article) (pic *favPic, wants bool) {
 	if who := a.exPersonOf(p.id); who != nil {
 		if i, ok := who.works[art.ID]; ok && a.opt.Explore != nil && i < len(who.entry.Works) {
-			// By the picture's address, as Explore keys it (workKey).
-			svc, src := a.opt.Explore, who.entry.Works[i].Image
-			return a.favPicture("work:"+src, func() image.Image {
-				if src == "" {
+			// The work's own, as Explore keys it (workPicKey).
+			svc, id, w := a.opt.Explore, who.entry.ID, who.entry.Works[i]
+			return a.favPicture(workPicKey(id, w.URL, w.Image), func() image.Image {
+				if w.Image == "" {
 					return nil
 				}
-				return dataImage(svc.Picture(bg, src))
+				return dataImage(svc.WorkPicture(bg, id, w.URL, w.Image))
 			}), true
 		}
 	}
@@ -202,7 +239,7 @@ func (a *App) sourceByline(c *ui.Context, src *library.Source) {
 	a.control(b)
 	b.Children(func() {
 		a.sourceChip(c, src, 18, 14)
-		name := ui.Text(c, nameOf(src)).TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover)))
+		name := ui.Text(c, nameOf(src)).TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 		a.underline(name, b, b.Hovered(), theme.UnderlineHover, 3)
 	})
 }

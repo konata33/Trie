@@ -59,8 +59,9 @@ func (sh *shell) init() {
 }
 
 // Open is Explore as the app wires it: the catalog in resources (resources/explore), the cache and the
-// pictures in the library's folder dir, feeds read as subscriptions read them, recommended posts' pages read as the
-// reader previews them, sites' first screens taken in hidden windows. changed is Options.Changed.
+// pictures in dir (the library's CacheDir; a publishing run's library), feeds read as subscriptions read them,
+// recommended posts' pages read as the reader previews them, sites' first screens taken in hidden windows. changed
+// is Options.Changed.
 func Open(resources, dir string, store *library.Store, subscriptions *subscription.Service, reader *reading.Service, changed func()) *Service {
 	return New(Options{
 		Resources: resources, Cache: filepath.Join(dir, "explore-cache.json"), FetchFeed: subscriptions.FetchFeed,
@@ -100,18 +101,19 @@ func (s *Service) Start() {
 			if s.o.Shots.Stale(site.Host) {
 				wait := s.o.Shots.Capture(site.Host, []string{site.HomeURL}, false)
 				go func() {
-					if wait(context.Background()) {
-						s.tell()
-					}
+					// Taken, it shows; not taken, it leaves the walls (failedShot): the page reads the list again either way.
+					wait(s.life)
+					s.tell()
 				}()
 			}
 		}
 	})
 }
 
-// Stop gives up the captures under way and those waiting, as the app's window closes, so the app quits at once
-// rather than after them (Shots.Stop).
+// Stop gives up the captures under way and those waiting, as the app quits, so it quits at once rather than after
+// them (Shots.Stop), and the reads of feeds, pages, icons and pictures under way.
 func (s *Service) Stop() {
+	s.end()
 	if s.o.Shots != nil {
 		s.o.Shots.Stop()
 	}
@@ -138,33 +140,67 @@ func (s *Service) Links() []string {
 	return out
 }
 
-// Work is loadExploreWork: the picture of one of a gallery's works (its place in Entry.Works) as a data URL, "" when it cannot be had.
+// Work is loadExploreWork: the picture of one of a gallery's works (its place in Entry.Works) as a data URL, "" when it
+// cannot be had. A work two of a gallery's lists show stands on another list's picture when its first cannot be had,
+// one listed since the first failed too.
 func (s *Service) Work(ctx context.Context, entryID string, index int) (string, error) {
 	if index < 0 {
 		return "", nil
 	}
-	src, err := s.workImage(entryID, index)
-	if err != nil || src == "" {
+	srcs, err := s.workImages(entryID, index)
+	if err != nil {
 		return "", err
 	}
-	return s.picture(ctx, src, 0), nil
+	return s.firstPicture(ctx, srcs), nil
 }
 
-// Picture is a work's picture by its address, kept as Work keeps one, as a data URL; "" when it cannot be had.
-func (s *Service) Picture(ctx context.Context, src string) string { return s.picture(ctx, src, 0) }
+// Picture is a work's picture by its address, kept as Work keeps one, as a data URL; "" when it cannot be had. One
+// that cannot be had stands on another picture of the work it is the first of, as Work does (alternates).
+func (s *Service) Picture(ctx context.Context, src string) string {
+	if found := s.picture(ctx, src, 0); found != "" || ctx.Err() != nil {
+		return found
+	}
+	return s.firstPicture(ctx, s.alternates(src))
+}
+
+// WorkPicture is Picture for gallery entryID's work at url, whose list gives src as its picture: one that cannot be had
+// stands on that work's own other pictures (workAlternates), never on those of another work listed with the same src.
+// Each picture is kept under its own address.
+func (s *Service) WorkPicture(ctx context.Context, entryID, url, src string) string {
+	if found := s.picture(ctx, src, 0); found != "" || ctx.Err() != nil {
+		return found
+	}
+	return s.firstPicture(ctx, s.workAlternates(entryID, url, src))
+}
+
+// firstPicture is the first of srcs that can be had, each fetched and kept under its own address; "" for none.
+func (s *Service) firstPicture(ctx context.Context, srcs []string) string {
+	for _, src := range srcs {
+		if found := s.picture(ctx, src, 0); found != "" || ctx.Err() != nil {
+			return found
+		}
+	}
+	return ""
+}
 
 // Shot is loadExploreShot: what stands behind an entry, as a data URL. A writer stands on their latest post's own
 // picture, the first wide enough to fill a card ("" with none: the page sets the post's words instead); a design site
 // on its own first screen, captured, or taken now when it has none. "" for an entry Explore does not know.
 func (s *Service) Shot(ctx context.Context, entryID string) (string, error) {
-	site, err := s.site(entryID)
+	return s.PostShot(ctx, entryID, "")
+}
+
+// PostShot is Shot for a writer standing on their post at post, as the page lists them ("" their latest): a feed read
+// since may list a newer post first, whose picture is not this one's. A site stands on its first screen whatever post.
+func (s *Service) PostShot(ctx context.Context, entryID, post string) (string, error) {
+	site, err := s.site(entryID, post)
 	if err != nil || site == nil {
 		return "", err
 	}
 	// Pictures not known yet may be on their way in a background read of the feed.
 	if site.Writer && len(site.Pictures) == 0 {
 		s.settled(entryID)
-		if again, err := s.site(entryID); err == nil && again != nil {
+		if again, err := s.site(entryID, post); err == nil && again != nil {
 			site = again
 		}
 	}
@@ -176,24 +212,54 @@ func (s *Service) Shot(ctx context.Context, entryID string) (string, error) {
 		}
 		return "", nil
 	}
+	return s.siteShot(ctx, site), nil
+}
+
+// SiteShot is the first screen of an entry's own site as a data URL, a writer's too (Shot stands a writer on a post's
+// picture), as Shot takes a design site's. "" for an entry Explore does not know.
+func (s *Service) SiteShot(ctx context.Context, entryID string) (string, error) {
+	site, err := s.site(entryID, "")
+	if err != nil || site == nil || site.Host == "" {
+		return "", err
+	}
+	return s.siteShot(ctx, site), nil
+}
+
+// siteShot is site's first screen: one captured is given at once and renewed in the background once stale; one not
+// taken yet is taken now. "" when there is none.
+func (s *Service) siteShot(ctx context.Context, site *siteInfo) string {
+	read := func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if data := s.captured(site.Host, 1280); data != nil {
+			return *data
+		}
+		return ""
+	}
 	if s.o.Shots == nil {
-		return s.shot(entryID), nil
+		return read()
 	}
 	if s.o.Shots.Stale(site.Host) {
 		wait := s.o.Shots.Capture(site.Host, []string{site.HomeURL}, true)
 		go func() {
-			if wait(context.Background()) {
+			if wait(s.life) {
 				s.tell()
 			}
 		}()
 	}
-	if shot := s.shot(entryID); shot != "" {
-		return shot, nil
+	if shot := read(); shot != "" {
+		return shot
+	}
+	// One that failed lately waits for shotRetry, whoever asks for it.
+	if s.o.Shots.Failed(site.Host) {
+		return ""
 	}
 	if s.o.Shots.Capture(site.Host, []string{site.HomeURL}, true)(ctx) {
-		return s.shot(entryID), nil
+		return read()
 	}
-	return "", nil
+	// The page reads the list again, which leaves a site that could not be taken off its walls.
+	s.tell()
+	return ""
 }
 
 // SourceShot is loadSourceShot: the first screen of a subscribed source's own site as a data URL, writers included
@@ -209,10 +275,12 @@ func (s *Service) SourceShot(ctx context.Context, sourceID string) (string, erro
 	}
 	h := strings.ToLower(strings.TrimPrefix(site.Host, "www."))
 	read := func() string {
-		data, err := os.ReadFile(ShotFile(s.shotsDir, h, 1280))
+		file := ShotFile(s.shotsDir, h, 1280)
+		data, err := os.ReadFile(file)
 		if err != nil {
 			return ""
 		}
+		shown(file)
 		return dataURL("image/jpeg", data)
 	}
 	if s.o.Shots == nil || !s.o.Shots.Stale(h) {
@@ -251,12 +319,13 @@ func (s *Service) Read(ctx context.Context, entryID, url, source string) (librar
 		} else if s.previews = append(s.previews, p); len(s.previews) > 8 {
 			s.previews = s.previews[len(s.previews)-8:]
 		}
+		// A preview outlasts the page that asked for it, to be shown when it comes back, but not Stop.
 		go func() {
-			t, err := s.ReadTarget(context.Background(), entryID, url)
+			t, err := s.ReadTarget(s.life, entryID, url)
 			if err == nil && s.o.Preview == nil {
 				err = errors.New("explore: Options.Preview is not set")
 			} else if err == nil {
-				p.content = s.o.Preview(context.Background(), t, or(source, "auto"))
+				p.content = s.o.Preview(s.life, t, or(source, "auto"))
 			}
 			p.err = err
 			s.pmu.Lock()
@@ -319,18 +388,24 @@ func (s *Service) fetchPicture(file, src string, minWidth int) string {
 	cached, err := os.ReadFile(file)
 	if path := "explore-works/" + filepath.Base(file); err != nil && s.held(path) {
 		// The snapshot keeps it under the same name, already shrunk; from one site, so much sooner than from its own.
-		ctx, cancel := context.WithTimeout(context.Background(), pullWait)
+		ctx, cancel := context.WithTimeout(s.life, pullWait)
 		if data := s.hosted(ctx, path); extract.ImageType(data) != "" && writeFile(file, data) == nil {
 			cached, err = data, nil
 		}
 		cancel()
 	}
 	if err == nil {
+		shown(file)
 		// One kept as it came before AVIF was converted is converted now, and kept so.
 		if extract.ImageType(cached) == "image/avif" {
-			if data, mime := reading.FromAVIF(context.Background(), cached); mime != "" && writeFile(file, data) == nil {
-				return dataURL(mime, data)
+			data, mime := reading.FromAVIF(s.life, cached)
+			if mime == "" || writeFile(file, data) != nil {
+				return ""
 			}
+			cached = data
+		}
+		// One kept as a work is no writer's card when it is too narrow for one.
+		if !fits(cached, minWidth) {
 			return ""
 		}
 		return dataURL(or(extract.ImageType(cached), "image/jpeg"), cached)
@@ -339,10 +414,10 @@ func (s *Service) fetchPicture(file, src string, minWidth int) string {
 	if get == nil {
 		get = fetch.New(6).Fetch
 	}
-	res, err := get(context.Background(), src, func(string) bool { return true }, 12*1024*1024)
+	res, err := get(s.life, src, func(string) bool { return true }, 12*1024*1024)
 	if err != nil {
 		// A connection dropped on the way is tried once more: a picture that fails is not asked for again this session.
-		res, err = get(context.Background(), src, func(string) bool { return true }, 12*1024*1024)
+		res, err = get(s.life, src, func(string) bool { return true }, 12*1024*1024)
 	}
 	if err != nil || res.Status < 200 || res.Status >= 300 {
 		return ""
@@ -352,14 +427,14 @@ func (s *Service) fetchPicture(file, src string, minWidth int) string {
 	// a picture goes as macOS's sips converts it, as the reader's do (PNG with transparency, else JPEG).
 	data, mime := res.Body, extract.ImageType(res.Body)
 	if mime == "image/avif" {
-		if data, mime = reading.FromAVIF(context.Background(), data); mime == "" {
+		if data, mime = reading.FromAVIF(s.life, data); mime == "" {
 			return ""
 		}
 	}
+	if !fits(data, minWidth) {
+		return ""
+	}
 	if img := decodeNative(res.Body); img != nil {
-		if img.Bounds().Dx() < minWidth {
-			return ""
-		}
 		// Wide enough for Explore's stage on a Retina screen; the file name carries the width so older, smaller copies are not reused.
 		var buf bytes.Buffer
 		if jpeg.Encode(&buf, shrink(img, 1200), &jpeg.Options{Quality: 82}) != nil {
@@ -375,8 +450,22 @@ func (s *Service) fetchPicture(file, src string, minWidth int) string {
 	return dataURL(mime, data)
 }
 
-// decodeNative is a picture decoded for shrinking: PNG and JPEG only; nil for anything else.
+// maxPixels is the most pixels a picture of Explore's may have, about 160 MB once decoded: a few kilobytes of a PNG
+// can stand for gigabytes of them.
+const maxPixels = 40_000_000
+
+// fits tells whether a picture, as its header tells, is at least minWidth wide (a logo or an avatar is no writer's
+// card) and has at most maxPixels; one whose header is not read here (GIF) passes, as the page reads it.
+func fits(data []byte, minWidth int) bool {
+	c, _, err := image.DecodeConfig(bytes.NewReader(data))
+	return err != nil || c.Width >= minWidth && c.Width*c.Height <= maxPixels
+}
+
+// decodeNative is a picture decoded for shrinking: PNG and JPEG only, of at most maxPixels; nil for anything else.
 func decodeNative(body []byte) image.Image {
+	if c, _, err := image.DecodeConfig(bytes.NewReader(body)); err != nil || c.Width*c.Height > maxPixels {
+		return nil
+	}
 	var img image.Image
 	var err error
 	switch extract.ImageType(body) {

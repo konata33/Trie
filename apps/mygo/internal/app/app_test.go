@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -190,14 +191,45 @@ func TestAuthorPage(t *testing.T) {
 	settle(tt)
 	// The rail: a press on a tick further down goes to its entry.
 	l := a.list("innei")
-	// It waits 8 under the head: the banner, half the window high, and the portrait's foot under it.
-	x, y := a.area.X+a.area.W-railRight-4, headHeight(850)+profileFoot+8+24
+	// It waits 8 under the head: the band, the 32 under it and the name plate (no first screen to be had here).
+	x, y := a.area.X+a.area.W-railRight-4, float32(bandFoot+portrait+8+24)
 	tt.Press(x, y)
 	tt.Frame()
 	tt.Release(x, y)
 	settle(tt)
 	if l.scroll.Y <= 0 {
 		t.Errorf("a press on the rail did not go down the page: scrolled to %v", l.scroll.Y)
+	}
+}
+
+// TestAuthorHeadShot: with the first screen of their site, an author's page
+// opens on it across the column, their face standing on its foot and their
+// name under it, beside the face; a click on it opens the site.
+func TestAuthorHeadShot(t *testing.T) {
+	a, _ := newTestApp(t)
+	screen := image.NewNRGBA(image.Rect(0, 0, 1280, 800))
+	for i := range screen.Pix {
+		screen.Pix[i] = 0xF0 // a white site, resting dimmed
+	}
+	rest, lit := toneOf(screen)
+	a.favs().pics["site:innei"] = &favPic{done: true, bmp: ui.NewBitmap(screen), rest: rest, lit: lit}
+	tt := ui.NewTester(a.View, 1280, 850)
+	settle(tt)
+	must(t, tt.Click("Innei"))
+	settle(tt)
+	col := min(a.column(), a.area.W-80)
+	left, h := a.area.X+(a.area.W-col)/2, float32(math.Round(float64(col/shotAspect)))
+	name, ok := tt.AccessByRole(ui.RoleHeading, "Innei")
+	if !ok {
+		t.Fatal("no name at the head of the page")
+	}
+	if want := (ui.Rect{X: left + faceInset + portrait + 20, Y: bandFoot + h + nameDrop}); name.Bounds.X != want.X || name.Bounds.Y != want.Y {
+		t.Errorf("the name stands at %v, not under the screen beside the face at %v", name.Bounds, want)
+	}
+	tt.ClickAt(left+col/2, bandFoot+h/2)
+	settle(tt)
+	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://innei.in/" {
+		t.Errorf("a click on the screen opened %q", urls)
 	}
 }
 

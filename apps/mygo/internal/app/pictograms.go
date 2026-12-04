@@ -36,7 +36,7 @@ type pictogramScene func(t float64, still bool, ds []sceneDot) []sceneDot
 
 var pictogramScenes = map[string]pictogramScene{
 	"loading": loadingScene, "unreachable": unreachableScene, "broken": brokenScene, "picture": pictureScene,
-	"clips": clipsScene, "favorites": favoritesScene, "mailbox": mailboxScene,
+	"favorites": favoritesScene, "mailbox": mailboxScene, "agents": agentsScene, "directions": directionsScene,
 }
 
 // pictogramFPS is how often a moving pictogram paints (motion.Pictogram):
@@ -45,15 +45,17 @@ const pictogramFPS = float32(time.Second / motion.Pictogram)
 
 // pictogram builds pictogram name, 168 wide. It paints itself again while
 // it moves, without building the view, and only while it paints: out of
-// view or with the window hidden, nothing asks for a frame.
+// view or with the window hidden, nothing asks for a frame, and its clock
+// stops, to go on where it was once it shows again.
 func (a *App) pictogram(c *ui.Context, name string) ui.Element {
 	draw := pictogramScenes[name]
 	box := ui.Box(c).Width(168).AspectRatio(200.0 / 160).Shrink(0).AccessHidden(true)
 	still := a.still(c)
-	since := *ui.Local(box, "since", func() time.Time { return c.Now() })
+	clock := ui.Local(box, "clock", func() pictogramClock { return pictogramClock{} })
 	return box.Draw(func(p *ui.Painter, r ui.Rect) {
+		clock.tick(p.Now())
 		buf := sceneBuffers.Get().(*[]sceneDot)
-		*buf = draw(p.Now().Sub(since).Seconds(), still, (*buf)[:0])
+		*buf = draw(clock.t, still, (*buf)[:0])
 		paintScene(p, r, *buf)
 		sceneBuffers.Put(buf)
 		if !still {
@@ -64,6 +66,25 @@ func (a *App) pictogram(c *ui.Context, name string) ui.Element {
 
 var sceneBuffers = sync.Pool{New: func() any { return new([]sceneDot) }}
 
+// pictogramClock is how long a pictogram has shown, in seconds: it goes on
+// from one frame painted to the next, and not over a gap longer than
+// pictogramGap, when it was out of view or its window hidden.
+type pictogramClock struct {
+	last time.Time
+	t    float64
+}
+
+const pictogramGap = 250 * time.Millisecond
+
+func (k *pictogramClock) tick(now time.Time) {
+	if d := now.Sub(k.last); !k.last.IsZero() && d > 0 && d <= pictogramGap {
+		k.t += d.Seconds()
+	}
+	if now.After(k.last) {
+		k.last = now
+	}
+}
+
 // sceneUnit is a circle of radius 1 at the origin: Fill snaps its rectangle
 // to whole pixels, so each dot is this one scaled and moved, which keeps
 // its size and place between pixels.
@@ -72,6 +93,7 @@ var sceneUnit = ui.Rect{X: -1, Y: -1, W: 2, H: 2}
 // paintScene paints ds over r, the far ones first. Grey runs from muted
 // (far) through their middle (at rest) to text (near or lit).
 func paintScene(p *ui.Painter, r ui.Rect, ds []sceneDot) {
+	ds = slices.DeleteFunc(ds, func(d sceneDot) bool { return d.a <= 0 }) // hidden: nothing to paint
 	slices.SortStableFunc(ds, func(a, b sceneDot) int { return cmp.Compare(a.z, b.z) })
 	k := float64(r.W) / 200
 	ghost := theme.Muted.Mix(theme.Text, 0.7)
@@ -390,80 +412,6 @@ func pictureScene(t float64, still bool, ds []sceneDot) []sceneDot {
 	return ds
 }
 
-// ── clips: a faint paragraph; one row lifted out of it toward you,
-// brighter, larger, raised up and to the left (its near, left end most),
-// its place keeping a faint trace like its shadow. Before it the 摘录
-// icon's two amber quote marks, following a beat late.
-
-const clipsLift = 3
-
-type clipsParts struct {
-	rows  [][]picPt
-	quote [][3]float64 // a quote mark's tail: x, y (up) and how far along, 0 to 1
-}
-
-var clipsDots = sync.OnceValue(func() clipsParts {
-	var p clipsParts
-	for i, n := range []int{22, 21, 22, 20, 22, 21, 12} {
-		var row []picPt
-		for j := range n {
-			row = append(row, picPt{62 + float64(j)*4.9, 40 + float64(i)*13.5})
-		}
-		p.rows = append(p.rows, row)
-	}
-	// The tail rises from the head's left and curls right, thinning as a pen lifts.
-	qb := [4]picPt{{-2.2, 1.6}, {-3.2, 5.4}, {-1.4, 9.4}, {1.9, 11.2}}
-	qp := make([]picPt, 81)
-	for i := range qp {
-		t := float64(i) / 80
-		u := 1 - t
-		for k := range 2 {
-			qp[i][k] = u*u*u*qb[0][k] + 3*u*u*t*qb[1][k] + 3*u*t*t*qb[2][k] + t*t*t*qb[3][k]
-		}
-	}
-	ql := picLengths(qp)
-	qt := ql[len(ql)-1]
-	qn := max(2, int(math.Round(qt/(4.3*0.78)))+1)
-	for i := range qn {
-		u := float64(i) / float64(qn-1)
-		q := picAlong(qp, ql, qt*u)
-		p.quote = append(p.quote, [3]float64{q[0], q[1], u})
-	}
-	return p
-})
-
-func clipsScene(t float64, still bool, ds []sceneDot) []sceneDot {
-	p := clipsDots()
-	drift := func(t float64) (x, y, lift float64) {
-		if still {
-			return 0, 0, 0
-		}
-		return 0.7 * picNoise(t*0.21, 31), 0.8*picNoise(t*0.27, 32) + 0.5*math.Sin(2*math.Pi*t/6.3), 0.45 * picNoise(t*0.17, 33)
-	}
-	for i, row := range p.rows {
-		for _, q := range row {
-			ds = append(ds, sceneDot{x: q[0], y: q[1], r: 1, a: 0.3, ghost: i == clipsLift})
-		}
-	}
-	row := p.rows[clipsLift]
-	fx, fy, ft := drift(t)
-	for j, q := range row {
-		u := float64(j) / float64(len(row)-1)
-		ds = append(ds, sceneDot{x: q[0] + picLerp(-4.5, -2.2, u) + fx, y: q[1] + picLerp(-6.5, -3.4, u)*(1+0.25*ft) + fy,
-			r: picLerp(1.75, 1.4, u), g: picLerp(0.85, 0.5, u), a: 1})
-	}
-	qx, qy, _ := drift(t - 0.3)
-	const s = 1.4
-	hy, hx := row[0][1]-11+qy, row[0][0]-19+qx
-	for _, x := range [2]float64{hx - 9.2*s, hx} {
-		ds = append(ds, sceneDot{x: x, y: hy, r: 1.5 * 2.05 * s, a: 1, amber: true})
-		for _, q := range p.quote {
-			ds = append(ds, sceneDot{x: x + q[0]*s, y: hy - q[1]*s, r: 1.5 * picLerp(1, 0.5, q[2]) * s, a: 1, amber: true})
-		}
-	}
-	return ds
-}
-
 // ── favorites: an unprinted plate of the 收藏 page's blocks, each with
 // its tab cut into its top-left corner. Crop marks at the plate's corners;
 // in every block a faint even halftone screen waiting for ink, the ghost
@@ -729,4 +677,76 @@ func mailboxScene(t float64, still bool, ds []sceneDot) []sceneDot {
 		now += 0.05 * picNoise(t*0.35, 93)
 	}
 	return append(ds, sceneDot{x: mailboxX, y: 23, r: 3.3 * now, a: 1, amber: true})
+}
+
+// ── agents: an empty terminal, its prompt waiting. Shown where no coding agent was
+// found on this Mac (设置 › 集成): the window's outline and title bar, the prompt's
+// chevron, and the amber cursor breathing after it; now and then a light sweeps across
+// the window, a search that found nothing.
+
+type agentsParts struct{ frame, bar, lights, prompt, cursor []picPt }
+
+var agentsDots = sync.OnceValue(func() agentsParts {
+	var p agentsParts
+	p.frame = picEven(picRoundRect(40, 30, 160, 130, 6), 5.4, true)
+	p.bar = picEven([]picPt{{45.4, 46}, {154.6, 46}}, 5.4, false)
+	p.lights = []picPt{{50, 38}, {56.5, 38}, {63, 38}}
+	p.prompt = picEven([]picPt{{56, 71}, {63, 77}, {56, 83}}, 3.1, false)
+	for row := range 4 {
+		for col := range 2 {
+			p.cursor = append(p.cursor, picPt{70 + float64(col)*2.9, 72.2 + float64(row)*2.9})
+		}
+	}
+	return p
+})
+
+var agentsSweeps = sync.OnceValue(func() passList {
+	var l passList
+	T := -1.0
+	for i := range 40 {
+		fi := float64(i)
+		d := 2.4 + 0.6*picHash(fi, 81)
+		l.passes = append(l.passes, lightPass{t: T, d: d})
+		T += d + 3.2 + 1.6*picHash(fi, 82)
+	}
+	l.end = T
+	return l
+})
+
+func agentsScene(t float64, still bool, ds []sceneDot) []sceneDot {
+	p := agentsDots()
+	xl, env := -99.0, 0.0
+	if l := agentsSweeps(); !still {
+		tw := picWrap(t, l.passes[0].t, l.end-l.passes[0].t)
+		for _, q := range l.passes {
+			if u := (tw - q.t) / q.d; u >= 0 && u <= 1 {
+				xl, env = picLerp(26, 174, picEase(u)), picStep(u/0.15)*picStep((1-u)/0.15)
+				break
+			}
+		}
+	}
+	glow := func(x float64) float64 { return env * math.Exp(-math.Pow((x-xl)/12, 2)) }
+	for _, d := range p.frame {
+		I := glow(d[0])
+		ds = append(ds, sceneDot{x: d[0], y: d[1], r: sceneR * (1 + 0.25*I), a: picLerp(0.85, 1, I), g: 0.9 * I})
+	}
+	for _, d := range p.bar {
+		I := glow(d[0])
+		ds = append(ds, sceneDot{x: d[0], y: d[1], r: 0.95, z: -0.3, a: picLerp(0.5, 1, I), g: 0.8 * I})
+	}
+	for _, d := range p.lights {
+		ds = append(ds, sceneDot{x: d[0], y: d[1], r: 1.6, z: -0.2, a: 0.7, g: 0.6 * glow(d[0])})
+	}
+	for _, d := range p.prompt {
+		I := glow(d[0])
+		ds = append(ds, sceneDot{x: d[0], y: d[1], r: 1.15, z: 0.3, a: 1, g: 0.3 + 0.7*I})
+	}
+	on := 1.0
+	if !still { // the cursor breathing, 1.2 s a breath
+		on = 0.25 + 0.75*picStep(0.5+0.5*math.Sin(2*math.Pi*t/1.2)*1.6)
+	}
+	for _, d := range p.cursor {
+		ds = append(ds, sceneDot{x: d[0], y: d[1], r: 1.15, z: 0.3, a: on, amber: true})
+	}
+	return ds
 }

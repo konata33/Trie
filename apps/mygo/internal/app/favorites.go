@@ -34,11 +34,15 @@ type favState struct {
 	shelves, keeps ui.ScrollState // the map's page; an author's, from its top on each visit
 	rail           ui.ScrollState // the strip beside a block zoomed into, when it is taller than the window
 	railFor        string         // the block the strip was last brought to
+	railAt         ui.Rect        // and where in the strip it stood then
 	query          string
 	search         bool
 	kind           string    // the block of the map zoomed into, if any (favmap.go)
+	from           string    // and the one zoomed out of last, whose keeps fly back into it
 	reopen         string    // a block let go of whole and brought back by 撤销: zoomed into again as it shows
-	reopenAt       time.Time // the first frame after 撤销 was pressed for it
+	reshelf        string    // a writer whose last keep was let go of on their page, brought back by 撤销: their page opens again
+	reshelfAt      shelfAt   // where it opens: where it was left
+	reopenAt       time.Time // the first frame after 撤销 was pressed for either
 	turned         time.Time // when the map last zoomed in or out
 	place          string    // the author whose page was open last: the tab goes back to it
 	lastQuery      string
@@ -52,16 +56,48 @@ type favState struct {
 	focused        string    // the card that had the focus in the last build
 	focus          string    // the card to take the focus in the next build
 	cards          []favCard // the cards the last build showed, in order
-	leftAt         time.Time // when a card last left: the rest close up once it has faded
 	pending        string    // an author to let go of once the page has folded back to them
 	pendingKbd     bool
+	handing        []string                // their sheet and keeps, gone: the keys hand on from them once the page's cards are built
+	pendingAt      shelfAt                 // and where their page was left
 	crossing       uint64                  // the run of the last crossing between the shelves and an author
 	shades         map[shadeKey]*ui.Bitmap // the shades baked (shade), by shape
+	picked         []string                // the keeps chosen with ⌘ for a new direction, as they were chosen
+	back           *move                   // the move back from an article the focus was last given back on
+}
+
+// pick chooses keep id for a new direction, or lets it go if it was (收藏 选几件新建方向).
+func (fs *favState) pick(id string) {
+	if i := slices.Index(fs.picked, id); i >= 0 {
+		fs.picked = slices.Delete(fs.picked, i, i+1)
+		return
+	}
+	fs.picked = append(fs.picked, id)
+}
+
+// unpick lets go of the choice of keeps ids as they are let go of, so that
+// kept again they come back unchosen; it gives back those that were chosen.
+func (fs *favState) unpick(ids ...string) (was []string) {
+	fs.picked = slices.DeleteFunc(fs.picked, func(id string) bool {
+		if slices.Contains(ids, id) {
+			was = append(was, id)
+			return true
+		}
+		return false
+	})
+	return was
 }
 
 type favCard struct {
 	key string
 	box ui.Rect
+}
+
+// shelfAt is where an author's page was left: how far down, and the card
+// the keyboard was on.
+type shelfAt struct {
+	y    float32
+	card string
 }
 
 func (a *App) favs() *favState {
@@ -214,7 +250,7 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 		}
 	}
 	// The pages captured are kept here too.
-	anyKept := a.anyKept() || len(a.shelved("")) > 0
+	anyKept := a.anyKept()
 	cols := 1
 	if min(a.area.W, 1200)-64 >= 704 {
 		cols = 2
@@ -224,6 +260,14 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 	quiet := a.kbd || fs.lastQuery != fs.query || fs.lastCols != cols
 	stop := ""
 	if live {
+		// Back by the keys, the focus comes back to what opened the page left: the card of an article, the sheet
+		// of a writer.
+		if m := a.came; a.kbd && m != nil && m != fs.back && m.kbd && m.depth == motion.Back && m.to == p {
+			fs.back, fs.focus = m, fs.cursor
+			if id == "" && fs.place != "" {
+				fs.focus = "a:" + fs.place
+			}
+		}
 		fs.place = id
 		fs.lastQuery, fs.lastCols = fs.query, cols
 		// An author with nothing kept any more sends you back to the authors.
@@ -233,7 +277,7 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 		stop = fs.tabStop()
 		fs.cards, fs.focused = fs.cards[:0], ""
 		if fs.pending != "" && id == "" {
-			a.letGoPending(c, groups)
+			a.letGoPending(c)
 		}
 	}
 	found := shown
@@ -248,13 +292,9 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 		st = &fs.keeps
 	}
 	pictured := anyKept && !searching && cur != nil
-	packs := 0
-	if id == "" {
-		packs = len(a.shelved(fs.query))
-	}
 	// The block zoomed into: a search that leaves it nothing shows the map, and clearing the search comes back to
 	// it (favMap); gone from what is kept, it is let go.
-	blocks := a.blocks(groups, fs.query)
+	blocks := mapBlocks(groups)
 	// A block whose last keep was let go and brought back by 撤销 opens again once its keeps are back.
 	if fs.reopen != "" && live {
 		if fs.reopenAt.IsZero() {
@@ -264,7 +304,27 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 		case c.Now().Sub(fs.reopenAt) > 2*time.Second || fs.kind != "" || id != "":
 			fs.reopen = ""
 		case slices.ContainsFunc(blocks, func(b mapBlock) bool { return b.key == fs.reopen }):
-			fs.kind, fs.turned, fs.reopen = fs.reopen, c.Now(), ""
+			fs.from, fs.kind, fs.turned, fs.reopen = "", fs.reopen, c.Now(), ""
+		default:
+			c.After(50 * time.Millisecond)
+		}
+	}
+	// So does the page of a writer whose last keep was let go of on it.
+	if w := fs.reshelf; w != "" && live {
+		if fs.reopenAt.IsZero() {
+			fs.reopenAt = c.Now()
+		}
+		switch {
+		case c.Now().Sub(fs.reopenAt) > 2*time.Second || id != "":
+			fs.reshelf = ""
+		case slices.ContainsFunc(groups, func(g *favGroup) bool { return g.src.ID == w }):
+			fs.reshelf = ""
+			a.enterShelf(c, w)
+			// Where it was left: as far down, and from the keys on the card they were on.
+			fs.keeps.Y = fs.reshelfAt.y
+			if fs.focus == favFirst && fs.reshelfAt.card != "" {
+				fs.focus = fs.reshelfAt.card
+			}
 		default:
 			c.After(50 * time.Millisecond)
 		}
@@ -272,12 +332,16 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 	isKind := func(b mapBlock) bool { return b.key == fs.kind }
 	zoomed := fs.kind != "" && slices.ContainsFunc(blocks, isKind)
 	if fs.kind != "" && !zoomed {
-		if _, all := a.kept(""); !slices.ContainsFunc(a.blocks(all, ""), isKind) {
+		if _, all := a.kept(""); !slices.ContainsFunc(mapBlocks(all), isKind) {
 			fs.kind = ""
 		}
 	}
 	sc := ui.Scroll(c.Key("scroll")).TrackScroll(st).Grow(1).FillWidth().Scrollbars(false)
 	view := sc.LayoutBounds()
+	if view.H <= 0 {
+		// Its first frame, not laid out yet: the content area, which it fills, so that the map stands where it rests.
+		view.H = a.area.H
+	}
 	var drawn []*library.Article
 	sc.Children(func() {
 		ui.Column(c).FillWidth().MinHeight(view.H).Children(func() {
@@ -289,14 +353,26 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 					if id != "" {
 						a.backLink(c, locales.TabFavorites())
 					}
-					if id == "" && zoomed && a.backButton(c, locales.TabFavorites()) {
-						a.zoomTo(c, "")
+					if id == "" && zoomed {
+						// The way out of the block comes and goes with it, fading where it stands.
+						ui.Row(c.Key("unzoom")).Transition(a.fades(c)).Children(func() {
+							if a.backButton(c, locales.TabFavorites()) {
+								a.zoomTo(c, "")
+							}
+						})
 					}
 					if searching {
-						ui.Text(c, locales.FavoritesMatches(len(found)+packs)).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).
+						ui.Text(c, locales.FavoritesMatches(len(found))).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).
 							FontFeatures(theme.Numbers).NoWrap().Role(ui.RoleStatus)
 					}
 				}, func() {
+					if refs := a.pickedRefs(); len(refs) > 0 {
+						ui.Row(c.Key("picked")).Transition(a.fades(c)).Children(func() {
+							if b := a.control(a.button(c, locales.DirectionsNew(), btnOpt{kind: secondary, key: "new-direction"})); b.Clicked() && live {
+								a.newDirection(b.Bounds(), refs, func() { fs.picked = nil })
+							}
+						})
+					}
 					if anyKept || searching {
 						a.searchField(c, &fs.query, &fs.search, locales.FavoritesSearch(), locales.FavoritesSearchPlaceholder())
 					}
@@ -314,7 +390,7 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 					band()
 					a.emptyState(c, "favorites", locales.FavoritesEmptyTitle(), "", nil)
 				})
-			case searching && len(found) == 0 && packs == 0:
+			case searching && len(found) == 0:
 				frame(c).Padding(0, 32, 140, 32).Children(func() {
 					band()
 					a.emptyState(c, "", "", locales.FavoritesNoMatches(), nil)
@@ -351,6 +427,11 @@ func (a *App) favoritesPage(c *ui.Context, id string, live bool) {
 	if live {
 		a.scrolling = st
 		a.warmKeeps(drawn)
+		// Let go of as the page came back (letGoPending), before its cards were built: their places are known now.
+		if h := fs.handing; h != nil {
+			fs.handing = nil
+			fs.handOn(h[0], h[1:]...)
+		}
 	}
 }
 
@@ -383,8 +464,9 @@ func (a *App) card(b ui.Element, key, stop string, live bool) {
 		return
 	}
 	fs.cards = append(fs.cards, favCard{key, b.LayoutBounds()})
-	// Into an author from the keys, the focus goes to their first card.
-	if fs.focus == key || fs.focus == favFirst && len(fs.cards) == 1 {
+	// Into an author from the keys, the focus goes to their first card. Asked for on the way to another page (a.next),
+	// it waits for that page rather than going to a card of the page left.
+	if a.next == nil && (fs.focus == key || fs.focus == favFirst && len(fs.cards) == 1) {
 		fs.cursor = key
 		fs.focus = ""
 		b.Focus().ScrollIntoView()
@@ -397,21 +479,155 @@ func (a *App) card(b ui.Element, key, stop string, live bool) {
 	}
 }
 
-// listMove is how a card or an author moves as others come and go: the
-// rest close up on Land, not past their place (DESIGN.md 出现和补位),
-// once what left has faded (150 ms, out of focus); one coming back rises 4
-// out of a 2 px blur. Quiet changes do none of it.
+// listMove is how a card, a title or an author moves as others come and go
+// (DESIGN.md 增删和重排): the rest go to their new places and sizes
+// together, on the standard spring; one leaving shrinks and fades where it
+// stood, on the quick one's time; one coming back grows out of its place as
+// they make room. Quiet changes do none of it.
 func (a *App) listMove(c *ui.Context, quiet bool) ui.ElementTransition {
-	f := motion.Land
-	if now := c.Now(); now.Sub(a.favs().leftAt) < motion.Leave+motion.State {
-		f.Delay = motion.Leave
+	return a.mapTr(c, nil, quiet)
+}
+
+// shrunk is how small what leaves a list shrinks to as it fades, and what
+// comes back grows from.
+const shrunk = 0.92
+
+// cellMove is how a cell of a grid of cards goes in a build (gridMoves): now, it swaps; run counts its swaps, its
+// fade's run; whole, its last swap was cut short and it shows whole; late, it comes in as others move or in the place
+// of one going; either comes in at in, once its place is clear.
+type cellMove struct {
+	run              uint64
+	now, late, whole bool
+	in               time.Duration
+}
+
+// gridPlaces is where each cell of a grid stands and how many times it has swapped, as this frame builds it (at, runs)
+// and as the frame before did (was, ran); cut is the swap each cell was last shown whole after.
+type gridPlaces struct {
+	at, was   map[string]int
+	runs, ran map[string]uint64
+	cut       map[string]uint64
+	frame     time.Time
+}
+
+// gridMoves is how the cells of a grid cols across, ids in order, go in this frame, from where the frame before had
+// them (kept on grid; DESIGN.md 增删和重排); built again within the frame, the same. A cell going one step along its
+// row the way most go slides there (listMove). One changing rows, or going any other way, would cross the cards
+// between: it swaps, fading out where it stood and in at its new place once that is clear (gridCell). One coming in,
+// as others move or in the place of one going, waits for its place too: until the one there has slid most of its way
+// out (cleared), or faded where it stood; one let go of fades there as its Exit has it, over FadeOut when bare
+// (gridCell). moving is whether this frame animates: from the keys, under less motion or quietly, every cell is simply
+// where it goes, a swap on its way too, shown whole there.
+func gridMoves(c *ui.Context, grid ui.Element, ids []string, cols int, moving, bare bool) []cellMove {
+	g := ui.Local(grid, "places", func() gridPlaces { return gridPlaces{cut: map[string]uint64{}} })
+	if now := c.Now(); !now.Equal(g.frame) {
+		g.was, g.ran, g.frame = g.at, g.runs, now
 	}
-	t := ui.ElementTransition{Animation: &f, Position: true, ExitDuration: motion.Leave, ExitEase: motion.Ease,
-		Enter: &ui.Motion{Y: 4, Blur: 2}, Exit: &ui.Motion{Blur: 2}}
-	if quiet {
-		return motion.Instant(t)
+	steps := map[int]int{}
+	for i, id := range ids {
+		if j, ok := g.was[id]; ok && j != i {
+			steps[i-j]++
+		}
 	}
-	return a.tr(c, t)
+	way := 1
+	if steps[-1] > steps[1] {
+		way = -1
+	}
+	out := make([]cellMove, len(ids))
+	at, runs := make(map[string]int, len(ids)), make(map[string]uint64, len(ids))
+	for i, id := range ids {
+		j, was := g.was[id]
+		runs[id] = g.ran[id]
+		switch {
+		case !moving:
+			if runs[id] > 0 {
+				g.cut[id] = runs[id]
+			}
+		case !was:
+			out[i].late = true
+		case j != i && (i-j != way || cols > 1 && i/cols != j/cols):
+			runs[id]++
+			out[i].now = true
+		}
+		out[i].run, out[i].whole = runs[id], runs[id] > 0 && g.cut[id] == runs[id]
+		at[id] = i
+	}
+	g.at, g.runs = at, runs
+	// When each place coming into is clear, by what stood there the frame before.
+	stood := make(map[int]string, len(g.was))
+	for id, j := range g.was {
+		stood[j] = id
+	}
+	for i := range out {
+		if !out[i].now && !out[i].late {
+			continue
+		}
+		var in time.Duration
+		if id, ok := stood[i]; ok {
+			k, stays := at[id]
+			switch {
+			case !stays && bare, stays && out[k].now:
+				in = motion.FadeOut
+			default:
+				in = cleared
+			}
+		}
+		if out[i].now {
+			in = max(in, motion.FadeOut)
+		}
+		out[i].in = in
+	}
+	return out
+}
+
+// cleared is when a place is clear of the card sliding out of it: some four-fifths of its way on the standard spring,
+// past where the words of the one coming would start.
+const cleared = motion.CarryFor * 2 / 5
+
+// swapFade is a swapping cell's opacity: out where it stands over FadeOut, then, from in, when its new place is clear,
+// in there along the standard spring.
+func swapFade(in time.Duration) []ui.Keyframe {
+	out := []ui.Keyframe{{Value: 1}, {At: motion.FadeOut, Value: 0, Ease: motion.Ease}}
+	if in > motion.FadeOut {
+		out = append(out, ui.Keyframe{At: in, Value: 0})
+	}
+	return append(out, ui.Keyframe{At: max(in, motion.FadeOut) + motion.CarryFor, Value: 1, Ease: motion.TravelEase})
+}
+
+// gridCell gives cell its move (gridMoves) on listMove: swapping, it keeps its place and size while it fades out, takes
+// the new ones unseen, and fades in (swapFade); its swap cut short, it shows whole; coming in late, its Enter waits
+// until its place is clear. bare is a card of words without a ground of its own, which the cards sliding into its
+// place would show through as it leaves: it fades out over FadeOut, as a swapping one does.
+func (a *App) gridCell(c *ui.Context, cell ui.Element, m cellMove, quiet, bare bool) {
+	t := a.listMove(c, quiet)
+	if bare && t.ExitDuration > 0 {
+		t.ExitDuration = motion.FadeOut
+	}
+	switch {
+	case m.now:
+		t.Animation, t.ExitDelay = &ui.Animation{Duration: time.Nanosecond, Delay: motion.FadeOut}, -1
+	case m.late && m.in > 0 && t.Animation != nil:
+		in := *t.Animation
+		in.Delay = m.in
+		t.Animation, t.ExitDelay = &in, -1
+	}
+	cell.Transition(t)
+	// A swap's fade plays as a run of its own; cut short, one more run ends it, for the next swap to start from whole.
+	switch {
+	case m.whole:
+		cell.Keyframes("swap", []ui.Keyframe{{Value: 1}, {At: time.Nanosecond, Value: 1}}, ui.KeyframeOptions{Run: 2*m.run + 1})
+	case m.run > 0:
+		cell.Opacity(cell.Keyframes("swap", swapFade(m.in), ui.KeyframeOptions{Run: 2 * m.run, NonMotion: true}))
+	}
+}
+
+// fades is how what holds a view comes and goes as the view changes where
+// it stands: it fades in over motion.FadeIn and out over motion.FadeOut,
+// moving nothing. What flies into it or out of it is drawn over it, at its
+// own opacity.
+func (a *App) fades(c *ui.Context) ui.ElementTransition {
+	return a.tr(c, ui.ElementTransition{Duration: motion.FadeIn, Ease: motion.Ease, ExitDuration: motion.FadeOut, Colors: true,
+		Enter: &ui.Motion{}, Exit: &ui.Motion{}})
 }
 
 // scene is the head of an author's page (ShelfHead): their own site edge
@@ -430,7 +646,7 @@ func (a *App) scene(c *ui.Context, p page, g *favGroup, live bool) {
 		if pic != nil {
 			bright = pic.lit
 		}
-		bright = sc.AnimateTo("bright", bright, a.ease(motion.Lean))
+		bright = sc.AnimateTo("bright", bright, a.glow())
 		ctx := fs.ctx == key
 		menu := ui.ContextMenuBase(c, sc, &ctx)
 		a.shelfMenu(c, menu, g, true)
@@ -488,7 +704,11 @@ func (a *App) share(c *ui.Context, e ui.Element, p page, match any, live bool) {
 		// pages they leave and reach: drawn into a bitmap of their own while they fly, their clips (the frame
 		// folding, the face's circle) cut there unscaled, rather than as masks drawn on the CPU every frame.
 		e.Transition(a.tr(c, m.depth.Crossing().Shared(match)))
-		if c.Now().Sub(a.movedAt) < crossingTime {
+		if _, name := match.(favNameMatch); name {
+			// A name's characters go from the other's places and sizes to its own, on its own line: laid out at
+			// each box on the way, a name 40 tall would wrap in the sheet's narrow one.
+			e.ContentTransition(ui.ContentTransition{Morph: true})
+		} else if c.Now().Sub(a.movedAt) < crossingTime {
 			e.Cache()
 		}
 		return
@@ -553,7 +773,7 @@ func (a *App) sceneWords(c *ui.Context, p page, g *favGroup, h float32, live boo
 							}
 							a.control(site)
 							site.Children(func() {
-								t := ui.Text(c, host).TextColor(site.AnimateColor("fg", color, a.ease(motion.Hover)))
+								t := ui.Text(c, host).TextColor(site.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 								if site.Hovered() {
 									t.Underline().UnderlineOffset(3)
 								}
@@ -602,8 +822,8 @@ func (a *App) moreMenu(c *ui.Context, key, label string, shown bool, build func(
 	if t.Hovered() {
 		color, ground = theme.Text, theme.MoreGroundHover
 	}
-	fg := t.AnimateColor("fg", color, a.ease(motion.Hover))
-	t.Background(t.AnimateColor("bg", ground, a.ease(motion.Hover))).TextColor(fg).InsetShadow(0, 0, 0, 1, theme.Line)
+	fg := t.AnimateColor("fg", color, a.ease(motion.FadeIn))
+	t.Background(t.AnimateColor("bg", ground, a.ease(motion.FadeIn))).TextColor(fg).InsetShadow(0, 0, 0, 1, theme.Line)
 	if t.FocusVisible() {
 		t.FocusRing(true)
 	}
@@ -612,7 +832,7 @@ func (a *App) moreMenu(c *ui.Context, key, label string, shown bool, build func(
 	if shown || open || t.FocusVisible() {
 		show = 1
 	}
-	t.Opacity(t.AnimateTo("show", show, a.ease(motion.Hover)))
+	t.Opacity(t.AnimateTo("show", show, a.ease(motion.FadeIn)))
 	// The menu opens on the press; while it is open, the middle dot is amber.
 	t.Children(func() { a.dotIcon(c, t, "more", 16, iconLook{lit: open, ink: fg}) })
 	build(m)
@@ -726,24 +946,32 @@ type favPic struct {
 	done      bool
 	bmp       *ui.Bitmap
 	soft      *image.NRGBA              // blurred once, for the soft pool under the words (softOf)
-	haze      *ui.Bitmap                // blurred lightly, for a site's first screen behind a page's head (hazeOf)
 	pools     map[[9]float32]*ui.Bitmap // and cut to the pool, for each place it is drawn at (pool)
 	rest, lit float32
 	shown     time.Time // when it first showed: it fades in once
+	asked     *move     // the move that brought the page it was last asked for on
 }
 
-// favPicture asks for a picture once: load gives it, nil for none.
+// favPicture asks for a picture: load gives it, nil for none. One none could
+// be had of is asked for again on the next page that shows it (another move
+// has brought a page), never again while that page shows; meanwhile it stays
+// none, so nothing shows it on its way.
 func (a *App) favPicture(key string, load func() image.Image) *favPic {
 	fs := a.favs()
-	if p := fs.pics[key]; p != nil || a.warming {
+	p := fs.pics[key]
+	if a.warming || p != nil && (!p.done || p.bmp != nil || p.asked == a.came) {
 		return p
 	}
-	p := &favPic{rest: 0.84, lit: 1}
-	fs.pics[key] = p
+	if p == nil {
+		p = &favPic{rest: 0.84, lit: 1}
+		fs.pics[key] = p
+	}
+	came := a.came
+	p.asked = came
 	a.do(func() func() {
-		got := favPic{done: true, rest: 0.84, lit: 1}
+		got := favPic{done: true, rest: 0.84, lit: 1, asked: came}
 		if img := load(); img != nil && !img.Bounds().Empty() {
-			got.bmp, got.soft, got.haze = ui.NewBitmap(img), softOf(img), ui.NewBitmap(hazeOf(img))
+			got.bmp, got.soft = ui.NewBitmap(img), softOf(img)
 			got.pools = map[[9]float32]*ui.Bitmap{}
 			got.rest, got.lit = toneOf(img)
 		}
@@ -752,8 +980,9 @@ func (a *App) favPicture(key string, load func() image.Image) *favPic {
 	return p
 }
 
-// sitePic is an author's own site's first screen (loadSourceShot); for
-// someone only Explore has, what Explore shows of them.
+// sitePic is an author's own site's first screen (loadSourceShot), someone's
+// only Explore has too, and that of a writer let go of whom only the library
+// keeps (keptPerson).
 func (a *App) sitePic(src *library.Source) *favPic {
 	svc, id := a.opt.Explore, src.ID
 	return a.favPicture("site:"+id, func() image.Image {
@@ -761,10 +990,14 @@ func (a *App) sitePic(src *library.Source) *favPic {
 			return nil
 		}
 		shot := svc.SourceShot
-		if eid, ok := strings.CutPrefix(id, "explore:"); ok {
-			id, shot = eid, svc.Shot
+		eid, entry := strings.CutPrefix(id, "explore:")
+		if entry {
+			id, shot = eid, svc.SiteShot
 		}
 		data, err := shot(bg, id)
+		if data == "" && entry {
+			data, err = svc.SourceShot(bg, id)
+		}
 		if err != nil {
 			return nil
 		}
@@ -819,17 +1052,6 @@ func toneOf(img image.Image) (rest, lit float32) {
 func softOf(img image.Image) *image.NRGBA {
 	b := img.Bounds()
 	w, h := 96, max(1, b.Dy()*96/max(1, b.Dx()))
-	small := image.NewNRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(small, small.Bounds(), img, b, xdraw.Src, nil)
-	return gaussian(small, 1.5)
-}
-
-// hazeOf is img blurred so that its words cannot be read, a screen's body
-// type and its headings alike, while its colours, pictures and layout still
-// show whose it is: 200 across, about 8 points of blur at a banner's width.
-func hazeOf(img image.Image) *image.NRGBA {
-	b := img.Bounds()
-	w, h := 200, max(1, b.Dy()*200/max(1, b.Dx()))
 	small := image.NewNRGBA(image.Rect(0, 0, w, h))
 	xdraw.CatmullRom.Scale(small, small.Bounds(), img, b, xdraw.Src, nil)
 	return gaussian(small, 1.5)
@@ -1015,9 +1237,15 @@ func (a *App) tiles(c *ui.Context, p page, label string, list []*library.Article
 	if cols == 2 {
 		tracks = append(tracks, ui.Fr(1))
 	}
-	ui.Grid(c.Key("tiles")).ColumnTracks(tracks...).Gap(24).Margin(8, 0, 0, 0).Role(ui.RoleList).Label(label).Children(func() {
-		for _, art := range list {
-			a.tile(c, p, art, byline, len(list) == 1 && cols > 1, cols, quiet, stop, live)
+	grid := ui.Grid(c.Key("tiles")).ColumnTracks(tracks...).Gap(24).Margin(8, 0, 0, 0).Role(ui.RoleList).Label(label)
+	grid.Children(func() {
+		ids := make([]string, len(list))
+		for i, art := range list {
+			ids[i] = art.ID
+		}
+		moves := gridMoves(c, grid, ids, cols, live && !quiet && !a.still(c), false)
+		for i, art := range list {
+			a.tile(c, p, art, byline, len(list) == 1 && cols > 1, cols, quiet, stop, live, moves[i])
 		}
 	})
 }
@@ -1025,15 +1253,16 @@ func (a *App) tiles(c *ui.Context, p page, label string, list []*library.Article
 // tile is a keep (Tile): its own picture with its title written into the
 // lower-left corner, or, without one, its own first page: the title and
 // its opening paragraphs, fading out at the foot. Every keep is the same
-// shape, so a row never jumps when one leaves.
-func (a *App) tile(c *ui.Context, p page, art *library.Article, byline, wide bool, cols int, quiet bool, stop string, live bool) {
+// shape, so a row never jumps when one leaves; one changing rows fades out
+// and in rather than crossing the others (m, gridMoves).
+func (a *App) tile(c *ui.Context, p page, art *library.Article, byline, wide bool, cols int, quiet bool, stop string, live bool, m cellMove) {
 	fs := a.favs()
 	key := "k:" + art.ID
 	cell := ui.Box(c.Key(key)).FillWidth()
 	if wide {
 		cell.ColumnSpan(cols)
 	}
-	cell.Transition(a.listMove(c, quiet))
+	a.gridCell(c, cell, m, quiet, false)
 	hover := cell.Hovered()
 	wants := art.Preview != nil && art.Preview.HasImage
 	var pic *favPic
@@ -1082,8 +1311,8 @@ func (a *App) tile(c *ui.Context, p page, art *library.Article, byline, wide boo
 			if hover {
 				ground, edge = theme.PaperHover, theme.Line
 			}
-			paper = b.AnimateColor("bg", ground, a.ease(motion.Hover))
-			b.Background(paper).InsetShadow(0, 0, 0, 1, b.AnimateColor("edge", edge, a.ease(motion.Hover)))
+			paper = b.AnimateColor("bg", ground, a.ease(motion.FadeIn))
+			b.Background(paper).InsetShadow(0, 0, 0, 1, b.AnimateColor("edge", edge, a.ease(motion.FadeIn)))
 		}
 		if warming {
 			// Opacity only, so it keeps breathing under less motion.
@@ -1122,10 +1351,11 @@ func (a *App) tile(c *ui.Context, p page, art *library.Article, byline, wide boo
 				if a.kbd {
 					lean = b.Jump("lean", lean)
 				} else {
-					lean = b.AnimateTo("lean", lean, ui.Animation{Duration: motion.Lean, Ease: motion.Ease})
+					lean = b.AnimateTo("lean", lean, motion.Carry)
 				}
 				ph := ui.Box(c.Key("picture")).Absolute().Fill().IgnoreInput(true).AccessHidden(true)
-				if pic == nil || !pic.done {
+				// Only while it is on its way: one not asked for yet, far from the view, rests.
+				if pic != nil && !pic.done {
 					ph.Opacity(1 - 0.45*breathe(ph.Loop("breathe", 2*motion.Breathe, ui.Linear)))
 				}
 				ph.Children(func() {
@@ -1182,7 +1412,7 @@ func (a *App) tile(c *ui.Context, p page, art *library.Article, byline, wide boo
 		if hover {
 			edge = theme.EdgeHover
 		}
-		ui.Box(c.Key("edge")).Absolute().Fill().Radius(12).IgnoreInput(true).AccessHidden(true).InsetShadow(0, 0, 0, 1, b.AnimateColor("hairline", edge, a.ease(motion.Hover)))
+		ui.Box(c.Key("edge")).Absolute().Fill().Radius(12).IgnoreInput(true).AccessHidden(true).InsetShadow(0, 0, 0, 1, b.AnimateColor("hairline", edge, a.ease(motion.FadeIn)))
 		ctx := fs.ctx == key
 		menu := ui.ContextMenuBase(c, b, &ctx)
 		a.keepMenu(c, menu, p, art, true)
@@ -1360,11 +1590,11 @@ func (a *App) enterShelf(c *ui.Context, id string) {
 	}
 }
 
-// letGo lets go of one keep; an author's last, on their own page, goes as
-// their shelf does.
+// letGo lets go of one keep; an author's last, on their own page, searched
+// or not, goes as their shelf does.
 func (a *App) letGo(c *ui.Context, p page, art *library.Article) {
 	fs := a.favs()
-	if p.id != "" && strings.TrimSpace(fs.query) == "" {
+	if p.id != "" {
 		_, groups := a.kept("")
 		for _, g := range groups {
 			if g.src.ID == p.id && len(g.list) == 1 {
@@ -1384,7 +1614,7 @@ func (a *App) letGo(c *ui.Context, p page, art *library.Article) {
 		}
 		fs.handOn("k:"+art.ID, gone...)
 	}
-	a.unkeep(c, []*library.Article{art}, nil)
+	a.unkeep(c, []*library.Article{art}, nil, nil)
 }
 
 // letGoShelf lets go of an author's whole shelf. From their own page, the
@@ -1392,14 +1622,14 @@ func (a *App) letGo(c *ui.Context, p page, art *library.Article) {
 func (a *App) letGoShelf(c *ui.Context, g *favGroup) {
 	fs := a.favs()
 	if a.page == (page{"favorites", g.src.ID}) {
-		fs.pending, fs.pendingKbd = g.src.ID, a.kbd
+		fs.pending, fs.pendingKbd, fs.pendingAt = g.src.ID, a.kbd, shelfAt{fs.keeps.Y, fs.focused}
 		a.back(c)
 		return
 	}
 	if a.kbd {
 		fs.handOn("a:"+g.src.ID, keepKeys(g)...)
 	}
-	a.unkeep(c, g.list, g)
+	a.unkeep(c, g.list, g, nil)
 }
 
 // keepKeys are the cards of g's keeps, which leave with their writer.
@@ -1412,8 +1642,8 @@ func keepKeys(g *favGroup) []string {
 }
 
 // letGoPending lets go of the author asked for once the page has folded
-// back to them.
-func (a *App) letGoPending(c *ui.Context, groups []*favGroup) {
+// back to them: all they keep, whatever a search shows.
+func (a *App) letGoPending(c *ui.Context) {
 	fs := a.favs()
 	if a.next != nil {
 		return
@@ -1422,14 +1652,15 @@ func (a *App) letGoPending(c *ui.Context, groups []*favGroup) {
 		c.After(wait)
 		return
 	}
-	id := fs.pending
+	id, at := fs.pending, fs.pendingAt
 	fs.pending = ""
+	_, groups := a.kept("")
 	for _, g := range groups {
 		if g.src.ID == id {
 			if fs.pendingKbd {
-				fs.handOn("a:"+id, keepKeys(g)...)
+				fs.handing = append([]string{"a:" + id}, keepKeys(g)...)
 			}
-			a.unkeep(c, g.list, g)
+			a.unkeep(c, g.list, g, &at)
 		}
 	}
 }
@@ -1458,10 +1689,12 @@ func (fs *favState) handOn(key string, gone ...string) {
 
 // unkeep lets go of keeps at once (letGo); the notice that follows
 // offers 撤销, which puts each back with the time it was kept, so in its old
-// place. Letting go of a shelf (g), the author's face lifts off the page
-// onto the notice and goes back on 撤销; from the keyboard, or under less
-// motion, nothing flies.
-func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup) {
+// place, chosen for a new direction again if it was. Letting go of a shelf
+// (g), the author's face lifts off the page onto the notice and goes back on
+// 撤销; from the keyboard, or under less motion, nothing flies. own is where
+// the author's own page was left when the shelf went from it: 撤销 opens it
+// again there.
+func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup, own *shelfAt) {
 	if len(list) == 0 {
 		return
 	}
@@ -1488,7 +1721,9 @@ func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup) {
 	}
 	off := library.SetFavorites{}
 	back := library.SetFavorites{}
-	for _, art := range list {
+	ids := make([]string, len(list))
+	for i, art := range list {
+		ids[i] = art.ID
 		off.Items = append(off.Items, library.FavoriteTime{ID: art.ID})
 		at := art.FavoritedAt
 		if at == nil {
@@ -1515,7 +1750,7 @@ func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup) {
 	// The block zoomed into as they leave: were they its last, 撤销 opens it again (favoritesPage).
 	kind := fs.kind
 	a.mutate(off, func() {
-		fs.leftAt = time.Now()
+		picked := fs.unpick(ids...)
 		it := toastItem{text: text, face: ic, undo: back}
 		if moving {
 			a.trip(ic.toned, from, "notice")
@@ -1527,6 +1762,14 @@ func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup) {
 			if kind != "" && fs.kind == "" {
 				fs.reopen, fs.reopenAt = kind, time.Time{}
 			}
+			if own != nil {
+				fs.reshelf, fs.reshelfAt, fs.reopenAt = id, *own, time.Time{}
+			}
+			for _, k := range picked {
+				if !slices.Contains(fs.picked, k) {
+					fs.picked = append(fs.picked, k)
+				}
+			}
 		}
 		a.toast.add(it)
 	})
@@ -1534,12 +1777,15 @@ func (a *App) unkeep(c *ui.Context, list []*library.Article, g *favGroup) {
 
 // favKeys are 收藏's keys: J and K, ← and →, the
 // next and last card; ↓ and ↑ the nearest card in the row below or above;
-// ⌫, Delete or S let go of a keep, ⌘⌫ of an author's whole shelf; Esc
+// ⌫, Delete or S let go of a keep, ⌘⌫ of its writer's whole shelf; Esc
 // clears the search, else zooms out of a block, else leaves an author.
 func (a *App) favKeys(c *ui.Context) {
 	fs := a.favs()
 	if c.Shortcut(0, ui.KeyEscape) {
 		switch {
+		case len(fs.picked) > 0:
+			fs.picked = nil
+			c.DisableAnimations() // 新建方向 just goes
 		case fs.query != "":
 			fs.query, fs.search = "", false
 		case fs.kind != "" && a.page.id == "":
@@ -1579,11 +1825,14 @@ func (a *App) favKeys(c *ui.Context) {
 			a.letGo(c, a.page, art)
 		}
 		return
-	case at >= 0 && strings.HasPrefix(cards[at].key, "a:") && c.Shortcut(ui.Cmd, ui.KeyBackspace):
+	case at >= 0 && c.Shortcut(ui.Cmd, ui.KeyBackspace):
+		// The writer in hand: their sheet, or one of their keeps.
+		key := cards[at].key
 		_, groups := a.kept("")
 		for _, g := range groups {
-			if "a:"+g.src.ID == cards[at].key {
+			if g.kind == "" && !g.design && ("a:"+g.src.ID == key || slices.ContainsFunc(g.list, func(art *library.Article) bool { return "k:"+art.ID == key })) {
 				a.letGoShelf(c, g)
+				break
 			}
 		}
 		return

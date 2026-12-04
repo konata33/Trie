@@ -214,6 +214,10 @@ func TestShotStale(t *testing.T) {
 		t.Fatal(file)
 	}
 	write(t, file, []byte{0xff, 0xd8, 0xff})
+	if !s.Stale("site.example") {
+		t.Fatal("a capture without its small width is stale: the list draws that one")
+	}
+	write(t, ShotFile(dir, "site.example", 400), []byte{0xff, 0xd8, 0xff})
 	if s.Stale("site.example") {
 		t.Fatal("a fresh capture is not stale")
 	}

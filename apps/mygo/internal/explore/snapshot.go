@@ -44,23 +44,33 @@ func (s *Service) pullDue() chan struct{} {
 	return s.pulling
 }
 
-// pull reads the snapshot's stats, icons and list of files. Stats newer than those kept are taken as a read of their
-// feeds would take them: a feed nothing is shown for yet at once, one on the page once the pictures of what it adds
-// are in (ahead). Icons not looked for yet are taken. A pull that lands counts as the launch's read of every feed
-// (warmed), so only what the snapshot does not hold fresh is read from its site; one that fails leaves everything to
-// the sites. ch is closed once all of it is known, before the pictures.
+// pull reads the snapshot's stats, icons, the addresses catalog feeds moved to (moved) and list of files. Stats newer
+// than those kept are taken as a read of their feeds would take them: a feed nothing is shown for yet at once, one on
+// the page once the pictures of what it adds are in (ahead). Icons and moved addresses not known yet are taken. A pull
+// that lands counts as the launch's read of every feed (warmed), so only what the snapshot does not hold fresh is read
+// from its site; one that fails leaves everything to the sites. ch is closed once all of it is known, before the
+// pictures.
 func (s *Service) pull(ch chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), pullWait)
+	ctx, cancel := context.WithTimeout(s.life, pullWait)
 	var cache map[string]*stats
 	var icons map[string]*string
+	var moved map[string]string
 	var files []string
 	var wg sync.WaitGroup
 	wg.Go(func() { cache = pullJSON[map[string]*stats](ctx, s, "explore-cache.json") })
 	wg.Go(func() { icons = pullJSON[map[string]*string](ctx, s, "explore-icons.json") })
+	wg.Go(func() { moved = pullJSON[map[string]string](ctx, s, movedFile) })
 	wg.Go(func() { files = pullJSON[[]string](ctx, s, filesList) })
 	wg.Wait()
 	cancel()
 	s.mu.Lock()
+	// Where the snapshot's reads of catalog feeds that redirected ended, for those this copy knows no address of.
+	took := false
+	for asked, at := range moved {
+		if s.moved[asked] == "" && at != "" {
+			s.moved[asked], took = at, true
+		}
+	}
 	if files != nil {
 		s.hostedFiles = map[string]bool{}
 		for _, f := range files {
@@ -72,7 +82,7 @@ func (s *Service) pull(ch chan struct{}) {
 		s.warmed = true
 		for url, next := range cache {
 			prev := s.stats[url]
-			if _, busy := s.inflight[url]; busy || next == nil || next.V != version || prev != nil && prev.At >= next.At {
+			if _, busy := s.inflight[url]; busy || !takes(prev, next) {
 				continue
 			}
 			if prev == nil {
@@ -91,6 +101,9 @@ func (s *Service) pull(ch chan struct{}) {
 	s.pulling, s.pulledAt = nil, now()
 	s.mu.Unlock()
 	close(ch)
+	if took {
+		s.save(s.movedPath, func() any { return s.moved })
+	}
 	if cache == nil && icons == nil {
 		return
 	}
@@ -122,6 +135,14 @@ func (s *Service) pull(ch chan struct{}) {
 	if cache != nil {
 		s.save(s.o.Cache, func() any { return s.stats })
 	}
+}
+
+// takes tells whether the snapshot's record of a feed (next) replaces the one kept (prev): a later read of the current
+// version that drops nothing newer of what is kept (fresher). A read that failed there replaces nothing kept, and
+// is taken only for what it still lists: what is kept stays, and the feed is read from its own site once its record is
+// due, or at once when nothing is kept.
+func takes(prev, next *stats) bool {
+	return next != nil && next.V == version && (next.Error == "" || prev == nil && !listsNothing(next)) && fresher(prev, next)
 }
 
 // pullJSON is one of the snapshot's lists; the zero value when it cannot be had or read.
@@ -170,7 +191,7 @@ func (s *Service) hostedShot(site string) bool {
 	if !s.held(smallPath) || !s.held(largePath) {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pullWait)
+	ctx, cancel := context.WithTimeout(s.life, pullWait)
 	defer cancel()
 	small, large := s.hosted(ctx, smallPath), s.hosted(ctx, largePath)
 	if extract.ImageType(small) != "image/jpeg" || extract.ImageType(large) != "image/jpeg" {
@@ -191,8 +212,9 @@ func (s *Service) Publish(ctx context.Context, out string) error {
 	s.o.Snapshot = ""
 	s.mu.Unlock()
 	var entries []Entry
-	// The first read brings writers and sites whose icons and openings are looked for behind it; the second waits for those.
-	for range 2 {
+	// The first read brings writers and sites whose icons and openings are looked for behind it; the second waits for
+	// those; the third lists the posts their openings let through, whose pictures are then fetched with the rest.
+	for range 3 {
 		var err error
 		if entries, err = s.List(ctx); err != nil {
 			return err
@@ -234,7 +256,8 @@ func (s *Service) Publish(ctx context.Context, out string) error {
 	s.save(s.iconsPath, func() any { return s.icons })
 	// What goes out: the lists, the pictures this run showed, the first screens of the design sites it showed.
 	dir := filepath.Join(out, "explore", "v"+strconv.Itoa(version))
-	files := map[string]string{filepath.Join(dir, "explore-cache.json"): s.o.Cache, filepath.Join(dir, "explore-icons.json"): s.iconsPath}
+	files := map[string]string{filepath.Join(dir, "explore-cache.json"): s.o.Cache, filepath.Join(dir, "explore-icons.json"): s.iconsPath,
+		filepath.Join(dir, movedFile): s.movedPath}
 	s.pmu.Lock()
 	for key, f := range s.pictures {
 		select {
@@ -248,7 +271,7 @@ func (s *Service) Publish(ctx context.Context, out string) error {
 	}
 	s.pmu.Unlock()
 	for _, e := range entries {
-		if site, err := s.site(e.ID); err == nil && site != nil && !site.Writer && s.o.Shots != nil {
+		if site, err := s.site(e.ID, ""); err == nil && site != nil && !site.Writer && s.o.Shots != nil {
 			for _, w := range []int{400, 1280} {
 				file := ShotFile(s.o.Shots.dir, site.Host, w)
 				files[filepath.Join(dir, "explore-shots", filepath.Base(file))] = file

@@ -5,9 +5,11 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A scene draws into a picture that keeps its shapes, fills and words through the SVG sanitizer.
@@ -31,6 +33,40 @@ func TestWhiteboardDrawsScene(t *testing.T) {
 	}
 	must(t, !strings.Contains(clean, "deleted"), "a deleted element is drawn")
 	must(t, RenderWhiteboard(svg) == "" && RenderWhiteboard(`{"type":"other","elements":[]}`) == "", "a picture or another kind read as a scene")
+}
+
+// A scene is drawn in a short time whatever its sizes and numbers, and one that would take more than whiteboardWork is
+// not drawn: a huge fill, a fill with a hairline gap, many large fills, an ellipse whose steps a float cannot hold or
+// whose angle a step no longer moves, rounded corners whose sums overflow (halved on a short stack). A large fill
+// SanitizeSVG keeps is drawn.
+func TestWhiteboardBounded(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(64 << 20))
+	scene := func(elements ...string) string {
+		return `{"type":"excalidraw","version":2,"elements":[` + strings.Join(elements, ",") + `]}`
+	}
+	shape := `"x":0,"y":0,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"#a5d8ff","fillStyle":"hachure","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"seed":7`
+	var many []string
+	for range 40 {
+		many = append(many, `{`+shape+`,"type":"rectangle","width":6000,"height":6000}`)
+	}
+	for _, s := range []string{
+		scene(`{` + shape + `,"type":"rectangle","width":1000000,"height":1000000}`),
+		scene(`{` + shape + `,"type":"rectangle","width":100000,"height":100000,"strokeWidth":0.25}`),
+		scene(many...),
+		scene(`{` + shape + `,"type":"ellipse","width":1e300,"height":1e300}`),
+		scene(`{` + shape + `,"type":"ellipse","width":400,"height":400,"roughness":1e17}`),
+		scene(`{` + shape + `,"type":"rectangle","width":1.5e308,"height":1.5e308,"roundness":{"type":2}}`),
+	} {
+		done := make(chan string, 1)
+		go func() { done <- RenderWhiteboard(s) }()
+		select {
+		case svg := <-done:
+			must(t, svg == "", "drawn, %d bytes: %.300s", len(svg), s)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("still drawing after 5 s: %.300s", s)
+		}
+	}
+	must(t, SanitizeSVG(RenderWhiteboard(scene(`{`+shape+`,"type":"rectangle","width":10000,"height":10000}`))) != "", "a large fill is not drawn")
 }
 
 var svgNumber = regexp.MustCompile(`-?\d+(?:\.\d+)?(?:e[-+]?\d+)?`)

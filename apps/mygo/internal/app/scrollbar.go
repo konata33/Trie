@@ -34,9 +34,12 @@ type rulerState struct {
 	downAt   time.Time // when it began to go
 	up       bool
 	held     bool
-	grabY    float32 // where a drag began, and the scroll then
-	grabTop  float32
+	grabY    float32 // where the pointer took the needle, where the needle showed then, and how far that was
+	grabAt   float32 // from where it stands for the page while it glides for content that came
+	grabLag  float32
 	scroller *ui.ScrollState
+	maxY     float32 // how far the page could scroll as last built; 0 for not known
+	needle   float32 // where the needle shows, as last built
 }
 
 func rank(k, n int) int {
@@ -64,12 +67,12 @@ func (a *App) scrollbar(c *ui.Context) {
 	s := a.scrolling
 	r := &a.ruler
 	if s == nil || s.MaxY <= 1 || a.area.H <= 0 {
-		r.scroller = s
+		r.scroller, r.maxY = s, 0
 		return
 	}
 	now := c.Now()
 	if r.scroller != s {
-		r.scroller, r.lastY = s, s.Y
+		r.scroller, r.lastY, r.maxY = s, s.Y, 0
 	}
 	if s.Y != r.lastY {
 		r.lastY, r.wokeAt = s.Y, now
@@ -93,27 +96,56 @@ func (a *App) scrollbar(c *ui.Context) {
 	if awake {
 		c.After(motion.RulerNap - now.Sub(r.wokeAt))
 	}
-	at := s.Y / s.MaxY
-	y := rulerTop + span*at
-	// A press on the scale glides there; the needle drags.
-	if strip.Pressed() {
-		if !r.held {
-			r.held, r.grabY, r.grabTop = true, hoverY.Y, s.Y
-			if math.Abs(float64(hoverY.Y-y)) > 12 {
-				to := max(0, min(1, (hoverY.Y-rulerTop)/span)) * s.MaxY
-				if a.still(c) {
-					s.Y = to
-				} else {
-					s.ScrollTo(0, to, ui.Smooth)
-				}
-				r.held = false
+	moving := r.up && now.Sub(r.upAt) < motion.FadeIn+motion.RulerSpread || !r.up && !r.downAt.IsZero() && now.Sub(r.downAt) < motion.RulerOut+2*motion.RulerSpread
+	// Content coming in under the page or going, a list taking its next batch, moves where the needle stands for the
+	// same place: it glides there on the follow spring rather than jumping, while the page's own scrolling moves it at
+	// once as ever (DESIGN.md Scrollbar 内容变长). From the keys, under less motion and while the scale is away it is
+	// there at once.
+	lag := strip.AnimateTo("lag", 0, motion.Follow)
+	grew := r.maxY > 0 && s.MaxY != r.maxY
+	switch {
+	case r.maxY <= 0 || a.kbd || a.still(c) || !r.up && !moving:
+		lag = strip.Jump("lag", 0)
+	case grew:
+		strip.Jump("lag", lag+span*s.Y*(1/r.maxY-1/s.MaxY))
+		lag = strip.AnimateTo("lag", 0, motion.Follow)
+	}
+	r.maxY = s.MaxY
+	y := rulerTop + span*s.Y/s.MaxY + lag
+	// A press on the scale glides there; the needle drags, flung off the scale too.
+	button, pressing := strip.PressedButton()
+	if strip.Pressed() || r.held && pressing && button == 0 {
+		switch {
+		case !r.held && math.Abs(float64(hoverY.Y-y)) > 12:
+			to := max(0, min(1, (hoverY.Y-rulerTop)/span)) * s.MaxY
+			if a.still(c) {
+				s.Y = to
+			} else {
+				s.ScrollTo(0, to, motion.Scroll)
 			}
-		} else {
-			s.Y = max(0, min(s.MaxY, r.grabTop+(hoverY.Y-r.grabY)*s.MaxY/span))
+		case !r.held || grew:
+			// Taken, or content came in under it as it is held: it goes on from where it shows.
+			r.held, r.grabY, r.grabAt, r.grabLag = true, hoverY.Y, y, lag
+		}
+		if r.held {
+			// The needle stays under the pointer. Taken while it still glides for content that came, the scale on
+			// either side of where it was taken stands for the page on that side: the glide left closes as the needle
+			// nears the end it goes to, so the scale's ends are the page's.
+			y = max(rulerTop, min(rulerTop+span, r.grabAt+hoverY.Y-r.grabY))
+			lag = r.grabLag
+			switch {
+			case y > r.grabAt:
+				lag *= (rulerTop + span - y) / (rulerTop + span - r.grabAt)
+			case y < r.grabAt:
+				lag *= (y - rulerTop) / (r.grabAt - rulerTop)
+			}
+			strip.Jump("lag", lag)
+			s.Y = max(0, min(s.MaxY, (y-lag-rulerTop)/span*s.MaxY))
 		}
 	} else if r.held {
 		r.held, r.wokeAt = false, now
 	}
+	r.needle = y
 	reach, lift := float32(52), float32(1)
 	if near {
 		reach, lift = 68, 1.35
@@ -131,7 +163,7 @@ func (a *App) scrollbar(c *ui.Context) {
 		delay := min(motion.RulerSpread, time.Duration(d*0.3)*time.Millisecond)
 		if r.up {
 			t := now.Sub(r.upAt) - delay
-			return max(0, min(1, float32(t)/float32(motion.Hover)))
+			return max(0, min(1, float32(t)/float32(motion.FadeIn)))
 		}
 		if r.downAt.IsZero() {
 			return 0
@@ -139,7 +171,6 @@ func (a *App) scrollbar(c *ui.Context) {
 		t := now.Sub(r.downAt) - max(0, motion.RulerSpread-time.Duration(d*0.3)*time.Millisecond)
 		return 1 - max(0, min(1, float32(t)/float32(motion.RulerOut)))
 	}
-	moving := r.up && now.Sub(r.upAt) < motion.Hover+motion.RulerSpread || !r.up && !r.downAt.IsZero() && now.Sub(r.downAt) < motion.RulerOut+2*motion.RulerSpread
 	if moving {
 		c.AnimationFrame()
 	}

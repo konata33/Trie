@@ -498,8 +498,8 @@ func TestExplorePreview(t *testing.T) {
 		t.Fatalf("the post opens in the reader, its title flying, its ground spreading: %v %d %v", a.page, len(a.flights), a.lay)
 	}
 	// From its card, where the writing room's track has slid it into view.
-	if r, _ := tt.Find(f.post.Title); abs32(a.lay.From.X-r.X) > 1 || a.flights[0].w.From.X < r.X || a.flights[0].w.From.X > r.X+r.W {
-		t.Fatalf("its title and ground set off from its card at %v: %v %v", r, a.flights[0].w.From, a.lay.From)
+	if r, _ := tt.Find(f.post.Title); abs32(a.lay.From.X-r.X) > 1 || a.flights[0].near.X < r.X || a.flights[0].near.X > r.X+r.W {
+		t.Fatalf("its title and ground set off from its card at %v: %v %v", r, a.flights[0].near, a.lay.From)
 	}
 	rest(tt)
 	if _, ok := tt.Find("探索"); !ok {

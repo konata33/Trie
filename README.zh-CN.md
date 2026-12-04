@@ -11,7 +11,7 @@
   <p><a href="README.md">English</a> · 简体中文</p>
 </div>
 
-Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的设计博客与作品画廊，完整呈现文章和作品，并能把任意网页拓成 agent 可直接使用的资料。
+Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的设计博客与作品画廊，完整呈现文章和作品，并把收藏交给 agent 直接取用。
 
 ![Trie 首页：今日画廊精选铺满页面上方，下方是读到一半的文章](docs/images/home-zh.jpg)
 
@@ -41,11 +41,22 @@ Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的
 
 ![阅读器：带小标题、正文与配图的中文文章](docs/images/reader-zh.jpg)
 
-### 拓本
+### 交给 AI
 
-一键拓下正在看的作品或文章：正文、原图、录屏与配色，收录的网站则连同字体完整存档，附 agent 可直接使用的说明。Trie 本身不调用 AI。
+连接一次 agent，即可在项目中完整取用收藏：正文、原图、录屏关键帧与配色。Trie 在 agent 取用时当场准备，不另存副本，使用期间请保持 Trie 打开。Trie 本身不调用 AI。
 
-![拓本：六个完整存档的网页](docs/images/capture-zh.jpg)
+Claude Code 与 Codex 可在「设置 › 集成」一键连接。其他支持 MCP 的程序，添加以下配置：
+
+```json
+{
+  "mcpServers": {
+    "trie": {
+      "command": "/Applications/Trie.app/Contents/MacOS/Trie",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
 ## 安装
 
@@ -62,9 +73,9 @@ go tool mygo build -skip-dmg
 ## 隐私
 
 - 数据仅存于本机（`~/Library/Application Support/Trie`），无需账号，不收集使用数据。
-- 仅在获取订阅源、文章、图片与拓本时联网，且只访问公网地址。
+- 仅在获取订阅源、文章与图片时联网，且只访问公网地址。
 - 探索页优先读取 Trie 官网每 3 小时更新的汇总，不可用时直接访问各站点。
-- 阅读器只渲染提取后的正文，不执行网页脚本；拓本与网站截图在隐藏窗口中加载网页。
+- 阅读器只渲染提取后的正文，不执行网页脚本。
 
 ## 开发状态
 

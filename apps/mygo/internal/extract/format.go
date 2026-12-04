@@ -43,7 +43,7 @@ var (
 	cachedPicture      = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|avif|svg\+xml);base64,([A-Za-z0-9+/]+={0,2})$`)
 	imageToken         = regexp.MustCompile(`^reader-image:(\d+)$`)
 	tocMarker          = regexp.MustCompile(`(?i)^(?:\[\[toc\]\]|\[toc\])$`)
-	calloutMarker      = regexp.MustCompile(`(?i)^` + sp + `*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\r?\n|[ \t]*$)`)
+	calloutMarker      = regexp.MustCompile(`(?i)^` + sp + `*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\r?\n|[ \t]*$|[ \t]+)`)
 	calloutTitles      = map[string]string{"NOTE": "Note", "TIP": "Tip", "IMPORTANT": "Important", "WARNING": "Warning", "CAUTION": "Caution"}
 	formatterClasses   = []string{"reader-code-block", "reader-code-header", "reader-table-scroll"}
 )
@@ -86,7 +86,8 @@ func cachedImage(value string) string {
 }
 
 // cleaner is the reader format's sanitizer: a cached picture becomes a reader-image:N token for images; with sourceOnly (the
-// source snapshot) an http(s) picture keeps its address.
+// source snapshot) an http(s) picture keeps its address, and a film its own. A link or a picture keeps its id, where
+// in-page links (footnotes, figures) go.
 func cleaner(images *[]string, sourceOnly bool) *policy {
 	imgSchemes := []string{"reader-image"}
 	if sourceOnly {
@@ -94,7 +95,7 @@ func cleaner(images *[]string, sourceOnly bool) *policy {
 	}
 	return &policy{
 		tags: readerTags,
-		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey}, "code": {"class"}, "pre": {"class"},
+		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey, figureKey}, "code": {"class"}, "pre": {"class"},
 			"div": {"class"}, "p": {"class"}, "blockquote": {"class"}, "th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan"}, "ol": {"start"}},
 		classes: map[string][]string{"code": nil, "pre": nil, "div": formatterClasses, "p": {"reader-callout-title", "reader-dek"},
 			"blockquote": {"reader-callout", "reader-note", "reader-tip", "reader-important", "reader-warning", "reader-caution"}},
@@ -103,18 +104,19 @@ func cleaner(images *[]string, sourceOnly bool) *policy {
 		nonText: set("script style textarea option svg math iframe object embed template noscript form button"),
 		transform: map[string]func(attrs) (string, attrs, *string){
 			"img": func(a attrs) (string, attrs, *string) {
+				out, _ := filmAttr(a, "", "")
+				out = append(out, figureAttr(a, "")...)
 				if sourceOnly {
 					if u, err := web.ParseURL(a.get("src"), nil); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Username == "" && u.Password == "" {
-						return "img", attrs{{Key: "src", Val: u.Href()}, {Key: "alt", Val: a.get("alt")}}, nil
+						return "img", append(out, html.Attribute{Key: "src", Val: u.Href()}, html.Attribute{Key: "alt", Val: a.get("alt")}), nil
 					}
 				}
 				// Keep cached photo bytes out of the HTML parser's attribute buffers. An image without a cached copy keeps no source.
-				out, _ := filmAttr(a, "", "")
 				if src := cachedImage(a.get("src")); src != "" {
 					out = append(out, html.Attribute{Key: "src", Val: "reader-image:" + strconv.Itoa(len(*images))})
 					*images = append(*images, src)
 				}
-				for _, key := range []string{"alt", "title"} {
+				for _, key := range []string{"alt", "title", "id"} {
 					if v := a.get(key); v != "" {
 						out = append(out, html.Attribute{Key: key, Val: v})
 					}
@@ -137,8 +139,10 @@ func cleaner(images *[]string, sourceOnly bool) *policy {
 				if href != "" {
 					out = append(out, html.Attribute{Key: "href", Val: href})
 				}
-				if t := a.get("title"); t != "" {
-					out = append(out, html.Attribute{Key: "title", Val: t})
+				for _, key := range []string{"title", "id"} {
+					if v := a.get(key); v != "" {
+						out = append(out, html.Attribute{Key: key, Val: v})
+					}
 				}
 				return "a", out, nil
 			},
@@ -199,9 +203,9 @@ func el(tag string, props []hprop, children ...*hnode) *hnode {
 func htext(s string) *hnode { return &hnode{typ: "text", value: s} }
 
 var (
-	attributeProperty = map[string]string{"class": "className", "colspan": "colSpan", "rowspan": "rowSpan", "tabindex": "tabIndex", filmKey: "dataReaderFilm"}
+	attributeProperty = map[string]string{"class": "className", "colspan": "colSpan", "rowspan": "rowSpan", "tabindex": "tabIndex", filmKey: "dataReaderFilm", figureKey: "dataReaderFigure"}
 	numberProperty    = set("width height colSpan rowSpan start tabIndex")
-	propertyAttribute = map[string]string{"className": "class", "colSpan": "colspan", "rowSpan": "rowspan", "tabIndex": "tabindex", "ariaLabel": "aria-label", "dataReaderCode": "data-reader-code", "dataReaderFilm": filmKey}
+	propertyAttribute = map[string]string{"className": "class", "colSpan": "colspan", "rowSpan": "rowspan", "tabIndex": "tabindex", "ariaLabel": "aria-label", "dataReaderCode": "data-reader-code", "dataReaderFilm": filmKey, "dataReaderFigure": figureKey}
 )
 
 // parseHast is rehype-parse with fragment: true (parse5 in a template context) through hast-util-from-parse5.

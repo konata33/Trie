@@ -2,6 +2,7 @@ package extract
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,8 +65,8 @@ func flightValue(data, key string, v any) bool {
 }
 
 // lapaNinja reads a Lapa Ninja entry from the data its page streams: the home page whole (the reader shows it screen
-// by screen), the other pages it shows, the site, the description and the typefaces named on the page. Its recording
-// is refused to readers, so the work has none.
+// by screen), the other pages it shows, the site, the description and the facts of its details. Its recording is
+// refused to readers: the work has its address and its poster.
 func lapaNinja(doc *html.Node) *gallery {
 	data := flight(doc)
 	var name, cdn, home, site, description string
@@ -89,20 +90,59 @@ func lapaNinja(doc *html.Node) *gallery {
 	if flightValue(data, "postLink", &site) && httpPrefix.MatchString(site) {
 		link = withoutTracking(site)
 	}
-	// The typefaces the page names, not the families they fall back to.
-	var faces []string
-	for _, a := range queryAll(doc, `a[href^="/typeface/"]`) {
-		if m := typeface.FindStringSubmatch(attr(a, "href")); m != nil && m[1] != "sans-serif" && m[1] != "serif" && m[1] != "monospace" && !strings.HasPrefix(m[1], "collection-") {
-			faces = append(faces, collapse(textContent(a)))
+	var og string
+	if flightValue(data, "ogImageName", &og) && og != "" && !strings.ContainsAny(og, "/?#") {
+		sections = append(sections, Shot{Name: "OG Image", Image: ptr(strings.TrimSuffix(cdn, "/") + "/assets/og-images/" + og)})
+	}
+	// Its facts as its own details list them (Category, Color, Typeface, Collection): the page's menus and its similar
+	// websites hold the same kinds of link for every other site. The typefaces named, not the families they fall back to.
+	facts := []Fact{}
+	var details *html.Node
+	for _, h := range queryAll(doc, "h2, h3, h4") {
+		if strings.EqualFold(collapse(textOfNode(h)), "website details") {
+			details = h.Parent
+			break
 		}
 	}
-	facts := []Fact{}
-	if faces = slices.DeleteFunc(unique(faces), func(f string) bool { return f == "" }); len(faces) > 0 {
-		facts = append(facts, Fact{Label: "字体", Values: faces})
+	if details != nil {
+		for _, group := range queryAll(details, "div") {
+			label := query(group, "span")
+			if label == nil || label.Parent != group {
+				continue
+			}
+			values := slices.DeleteFunc(unique(texts(queryAll(group, "a"))), func(v string) bool { return v == "" })
+			if len(values) == 0 {
+				continue
+			}
+			switch strings.ToLower(collapse(textOfNode(label))) {
+			case "category":
+				facts = append(facts, Fact{Label: "类别", Values: values})
+			case "color", "colour":
+				for i, c := range values {
+					values[i] = strings.ToUpper(c[:1]) + c[1:]
+				}
+				facts = append(facts, Fact{Label: "配色", Values: values})
+			case "typeface":
+				facts = append(facts, Fact{Label: "字体", Values: values})
+			case "collection":
+				facts = append(facts, Fact{Label: "字体类别", Values: values})
+			}
+		}
 	}
 	flightValue(data, "postDescription", &description)
+	// Its recording, refused to readers, is named by its address, its poster its picture.
+	var film, poster string
+	if flightValue(data, "videoFile", &film) && film != "" && !strings.ContainsAny(film, "/?#") {
+		recording := ptr(strings.TrimSuffix(cdn, "/") + "/assets/videos/" + film)
+		if flightValue(data, "posterUrl", &poster) && httpPrefix.MatchString(poster) {
+			sections = append([]Shot{{Name: "Full website video recording", Image: ptr(poster), Film: recording}}, sections...)
+		} else {
+			return &gallery{html: prose(description), work: Work{Name: collapse(name), Site: link, Host: hostOf(link), Facts: facts, Sections: sections,
+				Poster: picture(home), VideoURL: recording}}
+		}
+	}
 	return &gallery{html: prose(description), work: Work{Name: collapse(name), Site: link, Host: hostOf(link), Facts: facts, Sections: sections,
-		Poster: picture(home)}}
+		Poster: picture(home), PosterSecond: len(sections) > 0 && sections[0].Film != nil}}
 }
 
 // prose is words as a work's body, "" for none.
@@ -125,10 +165,13 @@ func visit(n *html.Node) *string {
 	return withoutTracking(href)
 }
 
+// landBookTags are the labels of Land-book's filters a work is tagged with.
+var landBookTags = map[string]string{"category": "类别", "type": "类别", "style": "风格", "industry": "标签", "typography": "字体类别"}
+
 // landBook reads a Land-book entry: the sections cut from its full-page screenshot, top to bottom, the first (the hero)
 // as the work's first screen; an entry not cut into sections has the whole page as its first screen (the reader shows
-// it screen by screen). Its motion preview, when it has one, is the recording; then the site, the palette and the
-// platform it is built on.
+// it screen by screen). Its whole page on a phone and the picture the site shares follow. Its motion preview, when it
+// has one, is the recording; then the site, the palette, the platform it is built on and its tags.
 func landBook(doc *html.Node) *gallery {
 	name := collapse(textOfNode(query(doc, ".website-content h1")))
 	type cut struct {
@@ -148,10 +191,11 @@ func landBook(doc *html.Node) *gallery {
 	slices.SortStableFunc(cuts, func(a, b cut) int { return a.y - b.y })
 	sections := []Shot{}
 	var poster *string
+	posterName := ""
 	if len(cuts) > 0 {
-		poster = cuts[0].shot.Image
+		poster, posterName = cuts[0].shot.Image, cuts[0].shot.Name
 		for _, c := range cuts[1:] {
-			if len(sections) < 12 {
+			if len(sections) < 16 {
 				sections = append(sections, c.shot)
 			}
 		}
@@ -160,6 +204,13 @@ func landBook(doc *html.Node) *gallery {
 	}
 	if name == "" || poster == nil {
 		return nil
+	}
+	// The whole page on a phone, shown beside the desktop one; the picture the site shares.
+	if phone, ok := bestSource(query(doc, `img[alt$=" mobile view"]`)); ok && httpPrefix.MatchString(phone) {
+		sections = append([]Shot{{Name: "Mobile", Image: &phone}}, sections...)
+	}
+	if og, ok := bestSource(query(doc, `img[alt$=" - OG image"]`)); ok && httpPrefix.MatchString(og) {
+		sections = append(sections, Shot{Name: "OG Image", Image: &og})
 	}
 	var video *string
 	if recording := query(doc, ".website-motion-preview video"); recording != nil {
@@ -174,17 +225,37 @@ func landBook(doc *html.Node) *gallery {
 			palette = append(palette, strings.ToUpper(m[1]))
 		}
 	}
-	// Its leading colours, as many as the other galleries give: ten would leave no room for their values on the band.
+	// All its colours: the work page shows the leading ones.
 	if palette = unique(palette); len(palette) > 0 {
-		facts = append(facts, Fact{Label: "配色", Values: palette[:min(6, len(palette))]})
+		facts = append(facts, Fact{Label: "配色", Values: palette[:min(12, len(palette))]})
 	}
 	var platforms []string
 	for _, a := range queryAll(doc, `a[aria-label^="Filter websites by platform: "]`) {
 		platforms = append(platforms, collapse(strings.TrimPrefix(attr(a, "aria-label"), "Filter websites by platform: ")))
 	}
+	// Its tags, by the filters the page links them to.
+	tagged := map[string][]string{}
+	for _, a := range queryAll(doc, `a[aria-label^="Filter websites by "]`) {
+		kind, value, ok := strings.Cut(strings.TrimPrefix(attr(a, "aria-label"), "Filter websites by "), ": ")
+		if label := landBookTags[kind]; ok && label != "" && collapse(value) != "" {
+			tagged[label] = append(tagged[label], collapse(value))
+		}
+	}
+	for _, label := range []string{"类别", "风格", "标签", "字体类别"} {
+		if v := unique(tagged[label]); len(v) > 0 {
+			facts = append(facts, Fact{Label: label, Values: v})
+		}
+	}
 	site := visit(query(doc, `a[aria-label="Visit website"]`))
-	return &gallery{work: Work{Name: name, Site: site, Host: hostOf(site), BuiltWith: optional(strings.Join(unique(platforms), "、")),
-		Facts: facts, Sections: sections, Poster: poster, Video: video}}
+	// Who made it, as the author card names them.
+	var author *string
+	if a := query(doc, `a[aria-label$="'s profile"]`); a != nil {
+		if card := a.Parent; card != nil {
+			author = optional(collapse(textOfNode(query(card, "a.h4"))))
+		}
+	}
+	return &gallery{work: Work{Name: name, Designer: author, Site: site, Host: hostOf(site), BuiltWith: optional(strings.Join(unique(platforms), "、")),
+		Facts: facts, Sections: sections, Poster: poster, PosterName: posterName, Video: video}}
 }
 
 // minimalGallery reads a Minimal Gallery entry: the site's first screen on a desktop, then on a phone; the site and
@@ -203,13 +274,48 @@ func minimalGallery(doc *html.Node) *gallery {
 	if site == nil {
 		site = visit(query(doc, ".single-post-header .buttons a.button"))
 	}
-	designers := unique(texts(queryAll(doc, ".meta-credits-list li a")))
-	return &gallery{work: Work{Name: name, Designer: optional(strings.Join(designers, "、")), Site: site, Host: hostOf(site),
-		Facts: []Fact{}, Sections: sections, Poster: ptr(desktop)}}
+	// Each credit with its role ("The Brink Agency (Design, Development)"); the site's type.
+	var designers []string
+	for _, li := range queryAll(doc, ".meta-credits-list li") {
+		for _, a := range queryAll(li, "a") {
+			if n := collapse(textOfNode(a)); n != "" {
+				if role := collapse(textOfNode(query(li, "strong"))); role != "" {
+					n += " (" + role + ")"
+				}
+				designers = append(designers, n)
+			}
+		}
+	}
+	facts := []Fact{}
+	if kinds := unique(texts(queryAll(doc, ".meta-tags-list a"))); len(kinds) > 0 {
+		facts = append(facts, Fact{Label: "类别", Values: kinds})
+	}
+	// Who sent it in, when it was published, and the window its pictures were taken in, as the page gives them.
+	for _, m := range queryAll(doc, ".single-post-meta .meta") {
+		label, value := strings.ToLower(collapse(textOfNode(query(m, "h4")))), ""
+		if cols := queryAll(m, ".meta-col"); len(cols) > 1 {
+			value = collapse(textOfNode(cols[1]))
+		}
+		switch {
+		case value == "":
+		case label == "submitter":
+			facts = append(facts, Fact{Label: "提交者", Values: []string{value}})
+		case label == "published":
+			facts = append(facts, Fact{Label: "收录", Values: []string{value}})
+		}
+	}
+	if v := collapse(textOfNode(query(doc, "#single-post-gallery-meta .viewport"))); v != "" {
+		if dpr := collapse(textOfNode(query(doc, "#single-post-gallery-meta .dpr"))); dpr != "" {
+			v += ", DPR " + dpr
+		}
+		facts = append(facts, Fact{Label: "截图视口", Values: []string{v}})
+	}
+	return &gallery{work: Work{Name: name, Designer: optional(strings.Join(unique(designers), "、")), Site: site, Host: hostOf(site),
+		Facts: facts, Sections: sections, Poster: ptr(desktop), PosterName: "Desktop"}}
 }
 
 // saasLandingPage reads a SaaS Landing Page entry: the whole page in one long screenshot, the product's description,
-// its typefaces, palette and stack.
+// its typefaces, palette, stack, tags and categories.
 func saasLandingPage(doc *html.Node) *gallery {
 	article := query(doc, "article")
 	if article == nil {
@@ -235,6 +341,10 @@ func saasLandingPage(doc *html.Node) *gallery {
 			facts = append(facts, Fact{Label: "配色", Values: unique(v)})
 		case "Stacks":
 			facts = append(facts, Fact{Label: "技术", Values: unique(texts(queryAll(values, "a")))})
+		case "Tags":
+			facts = append(facts, Fact{Label: "标签", Values: unique(texts(queryAll(values, "a")))})
+		case "Categories":
+			facts = append(facts, Fact{Label: "类别", Values: unique(texts(queryAll(values, "a")))})
 		}
 	}
 	facts = slices.DeleteFunc(facts, func(f Fact) bool { return len(f.Values) == 0 })
@@ -244,7 +354,8 @@ func saasLandingPage(doc *html.Node) *gallery {
 }
 
 // vibeDesignTips reads a Vibe Design Tips issue: its demo's recording, from the issue's own card in the list every page
-// carries, over the issue's poster, and the tip: its summary, its notes and the prompt it comes with.
+// carries (the card whose link is the page's own address, or else whose number the issue's label begins with), over
+// the issue's poster, and the tip: its summary, its notes and the prompt it comes with.
 // A tip is no website, so the work has neither site nor screenshots.
 func vibeDesignTips(doc *html.Node) *gallery {
 	article := query(doc, "article.sheet-article")
@@ -252,9 +363,16 @@ func vibeDesignTips(doc *html.Node) *gallery {
 		return nil
 	}
 	name := collapse(textOfNode(query(article, ".sheet-title")))
-	issue, _, _ := strings.Cut(collapse(textOfNode(query(article, ".sheet-issue"))), " ")
-	card := query(doc, `.card[data-issue="`+issue+`"]`)
-	if name == "" || issue == "" || card == nil {
+	var card *html.Node
+	if u, err := url.Parse(attr(query(doc, `head link[rel="canonical"]`), "href")); err == nil && u.Path != "" {
+		if link := query(doc, `.card .card-link[href="`+u.Path+`"]`); link != nil {
+			card = link.Parent
+		}
+	}
+	if issue, _, _ := strings.Cut(collapse(textOfNode(query(article, ".sheet-issue"))), " "); card == nil && issue != "" {
+		card = query(doc, `.card[data-issue="`+issue+`"]`)
+	}
+	if name == "" || card == nil {
 		return nil
 	}
 	// The issue's poster, a still of the demo at its fullest; the card's picture is the film's first frame, often bare.
@@ -267,8 +385,8 @@ func vibeDesignTips(doc *html.Node) *gallery {
 	}
 	var video *string
 	for _, s := range queryAll(card, "video source") {
-		// The H.264 one: the other is AV1, which the reader cannot play.
-		if attr(s, "type") == "video/mp4" {
+		// The H.264 one, with its codec named or not: the other is AV1, which the reader cannot play.
+		if kind := attr(s, "type"); filmType.MatchString(kind) && !otherCodec.MatchString(kind) {
 			video = optional(attr(s, "src"))
 			break
 		}
@@ -378,8 +496,14 @@ func recentDesign(doc *html.Node, pageURL string) *gallery {
 			video, over = ptr(f[0]), w
 		}
 	}
+	// Else the page's film of the entry's own item, known by its address as its pictures are: the others are related items'.
 	if video == nil {
-		video = optional(attr(query(doc, "video[src]"), "src"))
+		for _, v := range queryAll(doc, "video[src]") {
+			if src := attr(v, "src"); strings.Contains(src, own) {
+				video = &src
+				break
+			}
+		}
 	}
 	var designer, site *string
 	if c := recentCreator.FindStringSubmatch(script); c != nil {
@@ -395,7 +519,7 @@ func recentDesign(doc *html.Node, pageURL string) *gallery {
 			palette = append(palette, strings.ToUpper(h[1]))
 		}
 		if palette = unique(palette); len(palette) > 0 {
-			facts = append(facts, Fact{Label: "配色", Values: palette[:min(6, len(palette))]})
+			facts = append(facts, Fact{Label: "配色", Values: palette[:min(12, len(palette))]})
 		}
 	}
 	return &gallery{html: prose(attr(query(doc, `head meta[name="description"]`), "content")),
@@ -461,7 +585,8 @@ type rebrand struct {
 			} `json:"asset"`
 		} `json:"image"`
 		Color []struct {
-			Hex string `json:"hex"`
+			Hex  string `json:"hex"`
+			Name string `json:"name"`
 		} `json:"color"`
 	} `json:"shots"`
 }
@@ -506,8 +631,10 @@ func rebrandGallery(doc *html.Node, pageURL string) *gallery {
 		if httpPrefix.MatchString(src) && len(sections) < 12 {
 			sections = append(sections, Shot{Name: collapse(sh.Name), Image: ptr(src)})
 		}
+		// A shot's colours are the gallery's colour words, each with a stock value rather than the brand's own: the
+		// words are given, and the work's first screen tells the values.
 		for _, c := range sh.Color {
-			palette = append(palette, strings.ToUpper(c.Hex))
+			palette = append(palette, cmpOr(collapse(c.Name), strings.ToUpper(c.Hex)))
 		}
 	}
 	var poster *string
@@ -520,8 +647,8 @@ func rebrandGallery(doc *html.Node, pageURL string) *gallery {
 		return nil
 	}
 	facts := []Fact{}
-	if palette = slices.DeleteFunc(unique(palette), func(h string) bool { return !strings.HasPrefix(h, "#") }); len(palette) > 0 {
-		facts = append(facts, Fact{Label: "配色", Values: palette[:min(6, len(palette))]})
+	if palette = slices.DeleteFunc(unique(palette), func(c string) bool { return c == "" }); len(palette) > 0 {
+		facts = append(facts, Fact{Label: "配色", Values: palette[:min(12, len(palette))]})
 	}
 	if f := rebrandFaces.FindStringSubmatch(attr(query(doc, `head meta[property="og:description"]`), "content")); f != nil && f[1] != "custom" {
 		var faces []string
@@ -563,18 +690,29 @@ func galleryData(page, pageURL string) *gallery {
 	return fwa(page)
 }
 
-// fwa reads an FWA winner's data: its pictures, the first the work's first screen, its site, credits and description.
-// Its film is on Vimeo, which the reader cannot play, so the work has no recording.
+// fwa reads an FWA winner's data: its pictures, the first the work's first screen, its site, credits and description,
+// its category, award and jury; its film, on YouTube or Vimeo, which the reader cannot play, is its poster with the
+// film's own page.
 func fwa(data string) *gallery {
 	var w struct {
 		Title       string   `json:"title"`
 		ProjectURL  string   `json:"project_url"`
 		Description string   `json:"description"`
 		Images      []string `json:"images"`
+		VideoURL    string   `json:"video_url"`
 		VideoPoster string   `json:"video_poster"`
+		Category    string   `json:"category"`
+		AwardedOn   string   `json:"awarded_on"`
 		Credits     []struct {
 			Name string `json:"name"`
 		} `json:"credits"`
+		Jury *struct {
+			Pct float64 `json:"pct"`
+		} `json:"jury"`
+		AI *struct {
+			Score   float64 `json:"score"`
+			Verdict string  `json:"verdict"`
+		} `json:"ai"`
 	}
 	if json.Unmarshal([]byte(data), &w) != nil || collapse(w.Title) == "" {
 		return nil
@@ -591,11 +729,41 @@ func fwa(data string) *gallery {
 	if len(pictures) == 0 {
 		return nil
 	}
+	// Each picture as the page names it ("Image 2").
 	sections := []Shot{}
-	for _, p := range pictures[1:] {
+	for i, p := range pictures[1:] {
 		if len(sections) < 12 {
-			sections = append(sections, Shot{Image: ptr(p)})
+			sections = append(sections, Shot{Name: "Image " + strconv.Itoa(i+2), Image: ptr(p)})
 		}
+	}
+	if u, err := url.Parse(w.VideoURL); err == nil && httpPrefix.MatchString(w.VideoURL) && httpPrefix.MatchString(w.VideoPoster) && len(pictures) > 1 {
+		film := w.VideoURL
+		if link, _ := embedTarget(u); link != "" {
+			film = link
+		}
+		sections = append(sections, Shot{Name: "Film", Image: ptr(w.VideoPoster), Film: ptr(film)})
+	}
+	facts := []Fact{}
+	if c := collapse(w.Category); c != "" {
+		facts = append(facts, Fact{Label: "类别", Values: []string{c}})
+	}
+	var awards []string
+	if d := collapse(w.AwardedOn); d != "" {
+		awards = append(awards, "FWA winner · "+d)
+	}
+	if w.Jury != nil && w.Jury.Pct > 0 {
+		awards = append(awards, "Jury "+strconv.FormatFloat(w.Jury.Pct, 'f', -1, 64)+"% yes")
+	}
+	// Its first-pass critic's score; its verdict is the gallery's words.
+	verdict := ""
+	if w.AI != nil && w.AI.Score > 0 {
+		awards = append(awards, "FWAi "+strconv.FormatFloat(w.AI.Score, 'f', -1, 64))
+		if v := collapse(w.AI.Verdict); v != "" {
+			verdict = "FWAi: " + v
+		}
+	}
+	if len(awards) > 0 {
+		facts = append(facts, Fact{Label: "荣誉", Values: awards})
 	}
 	var credits []string
 	for _, c := range w.Credits {
@@ -607,14 +775,18 @@ func fwa(data string) *gallery {
 	if httpPrefix.MatchString(w.ProjectURL) {
 		site = withoutTracking(w.ProjectURL)
 	}
-	return &gallery{html: prose(w.Description), work: Work{Name: collapse(w.Title), Designer: optional(strings.Join(unique(credits), "、")),
-		Site: site, Host: hostOf(site), Facts: []Fact{}, Sections: sections, Poster: ptr(pictures[0])}}
+	return &gallery{html: prose(w.Description, verdict), work: Work{Name: collapse(w.Title), Designer: optional(strings.Join(unique(credits), "、")),
+		Site: site, Host: hostOf(site), Facts: facts, Sections: sections, Poster: ptr(pictures[0]), PosterName: "Image 1"}}
 }
 
 var maxiBestOfItem = regexp.MustCompile(`^/websites/(\d+)-`)
 
+// addedOn is Landingfolio's date an entry was added, its words run together as the page sets them ("Nov 2026added").
+var addedOn = regexp.MustCompile(`(?i)^(.+?)\s*added$`)
+
 // maxiBestOf reads a MaxiBestOf entry from the data its page carries: the site's first screen on a desktop, then on a
-// phone, then its sections with their names; the site, its description, typefaces, stack, palette and who made it.
+// phone, then its sections with their names; the site, its description, typefaces with their foundries, stack, palette
+// with its colours' names, the colours measured on the site by share, its tags, and who made it.
 // The same site is named elsewhere in the data with less (a section's parent): the one with its address is the entry.
 func maxiBestOf(doc *html.Node, pageURL string) *gallery {
 	u, err := web.ParseURL(pageURL, nil)
@@ -664,32 +836,104 @@ func maxiBestOf(doc *html.Node, pageURL string) *gallery {
 		}
 		return unique(out)
 	}
+	// Each section under the kind the page labels it with ("Feature"), then its own name.
 	for _, s := range list("sections") {
-		if file, _ := s["image"].(string); file != "" && !strings.Contains(file, "/") && len(sections) < 12 {
+		if file, _ := s["image"].(string); file != "" && !strings.Contains(file, "/") && len(sections) < 24 {
 			name, _ := s["name"].(string)
-			sections = append(sections, Shot{Name: collapse(name), Image: ptr("https://assets.maxibestof.one/cdn-cgi/image/width=1400,quality=80,format=auto/sections/" + file)})
+			name = collapse(name)
+			kinds, _ := s["categories"].([]any)
+			for _, k := range kinds {
+				if k, ok := k.(map[string]any); ok {
+					if c, _ := k["category"].(map[string]any); c != nil {
+						if kind, _ := c["name"].(string); collapse(kind) != "" && !strings.EqualFold(collapse(kind), name) {
+							name = collapse(kind) + ": " + name
+						}
+					}
+				}
+				break
+			}
+			sections = append(sections, Shot{Name: strings.TrimSuffix(name, ": "), Image: ptr("https://assets.maxibestof.one/cdn-cgi/image/width=1400,quality=80,format=auto/sections/" + file)})
 		}
 	}
 	facts := []Fact{}
-	if faces := names("fonts", "name"); len(faces) > 0 {
+	// Each typeface with its foundry, as the page credits it.
+	var faces []string
+	for _, f := range list("fonts") {
+		name, _ := f["name"].(string)
+		if name = collapse(name); name == "" {
+			continue
+		}
+		if by, _ := f["profile"].(map[string]any); by != nil {
+			if foundry, _ := by["fullname"].(string); collapse(foundry) != "" {
+				name += " (" + collapse(foundry) + ")"
+			}
+		}
+		faces = append(faces, name)
+	}
+	if faces = unique(faces); len(faces) > 0 {
 		facts = append(facts, Fact{Label: "字体", Values: faces})
 	}
 	if stack := names("technologies", "name"); len(stack) > 0 {
 		facts = append(facts, Fact{Label: "技术", Values: stack})
 	}
+	// The palette with the names the page gives its colours; then the colours the page measured on the site, by share.
+	named := map[string]string{}
+	if entry, _ := o["color_palette_entry"].(map[string]any); entry != nil {
+		colors, _ := entry["colors"].([]any)
+		for _, c := range colors {
+			if c, ok := c.(map[string]any); ok {
+				hex, _ := c["hex"].(string)
+				name, _ := c["name"].(string)
+				named[strings.ToUpper(strings.TrimPrefix(hex, "#"))] = collapse(name)
+			}
+		}
+	}
 	var palette []string
 	for _, h := range names("color_palette", "hex") {
-		palette = append(palette, "#"+strings.ToUpper(strings.TrimPrefix(h, "#")))
+		hex := strings.ToUpper(strings.TrimPrefix(h, "#"))
+		if n := named[hex]; n != "" {
+			palette = append(palette, "#"+hex+" ("+n+")")
+		} else {
+			palette = append(palette, "#"+hex)
+		}
 	}
 	if len(palette) > 0 {
-		facts = append(facts, Fact{Label: "配色", Values: palette[:min(6, len(palette))]})
+		facts = append(facts, Fact{Label: "配色", Values: palette[:min(12, len(palette))]})
+	}
+	// The data holds more than one measure in a row; the first, the whole page's, ends where a colour comes again.
+	var usage []string
+	seen := map[string]bool{}
+	for _, c := range list("website_colors") {
+		hex, _ := c["color"].(string)
+		share, _ := c["usage"].(float64)
+		if hex = strings.ToUpper(strings.TrimPrefix(hex, "#")); hex == "" || seen[hex] {
+			break
+		}
+		seen[hex] = true
+		if share >= 0.1 && len(usage) < 8 {
+			usage = append(usage, "#"+hex+" "+strconv.FormatFloat(share, 'f', 1, 64)+"%")
+		}
+	}
+	if len(usage) > 0 {
+		facts = append(facts, Fact{Label: "颜色占比", Values: usage})
+	}
+	if kinds := names("tags", "name"); len(kinds) > 0 {
+		facts = append(facts, Fact{Label: "类别", Values: kinds})
 	}
 	var site *string
 	if s, _ := o["url"].(string); httpPrefix.MatchString(s) {
 		site = withoutTracking(s)
 	}
 	description, _ := o["description"].(string)
-	return &gallery{html: prose(description), work: Work{Name: collapse(title), Designer: optional(strings.Join(names("profiles", "fullname"), "、")),
+	// The caption the page gives its palette ("Blueprint’s grey and black color palette"), the gallery's words too.
+	caption := ""
+	for _, sp := range queryAll(doc, "a span") {
+		if t := collapse(textOfNode(sp)); strings.HasSuffix(strings.ToLower(t), "color palette") {
+			caption = t
+			break
+		}
+	}
+	return &gallery{html: prose(description, caption), work: Work{Name: collapse(title), Designer: optional(strings.Join(names("profiles", "fullname"), "、")),
 		Site: site, Host: hostOf(site), Facts: facts, Sections: sections, Poster: ptr(own + "?width=1400")}}
 }
 
@@ -703,7 +947,7 @@ func landingfolio(doc *html.Node) *gallery {
 	}
 	sections := []Shot{}
 	if og, _, _ := strings.Cut(attr(query(doc, `a[data-testid="post-og-thumb"] img`), "src"), "?"); httpPrefix.MatchString(og) {
-		sections = append(sections, Shot{Name: "OG Image", Image: ptr(og + "?q=75&auto=format&w=1200")})
+		sections = append(sections, Shot{Name: cmpOr(collapse(textOfNode(query(doc, "#og-images h2"))), "OG Image"), Image: ptr(og + "?q=75&auto=format&w=1600")})
 	}
 	facts := []Fact{}
 	var palette []string
@@ -713,9 +957,35 @@ func landingfolio(doc *html.Node) *gallery {
 		}
 	}
 	if palette = unique(palette); len(palette) > 0 {
-		facts = append(facts, Fact{Label: "配色", Values: palette[:min(6, len(palette))]})
+		facts = append(facts, Fact{Label: "配色", Values: palette[:min(12, len(palette))]})
+	}
+	if kinds := unique(texts(queryAll(doc, `dl + div a[href^="/inspiration/landing-page/"]`))); len(kinds) > 0 {
+		facts = append(facts, Fact{Label: "类别", Values: kinds})
+	}
+	// When it was added, as the page dates it ("Nov 2026 added").
+	for _, dd := range queryAll(doc, "dl dd") {
+		if m := addedOn.FindStringSubmatch(collapse(textOfNode(dd))); m != nil {
+			facts = append(facts, Fact{Label: "收录", Values: []string{m[1]}})
+		}
+	}
+	// The site's own headline, as the page quotes it.
+	headline := ""
+	for _, f := range queryAll(doc, "figure") {
+		if strings.EqualFold(collapse(textOfNode(query(f, "figcaption"))), "their headline") {
+			if q := collapse(textOfNode(query(f, "blockquote"))); q != "" {
+				headline = "Their headline: " + q
+			}
+		}
+	}
+	// The site's link preview as the page shows it: its title and description.
+	preview := ""
+	if card := query(doc, "#og-images .border-l-4"); card != nil {
+		if ps := texts(queryAll(card, "p")); len(ps) >= 3 {
+			preview = "Link preview: " + ps[1] + ". " + ps[2]
+		}
 	}
 	site := visit(query(doc, `a[data-testid="post-url"]`))
-	return &gallery{html: prose(textOfNode(query(doc, `p[data-testid="post-description"]`))),
-		work: Work{Name: name, Site: site, Host: hostOf(site), Facts: facts, Sections: sections, Poster: ptr(shot + "?q=80&auto=format&w=1440")}}
+	return &gallery{html: prose(textOfNode(query(doc, `p[data-testid="post-description"]`)), headline, preview),
+		work: Work{Name: name, Site: site, Host: hostOf(site), Facts: facts, Sections: sections, Poster: ptr(shot),
+			PosterName: collapse(textOfNode(query(doc, "#full-page h2")))}}
 }

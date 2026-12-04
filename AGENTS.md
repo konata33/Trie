@@ -11,6 +11,7 @@ Trie 是 macOS 上的博客阅读应用，代码在 `apps/mygo`：Go + MyGo 原�
 - 改界面：先读 `docs/DESIGN.md`（全应用规则）和 `docs/PAGES.md` 里对应的页，交付前逐条对照。
 - 加功能或删功能：`docs/PAGES.md` 里没有的功能，先和维护者确认该不该存在。
 - 正文提取、清理、显示：`docs/READER_ENGINE.md`。
+- 交给 AI 的材料备什么、怎么交：`docs/HANDOFF.md`。
 - 规范写现在的做法：陈述句、具体数值；不写日期、来历、被否的方案、代码名和实现细节。新决定直接改进规范。
 - 以前的取舍和被否掉的做法在 git 历史里：`git log -- docs/decisions` 找到删除它的提交，用 `git show <提交>^:docs/decisions/<文件>` 查看。被否掉的做法不要再做回来。
 - 新需求和规范冲突时，指出是哪一条，由维护者决定。
@@ -28,12 +29,13 @@ Trie 是 macOS 上的博客阅读应用，代码在 `apps/mygo`：Go + MyGo 原�
 
 - 先读 `apps/mygo/.agents/skills/mygo-maintenance/SKILL.md`。
 - 颜色和字号只从 `internal/theme` 取，动效的曲线和时长只从 `internal/motion` 取。
-- 联网一律经过 `internal/fetch`，它负责只访问公网地址的检查。
+- 联网一律经过 `internal/fetch`，它负责只访问公网地址的检查。例外：方向页的画板连本机的画板服务，画板里的页面可以从网上取字体、图片这类素材；方向里叫起的 Claude Code 或 Codex 自己联网，不经过 Trie；装画板组件时由 npx 从 npm 装最新版，也不经过 Trie。
 
 ## 资料库
 
 - 已安装的 `/Applications/Trie.app` 打开真实资料库：`~/Library/Application Support/Trie`。
 - 开发和测试只用资料库的副本，`TRIE_DATA_DIR` 指向副本目录。从源码运行时指向真实资料库会拒绝启动。
+- 探索下载的图、首屏和列表，和正文链接前的网站图标，不在资料库里，在 `~/Library/Caches/Trie/` 下按资料库分开放；资料库副本不带它们，打开后重新下载。
 - 一个资料库同一时间只能由一个应用打开，第二个会弹提示并退出。不要关掉别人开着的实例。
 - 动真实资料库之前，先完整备份到 `~/Library/Application Support/Trie Backups/`。
 - 真实资料库很安静：几位作者，约一周一篇。界面要拿它的副本验收。

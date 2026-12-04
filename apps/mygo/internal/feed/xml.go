@@ -95,6 +95,13 @@ func parseXML(text string) (*node, int, int, error) {
 			if outside && root != nil {
 				return nil, 0, 0, errNotXML() // documents may contain only one root
 			}
+			// Parse's limits, held before the element is made: past them a document costs nothing more.
+			if count == maxElements {
+				return nil, 0, 0, errHuge()
+			}
+			if len(stack)-1 > maxDepth {
+				return nil, 0, 0, errDeep()
+			}
 			el, scope, ok := element(t, text[start:d.InputOffset()], scopes[len(scopes)-1])
 			if !ok {
 				return nil, 0, 0, errNotXML()

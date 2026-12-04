@@ -3,13 +3,17 @@ package extract
 import (
 	"cmp"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"trie/internal/locales"
@@ -35,6 +39,8 @@ type Extracted struct {
 	// The picture a page names for itself (og:image), also when it gives no body: a gallery's post that draws its page
 	// with scripts still has it.
 	Lead string `json:"lead,omitempty"`
+	// Byline is the article's author as the page declares it (pageByline); "" when it names none.
+	Byline string `json:"byline,omitempty"`
 }
 
 const (
@@ -62,6 +68,31 @@ func pictureSources(class string) (sets, keys []string) {
 		return []string{"data-srcset", "srcset"}, []string{"data-src", "data-load-src", "data-original", "src"}
 	}
 	return []string{"srcset", "data-srcset"}, []string{"src", "data-src", "data-load-src", "data-original"}
+}
+
+// sourceKind is a kind of picture a <picture>'s source may offer the reader: one it decodes.
+var sourceKind = regexp.MustCompile(`(?i)^image/(?:png|jpeg|gif|webp|avif|svg\+xml)$`)
+
+// withSourceSets gives the img of each <picture> the candidates of the picture's sources before its own srcset's (a WebP
+// at full size beside a small JPEG fallback), for the srcset choice to weigh before the sanitizer drops the sources. A
+// source for some screens alone (media) or of a kind the reader cannot decode is left out.
+func withSourceSets(doc *html.Node) {
+	for _, img := range queryAll(doc, "picture > img") {
+		sets, _ := pictureSources(attr(img, "class"))
+		var candidates []string
+		for _, s := range elementsOf(img.Parent) {
+			kind := web.JSTrim(attr(s, "type"))
+			if set := cmpOr(attr(s, sets[0]), attr(s, sets[1])); htmlElement(s, "source") && set != "" && !hasAttr(s, "media") && (kind == "" || sourceKind.MatchString(kind)) {
+				candidates = append(candidates, set)
+			}
+		}
+		if len(candidates) > 0 {
+			if own := cmpOr(attr(img, sets[0]), attr(img, sets[1])); own != "" {
+				candidates = append(candidates, own)
+			}
+			setAttr(img, sets[0], strings.Join(candidates, ", "))
+		}
+	}
 }
 
 func empty(message string) Extracted {
@@ -194,7 +225,8 @@ func nodeUTF8(b []byte) string {
 }
 
 // embeddedImage is a picture the page carries inside itself as a data: URL, kept only once vetted: SVG through the same
-// sanitizer as a downloaded one, any other picture only if its bytes are what its label says. "" when not kept.
+// sanitizer as a downloaded one, any other picture only if its bytes are what its label says, whole as a downloaded
+// one must be (Intact). "" when not kept.
 func embeddedImage(value string) string {
 	m := embedded.FindStringSubmatch(web.JSTrim(value))
 	if m == nil || web.JSLen(m[3]) > embeddedBytes*2 {
@@ -220,7 +252,7 @@ func embeddedImage(value string) string {
 		}
 		return ""
 	}
-	if ImageType(body) == "image/"+kind {
+	if ImageType(body) == "image/"+kind && Intact(body, "image/"+kind) {
 		return "data:image/" + kind + ";base64," + base64.StdEncoding.EncodeToString(body)
 	}
 	return ""
@@ -235,19 +267,20 @@ func sanitizer(base string, imageData map[string]string) *policy {
 	}
 	return &policy{
 		tags: readerTags,
-		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey}, "code": {"class"}, "pre": {"class"},
+		attributes: map[string][]string{"*": {"id"}, "a": {"href", "title"}, "img": {"src", "alt", "title", "width", "height", filmKey, figureKey}, "code": {"class"}, "pre": {"class"},
 			"th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan"}, "ol": {"start"}},
 		classes:      map[string][]string{"code": nil, "pre": nil},
 		classPattern: map[string]*regexp.Regexp{"code": languageClass, "pre": languageClass},
 		schemes:      schemes, imgSchemes: imgSchemes,
 		nonText: set("script style textarea option svg math iframe object embed template noscript form"),
 		transform: map[string]func(attrs) (string, attrs, *string){
+			// A link and a picture keep their anchor (a footnote's <a id>, a diagram's <img id>) as any element does.
 			"a": func(a attrs) (string, attrs, *string) {
 				href := a.get("href")
 				if !strings.HasPrefix(href, "#") {
 					href = publicURL(href, base)
 				}
-				var out attrs
+				out := anchorOf(a)
 				if href != "" {
 					out = append(out, html.Attribute{Key: "href", Val: href})
 				}
@@ -279,10 +312,10 @@ func sanitizer(base string, imageData map[string]string) *policy {
 				// A film without a poster keeps its place: the reader shows its first frame there.
 				film, src := filmAttr(a, base, src)
 				if src == "" && imageData == nil && film == nil {
-					return "span", nil, ptr(a.get("alt"))
+					return "span", anchorOf(a), ptr(a.get("alt"))
 				}
 				// An image that could not be saved stays in place without a source; the reader shows it as failed there.
-				out := film
+				out := append(append(anchorOf(a), film...), figureAttr(a, base)...)
 				if src != "" {
 					out = append(out, html.Attribute{Key: "src", Val: src})
 				}
@@ -302,6 +335,14 @@ func sanitizer(base string, imageData map[string]string) *policy {
 	}
 }
 
+// anchorOf is an element's id as the sanitizer passes it on, nil for none.
+func anchorOf(a attrs) attrs {
+	if id := a.get("id"); id != "" {
+		return attrs{{Key: "id", Val: id}}
+	}
+	return nil
+}
+
 func cmpOr(values ...string) string {
 	for _, v := range values {
 		if v != "" {
@@ -309,6 +350,31 @@ func cmpOr(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// field is v's value under key, for an object (parseJS); nil otherwise.
+func field(v any, key string) any {
+	if o, ok := v.(*jsObject); ok {
+		return o.get(key)
+	}
+	return nil
+}
+
+// truthyJS is JavaScript truthiness for a parseJS value: null, false, "" and 0 are false.
+// (Real Excalidraw scenes mark every element "isDeleted": false; reading false as true drew no whiteboard.)
+func truthyJS(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case json.Number:
+		f, _ := x.Float64()
+		return f != 0
+	}
+	return true
 }
 
 func domFor(page string) *html.Node {
@@ -539,24 +605,33 @@ func sibling(n *html.Node, dir int) *html.Node {
 }
 
 // labelCodeLanguages takes a code block's language from the label its site's code box shows above it ("TSX" over a
-// pre, innei.in's boxes): a lone line just before the pre, or before the box holding only it, whose words are one of
-// Shiki's language names. The code takes the language and the label goes; a pre that names its own keeps it.
+// pre, innei.in's boxes; a figure's caption, "Plain text" or "HTML, XML", over its code): a lone line just before the
+// pre, or before the box holding only it, whose words (the first of a list) are one of Shiki's language names. The label
+// goes and the code takes the language; a pre that names its own keeps it, and keeps a label that is a line of the page
+// rather than the caption of the code's figure.
 func labelCodeLanguages(doc *html.Node) {
 	for _, pre := range queryAll(doc, "pre") {
 		code := pre
 		if c := query(pre, "code"); c != nil {
 			code = c
 		}
-		if languageClass.MatchString(firstLanguage(attr(pre, "class"))) || languageClass.MatchString(firstLanguage(attr(code, "class"))) {
-			continue
-		}
+		// A pre that names its own language keeps it; a label over it naming a language still goes.
+		named := languageClass.MatchString(firstLanguage(attr(pre, "class"))) || languageClass.MatchString(firstLanguage(attr(code, "class")))
 		// The box: the pre, or a wrapper whose only element is the box below it, at most two levels up.
 		box := pre
 		for range 2 {
 			if label := previousElement(box); label != nil {
 				words := strings.ToLower(web.JSTrim(labelWords(label)))
-				if len(words) <= 20 && (shikiLanguages[words] || plainLabels[words]) && query(label, "pre, img, a") == nil {
-					if shikiLanguages[words] {
+				// "HTML, XML": a list of names, each one a language's, the first the code's.
+				names := strings.Split(words, ",")
+				for i := range names {
+					names[i] = strings.TrimSpace(names[i])
+				}
+				words = names[0]
+				languages := !slices.ContainsFunc(names, func(n string) bool { return !shikiLanguages[n] && !plainLabels[n] })
+				// Over a pre that names its own language, only a caption is the box's label, not a line of the author's.
+				if len(words) <= 20 && languages && query(label, "pre, img, a") == nil && (!named || htmlElement(label, "figcaption")) {
+					if shikiLanguages[words] && !named {
 						setAttr(code, "class", web.JSTrim(attr(code, "class")+" language-"+words))
 					}
 					remove(label)
@@ -572,7 +647,7 @@ func labelCodeLanguages(doc *html.Node) {
 }
 
 // plainLabels name code without a language (Shiki shows it as plain text): the label goes, the code stays plain.
-var plainLabels = set("text plaintext plain txt")
+var plainLabels = map[string]bool{"text": true, "plaintext": true, "plain": true, "txt": true, "plain text": true}
 
 // labelWords is the words a code box's label shows, without its buttons (复制, Copy).
 func labelWords(n *html.Node) string {
@@ -647,13 +722,14 @@ func quotesPair(call string) bool {
 
 var (
 	hiddenStyle  = regexp.MustCompile(`(?i)display` + sp + `*:` + sp + `*none|visibility` + sp + `*:` + sp + `*hidden|content-visibility` + sp + `*:` + sp + `*hidden`)
-	hiddenMarker = regexp.MustCompile(`(?i)^(?:comments?(?:-(?:list|section|container|area))?|related-posts|share-buttons)$`)
+	hiddenMarker = regexp.MustCompile(`(?i)^(?:comments?(?:-(?:list|section|container|area))?|share-buttons|related(?:[-_](?:posts?|articles?|stories|content|links))?|(?:next|more|recent|similar|other|push|popular|latest)[-_]?(?:posts?|articles?|stories|reads)|read[-_]?next|reactions?|webmentions?|bluesky-likes|likes)$`)
 	// tooltipMarker is the class of what a page shows under the pointer (a tooltip's content).
 	tooltipMarker = regexp.MustCompile(`(?i)^tooltip-(?:content|wrapper|text|inner)$`)
 	// narrowOnly is a class a page shows on narrow screens alone, beside its own copy for wide ones (Bootstrap's
 	// d-md-none and visible-xs, Tailwind's md:hidden, Foundation's show-for-small-only, mobile-only).
 	narrowOnly     = regexp.MustCompile(`(?i)^(?:(?:mobile|phone)[-_]?only|only[-_]?(?:mobile|phone)|(?:show|visible)[-_](?:on[-_])?(?:mobile|phone|xs)|(?:hide|hidden)[-_](?:on[-_])?desktop|is-hidden-desktop|d-(?:sm|md|lg)-none|visible-xs|show-for-small-only|(?:sm|md|lg):hidden)$`)
-	hiddenSelector = `script, template, noscript, iframe, object, embed, svg, math, nav, header, footer, aside, [hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="banner"], [role="contentinfo"]`
+	hiddenSelector = `script, template, noscript, iframe, object, embed, svg, math, nav, header, footer, aside, [hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="banner"], [role="contentinfo"], ` +
+		`[role="slider"], [role="timer"], [role="progressbar"]` // a media player's controls
 	styledSelector = `article, main, section, div, p, span, figure, img, form, dialog`
 )
 
@@ -681,11 +757,17 @@ func narrow(n *html.Node) bool {
 // removeHidden drops what is not shown: hydration payloads, previews, page chrome, and what inline or author CSS hides.
 func removeHidden(doc *html.Node) {
 	for _, n := range queryAll(doc, hiddenSelector) {
+		// A figure's or a quote's own header and footer (a figure's title, a quote's attribution) are the article's.
+		if (n.Data == "header" || n.Data == "footer") && n.Parent != nil && closest(n.Parent, "figure, blockquote, details, table") != nil {
+			continue
+		}
 		remove(n)
 	}
 	for _, n := range queryAll(doc, "*") {
 		marker := attr(n, "id") + " " + className(n)
-		if hiddenStyle.MatchString(attr(n, "style")) || slices.ContainsFunc(jsSpaces.Split(marker, -1), hiddenMarker.MatchString) || narrow(n) {
+		// Inside code a class names a part of the code (Prism's "token comment"), not of the page.
+		named := closest(n, "pre, code") == nil && slices.ContainsFunc(jsSpaces.Split(marker, -1), hiddenMarker.MatchString)
+		if hiddenStyle.MatchString(attr(n, "style")) || named || narrow(n) {
 			remove(n)
 		}
 	}
@@ -709,7 +791,42 @@ func removeHidden(doc *html.Node) {
 	for _, n := range queryAll(doc, "style, link") {
 		remove(n)
 	}
+	// A heading of the page's reactions or comments left with nothing under it once they went; a section of other
+	// posts to read next, nothing under its heading but links.
+	for _, h := range queryAll(doc, "h2, h3, h4") {
+		words := collapse(textContent(h))
+		related := relatedHeading.MatchString(words)
+		if !related && !furnitureHeading.MatchString(words) {
+			continue
+		}
+		var under []*html.Node
+		empty, links := true, true
+		for s := nearElement(h, 1); s != nil && !headingTag.MatchString(s.Data); s = nearElement(s, 1) {
+			under = append(under, s)
+			if strings.TrimSpace(textContent(s)) != "" || query(s, "img, video") != nil {
+				empty = false
+			}
+			if linkShare(s) < 0.8 {
+				links = false
+			}
+		}
+		switch {
+		case empty:
+			remove(h)
+		case related && links && len(under) > 0:
+			remove(h)
+			for _, s := range under {
+				remove(s)
+			}
+		}
+	}
 }
+
+// relatedHeading is a heading of other posts to read.
+var relatedHeading = regexp.MustCompile(`(?i)^(?:read next|read more|up next|more posts|related (?:posts|articles|reading)|you (?:may|might) also (?:like|enjoy)|keep reading|推荐阅读|相关阅读|相关文章|延伸阅读|往期回顾)$`)
+
+// furnitureHeading is a heading of a page's reactions, likes, mentions or comments.
+var furnitureHeading = regexp.MustCompile(`(?i)^(?:reactions?|webmentions?|mentions|likes|responses|comments?|discussion|评论|留言|讨论)$`)
 
 var (
 	paidType     = regexp.MustCompile(`(?:Article|BlogPosting|NewsArticle)$`)
@@ -815,13 +932,14 @@ func finish(page, base, status string, feeds []string, message *string, allowSho
 			links = append(links, href)
 		}
 	}
-	// Addresses still to fetch; an embedded picture is already here. Both count as the article's pictures.
+	// Addresses still to fetch; an embedded picture is already here, and a film without a poster has none to fetch. All
+	// count as the article's pictures.
 	var pictures []string
 	images := []string{}
-	for _, img := range queryAll(fragment, "img[src]") {
+	for _, img := range queryAll(fragment, "img[src], img["+filmKey+"]") {
 		src := attr(img, "src")
 		pictures = append(pictures, src)
-		if !strings.HasPrefix(src, "data:") && !slices.Contains(images, src) {
+		if src != "" && !strings.HasPrefix(src, "data:") && !slices.Contains(images, src) {
 			images = append(images, src)
 		}
 	}
@@ -868,7 +986,8 @@ func isHeading(n *html.Node) bool {
 
 // withoutFurniture removes, in place, page furniture that is not the article: a table of contents whose every entry is
 // only a link to a heading of the same page, and an interactive figure flattened into labels (a <figure> holding
-// section headings), which becomes one line leading to it on the original page.
+// section headings and nothing the reader shows but words), which becomes one line leading to it on the original page.
+// A figure under a heading of its own that shows a picture, a film, a table or code (a chart with its title) stays.
 func withoutFurniture(root *html.Node, pageURL string) {
 	page := ""
 	if u, err := web.ParseURL(pageURL, nil); err == nil {
@@ -912,7 +1031,9 @@ func withoutFurniture(root *html.Node, pageURL string) {
 		remove(list)
 	}
 	for _, figure := range queryAll(root, "figure") {
-		if !contains(root, figure) || query(figure, "h1, h2, h3, h4, h5, h6") == nil {
+		// A widget's own pictures are its icons (picture leaves them out); a film is a picture with filmKey.
+		if !contains(root, figure) || query(figure, "h1, h2, h3, h4, h5, h6") == nil || query(figure, "table, pre") != nil ||
+			slices.ContainsFunc(queryAll(figure, "img"), picture) {
 			continue
 		}
 		href := page
@@ -922,12 +1043,479 @@ func withoutFurniture(root *html.Node, pageURL string) {
 			}
 		}
 		link := newElement("a", "href", href)
-		link.AppendChild(textNode("互动示例，在原网页查看"))
+		link.AppendChild(textNode(InteractiveExample))
 		line := newElement("p")
 		line.AppendChild(link)
 		replaceWith(figure, line)
 	}
 }
+
+// demoLink is the words of a link to a piece's demo or its code, as a page puts them under its title.
+var demoLink = regexp.MustCompile(`(?i)^(?:live |view )?(?:demo|code|source(?: code)?|github)$`)
+
+// keepDemoLinks makes a line of links to a piece's demo and its code (Codrops' "Demo · Code" under its title) a
+// paragraph, as Readability drops a block of links alone: one to three links whose words are all a demo's or code's,
+// and no other words. One in a page's header, footer, navigation or sidebar is the site's own.
+func keepDemoLinks(doc *html.Node) {
+	for _, n := range queryAll(doc, "div, p, ul") {
+		links := queryAll(n, "a[href]")
+		if len(links) == 0 || len(links) > 3 || closest(n, "header, footer, nav, aside") != nil {
+			continue
+		}
+		rest := collapse(textContent(n))
+		for _, a := range links {
+			words := collapse(textContent(a))
+			if !demoLink.MatchString(words) {
+				rest = "x"
+				break
+			}
+			rest = strings.Replace(rest, words, "", 1)
+		}
+		if strings.Trim(rest, " ·•|/-") != "" {
+			continue
+		}
+		line := newElement("p")
+		for i, a := range links {
+			if i > 0 {
+				line.AppendChild(textNode(" · "))
+			}
+			link := newElement("a", "href", attr(a, "href"))
+			link.AppendChild(textNode(collapse(textContent(a))))
+			line.AppendChild(link)
+		}
+		replaceWith(n, line)
+	}
+}
+
+// The rules below turn parts of an article that would be lost into what the reader keeps. They run once the paid
+// part of a page is known and before what is hidden is taken out (removeHidden), and leave alone whatever is hidden
+// (hiddenHere) or is page furniture (furniture).
+
+// hiddenHere tells whether n or a box round it says it is not shown: hidden, inert, aria-hidden or an inline style that
+// hides it.
+func hiddenHere(n *html.Node) bool {
+	for a := n; a != nil && a.Type == html.ElementNode; a = a.Parent {
+		if hasAttr(a, "hidden") || hasAttr(a, "inert") || attr(a, "aria-hidden") == "true" || hiddenStyle.MatchString(attr(a, "style")) {
+			return true
+		}
+	}
+	return false
+}
+
+// furnitureWords are the words of an id or class that name page furniture rather than a part of an article.
+var furnitureWords = set("sidebar widget toc contents related share sharing social newsletter subscribe signup promo " +
+	"sponsor sponsored advert ad ads author bio comment comments menu breadcrumb breadcrumbs cta")
+
+// furniture tells whether n's id or classes name it page furniture: one of their words does (split at spaces, - and _)
+// and none says it is a note or a callout ("author-note" is the author's note).
+func furniture(n *html.Node) bool {
+	words := strings.FieldsFunc(strings.ToLower(attr(n, "id")+" "+className(n)), func(r rune) bool { return r == '-' || r == '_' || unicode.IsSpace(r) })
+	return slices.ContainsFunc(words, func(w string) bool { return furnitureWords[w] }) && !slices.Contains(words, "note") && !slices.Contains(words, "callout")
+}
+
+// cloudflareEmails writes out the addresses Cloudflare hides in a page ("[email protected]" over the address, its first
+// byte the key the others are XORed with, in data-cfemail): a link to it, or the words, as the page shows them to a
+// reader once its script has run.
+func cloudflareEmails(doc *html.Node) {
+	// A link may keep the address after its #, its words being the page's own ("邮件联系"): the reader keeps no mailto:
+	// links, so its words stay and the address follows them.
+	for _, a := range queryAll(doc, `a[href*="/cdn-cgi/l/email-protection#"]`) {
+		_, key, _ := strings.Cut(attr(a, "href"), "/cdn-cgi/l/email-protection#")
+		if addr := cfDecode(key); addr != "" && a.Parent != nil && query(a, "[data-cfemail]") == nil {
+			addressAfter(a, addr)
+		}
+	}
+	for _, n := range queryAll(doc, "[data-cfemail]") {
+		addr := cfDecode(attr(n, "data-cfemail"))
+		if addr == "" || n.Parent == nil {
+			continue
+		}
+		if a := closest(n, "a"); a != nil && strings.Contains(attr(a, "href"), "/cdn-cgi/l/email-protection") {
+			setAttr(a, "href", "mailto:"+string(addr))
+		}
+		if n.Data == "a" {
+			for n.FirstChild != nil {
+				n.RemoveChild(n.FirstChild)
+			}
+			n.AppendChild(textNode(string(addr)))
+			continue
+		}
+		replaceWith(n, textNode(string(addr)))
+	}
+}
+
+// wordsOnlyLink is an address the reader keeps no link to: an e-mail address, a phone number, a browser's own page.
+var wordsOnlyLink = regexp.MustCompile(`(?i)^(?:mailto:|tel:|(?:chrome|edge|brave|about):)`)
+
+// addressLinks writes the address of each link the reader cannot keep after the link's words, as a reader of the page
+// sees it on hover: "the experimental web platform features flag (chrome://flags#enable-…)", "write to me (a@b.c)".
+func addressLinks(doc *html.Node) {
+	for _, a := range queryAll(doc, "a[href]") {
+		href := strings.TrimSpace(attr(a, "href"))
+		if a.Parent == nil || !wordsOnlyLink.MatchString(href) || strings.EqualFold(href, "about:blank") {
+			continue
+		}
+		addr := href
+		if scheme, rest, _ := strings.Cut(href, ":"); strings.EqualFold(scheme, "mailto") || strings.EqualFold(scheme, "tel") {
+			addr, _, _ = strings.Cut(rest, "?")
+			if u, err := url.PathUnescape(addr); err == nil {
+				addr = u
+			}
+		}
+		if addr = strings.TrimSpace(addr); addr != "" {
+			addressAfter(a, addr)
+		}
+	}
+}
+
+// addressAfter puts link a's words in its place, addr after them in brackets, unless the line already shows addr
+// ("邮件联系（[email protected]）" needs it once).
+func addressAfter(a *html.Node, addr string) {
+	after := " (" + addr + ")"
+	if eastAsian.MatchString(textContent(a)) {
+		after = "（" + addr + "）"
+	}
+	block := closest(a, "p, li, td, dd, blockquote, figcaption, h1, h2, h3, h4, h5, h6")
+	if block == nil {
+		block = a.Parent
+	}
+	if strings.Contains(textContent(block), addr) || slices.ContainsFunc(queryAll(block, "[data-cfemail]"), func(n *html.Node) bool {
+		return cfDecode(attr(n, "data-cfemail")) == addr
+	}) {
+		after = ""
+	}
+	for a.FirstChild != nil {
+		c := a.FirstChild
+		a.RemoveChild(c)
+		a.Parent.InsertBefore(c, a)
+	}
+	if after != "" {
+		replaceWith(a, textNode(after))
+	} else {
+		remove(a)
+	}
+}
+
+// cfDecode is the address Cloudflare hides as hex, its first byte the key the others are XORed with; "" when it is no
+// address.
+func cfDecode(key string) string {
+	b, err := hex.DecodeString(key)
+	if err != nil || len(b) < 2 {
+		return ""
+	}
+	addr := make([]byte, len(b)-1)
+	for i, c := range b[1:] {
+		addr[i] = c ^ b[0]
+	}
+	if !strings.Contains(string(addr), "@") || !utf8.Valid(addr) {
+		return ""
+	}
+	return string(addr)
+}
+
+// codeEditors makes the code in a page's code editor a code block: an editor drawn as a textarea typed over its own
+// highlighted copy (react-simple-code-editor, Josh Comeau's playgrounds) would lose both, the copy hidden from readers
+// (aria-hidden) and the textarea a form field. The textarea's text is the code, kept with the copy's language; the copy
+// goes, and the label round the editor when its words are only the field's name for screen readers ("Code editor:").
+// The copy must be the textarea's one aria-hidden pre beside it.
+func codeEditors(doc *html.Node) {
+	for _, ta := range queryAll(doc, "textarea") {
+		code := textContent(ta)
+		if ta.Parent == nil || strings.TrimSpace(code) == "" || hiddenHere(ta) {
+			continue
+		}
+		var copies []*html.Node
+		for c := ta.Parent.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && c.Data == "pre" && attr(c, "aria-hidden") == "true" {
+				copies = append(copies, c)
+			}
+		}
+		if len(copies) != 1 {
+			continue
+		}
+		copy := copies[0]
+		block, c := newElement("pre"), newElement("code")
+		lang := firstLanguage(className(copy))
+		if inner := query(copy, "code"); lang == "" && inner != nil {
+			lang = firstLanguage(className(inner))
+		}
+		if lang != "" {
+			setAttr(c, "class", lang)
+		}
+		c.AppendChild(textNode(code))
+		block.AppendChild(c)
+		if l := closest(ta, "label"); l != nil {
+			other := 0
+			for x := l.FirstChild; x != nil; x = x.NextSibling {
+				if !contains(x, ta) {
+					other += len([]rune(collapse(textContent(x))))
+				}
+			}
+			if other <= 40 {
+				replaceWith(l, block)
+				continue
+			}
+		}
+		replaceWith(copy, block)
+		remove(ta)
+	}
+}
+
+// articleAsides makes an aside of an article a note, a blockquote the reader shows as one: its author's remark (Sara
+// Soueidan's and Josh Comeau's notes), which would otherwise go with the page chrome's asides. One is the article's when
+// it says it is a note (role="note"), or when it stands in the article's body (among its paragraphs) and is words of
+// thirty characters or more rather than links; neither when it is hidden or named as furniture.
+func articleAsides(doc *html.Node) {
+	for _, a := range queryAll(doc, "aside") {
+		if a.Parent == nil || hiddenHere(a) || furniture(a) || closest(a.Parent, "nav, header, footer, aside, form") != nil ||
+			strings.TrimSpace(textContent(a)) == "" {
+			continue
+		}
+		if attr(a, "role") != "note" && (len([]rune(collapse(textContent(a)))) < 30 || linkShare(a) > 0.5 || !inBody(a)) {
+			continue
+		}
+		note, mark := newElement("blockquote"), newElement("p")
+		if id := attr(a, "id"); id != "" {
+			setAttr(note, "id", id)
+		}
+		mark.AppendChild(textNode("[!NOTE]"))
+		note.AppendChild(mark)
+		for c := a.FirstChild; c != nil; {
+			next := c.NextSibling
+			a.RemoveChild(c)
+			note.AppendChild(c)
+			c = next
+		}
+		replaceWith(a, note)
+	}
+}
+
+// inBody tells whether n stands among an article's paragraphs: its parent holds two of forty characters or more.
+func inBody(n *html.Node) bool {
+	paragraphs := 0
+	for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.Data == "p" && len([]rune(collapse(textContent(c)))) >= 40 {
+			paragraphs++
+		}
+	}
+	return paragraphs >= 2
+}
+
+// loneParagraphs puts a paragraph that a bare div holds alone (the slides of Maggie Appleton's scrollytelling) in the
+// div's place: Readability takes a div whose words are over a fifth links for a box of links and drops it, a paragraph
+// with two links among them, where it keeps a paragraph whatever its links. A div is bare with no attributes but an id
+// and data-*; the paragraph must be prose, 25 characters or more and mostly its own words; the div's id goes with it.
+func loneParagraphs(doc *html.Node) {
+	for _, d := range queryAll(doc, "div") {
+		if d.Parent == nil || hiddenHere(d) || slices.ContainsFunc(d.Attr, func(a html.Attribute) bool { return a.Key != "id" && !strings.HasPrefix(a.Key, "data-") }) {
+			continue
+		}
+		var only *html.Node
+		n := 0
+		for c := d.FirstChild; c != nil; c = c.NextSibling {
+			switch {
+			case c.Type == html.ElementNode:
+				n, only = n+1, c
+			case c.Type == html.TextNode && strings.TrimSpace(c.Data) != "":
+				n = 2
+			}
+		}
+		if n != 1 || only.Data != "p" || len([]rune(collapse(textContent(only)))) < 25 || linkShare(only) > 0.5 {
+			continue
+		}
+		if id := attr(d, "id"); id != "" && attr(only, "id") == "" {
+			setAttr(only, "id", id)
+		}
+		replaceWith(d, only)
+	}
+}
+
+// headingSelfLinks takes out of a heading the link to its own place beside its words (a "#", or "Link to this heading"
+// for screen readers, as Josh Comeau's and many blogs' headings have), whose words would be read as the heading's. A
+// link to words elsewhere on the page (a term's explanation) is the heading's own, whatever it says.
+func headingSelfLinks(doc *html.Node) {
+	byID := map[string]*html.Node{}
+	for _, n := range queryAll(doc, "[id]") {
+		if id := attr(n, "id"); id != "" && byID[id] == nil {
+			byID[id] = n
+		}
+	}
+	for _, h := range queryAll(doc, "h1, h2, h3, h4, h5, h6") {
+		for _, a := range queryAll(h, `a[href^="#"]`) {
+			if to := byID[strings.TrimPrefix(attr(a, "href"), "#")]; to != nil && !contains(to, h) && !contains(h, to) && collapse(textContent(to)) != "" {
+				continue
+			}
+			link := collapse(textContent(a))
+			rest := strings.TrimSpace(strings.Replace(collapse(textContent(h)), link, "", 1))
+			switch {
+			case rest != "" && (link == "" || selfLinkWords.MatchString(link)):
+				remove(a)
+			// A heading that is all a link to itself (markdown-it's header-anchor) keeps its words, not the link.
+			case rest == "" && link != "" && strings.TrimPrefix(attr(a, "href"), "#") == attr(h, "id"):
+				for a.FirstChild != nil {
+					c := a.FirstChild
+					a.RemoveChild(c)
+					a.Parent.InsertBefore(c, a)
+				}
+				remove(a)
+			}
+		}
+	}
+}
+
+// selfLinkWords are the words of a heading's link to its own place.
+var selfLinkWords = regexp.MustCompile(`(?i)^(?:#|¶|§|🔗|link|permalink|anchor(?: link)?|(?:direct )?link to (?:this )?(?:heading|section))$`)
+
+// embedLinks puts a link where an article embeds a film, a demo or a page (an iframe of YouTube, Vimeo, Bilibili,
+// CodePen… or of the site itself), as the reader cannot show the embed: to the film's or the pen's own page, its start,
+// list or part kept, else to the embedded page, named by the embed's title after its provider's name. A hidden embed,
+// one named or held as furniture and one of the site's own forms (a newsletter's, a comment box) go as other iframes
+// (advertising, widgets) do. The link's paragraph is numbered by its id (embedMarker).
+func embedLinks(doc *html.Node, base string) {
+	page, _ := url.Parse(base)
+	n := 0
+	// A title the page gives several embeds names none of them (Sara Soueidan's three demos all "CSS Scrollspy
+	// experiment"): each is named by its address instead.
+	titles := map[string]int{}
+	for _, f := range queryAll(doc, "iframe") {
+		titles[collapse(attr(f, "title"))]++
+	}
+	for _, f := range queryAll(doc, "iframe") {
+		raw := attr(f, "src")
+		if raw == "" || raw == "about:blank" {
+			raw = attr(f, "data-src")
+		}
+		src := publicURL(raw, base)
+		u, err := url.Parse(src)
+		if src == "" || err != nil || f.Parent == nil || hiddenHere(f) || closest(f, "nav, header, footer, aside, form") != nil {
+			continue
+		}
+		if w, err := strconv.Atoi(attr(f, "width")); err == nil && w < 200 {
+			continue
+		}
+		box := f // the boxes that hold the embed alone go with it, as Readability drops a box of nothing but a link
+		for box.Parent != nil && (box.Parent.Data == "div" || box.Parent.Data == "span") && soleChild(box.Parent, box) {
+			box = box.Parent
+		}
+		if furniture(f) || furniture(box) || box != f && furniture(box.Parent) {
+			continue
+		}
+		link, provider := embedTarget(u)
+		own := page != nil && strings.TrimPrefix(u.Hostname(), "www.") == strings.TrimPrefix(page.Hostname(), "www.")
+		if link == "" && (!own || ownForm.MatchString(u.Path)) {
+			continue
+		}
+		if link == "" {
+			link = src
+		}
+		name := collapse(attr(f, "title"))
+		if genericEmbed.MatchString(name) || titles[name] > 1 {
+			name = ""
+		}
+		name = cmpOr(name, collapse(u.Query().Get("pen-title")))
+		switch {
+		case provider != "" && name != "":
+			name = provider + ": " + name
+		case provider != "":
+			name = provider
+		case name == "":
+			name = path.Base(u.Path)
+		}
+		n++
+		a, p := newElement("a", "href", link), newElement("p", "id", embedMarker+strconv.Itoa(n))
+		a.AppendChild(textNode(name))
+		p.AppendChild(a)
+		replaceWith(box, p)
+	}
+}
+
+// embedMarker begins the id of the paragraph that stands for an embed (reader-embed-1, …): a capture lists them.
+const embedMarker = "reader-embed-"
+
+// ownForm is the address of a site's own embedded form rather than a page of the article.
+var ownForm = regexp.MustCompile(`(?i)subscribe|newsletter|signup|sign-up|comment|form|/ads?/`)
+
+// soleChild tells whether c is all that n holds, but for spaces.
+func soleChild(n, c *html.Node) bool {
+	for x := n.FirstChild; x != nil; x = x.NextSibling {
+		if x != c && (x.Type == html.ElementNode || x.Type == html.TextNode && strings.TrimSpace(x.Data) != "") {
+			return false
+		}
+	}
+	return true
+}
+
+// genericEmbed is an embed's title that names its kind rather than it.
+var genericEmbed = regexp.MustCompile(`(?i)^(?:(?:youtube|vimeo|bilibili|embedded)?\s*(?:video\s*)?(?:player|content|embed|iframe|video))?$`)
+
+// embedTarget is the page an embed of a known provider shows, and the provider's name; "" for another embed. What
+// chooses the film or the part (a start, a list, a private link's key, a part) is kept.
+func embedTarget(u *url.URL) (link, provider string) {
+	host := strings.TrimPrefix(u.Hostname(), "www.")
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	q := u.Query()
+	switch {
+	case (host == "youtube.com" || host == "youtube-nocookie.com") && len(parts) == 2 && parts[0] == "embed":
+		v := url.Values{"v": {parts[1]}}
+		if list := q.Get("list"); list != "" {
+			v.Set("list", list)
+		}
+		if t := cmpOr(q.Get("start"), q.Get("t")); t != "" {
+			v.Set("t", strings.TrimSuffix(t, "s")+"s")
+		}
+		return "https://www.youtube.com/watch?" + v.Encode(), "YouTube"
+	case host == "player.vimeo.com" && len(parts) == 2 && parts[0] == "video":
+		link := "https://vimeo.com/" + url.PathEscape(parts[1])
+		if h := q.Get("h"); h != "" {
+			link += "/" + url.PathEscape(h)
+		}
+		return link, "Vimeo"
+	case host == "player.bilibili.com" && q.Get("bvid") != "":
+		link := "https://www.bilibili.com/video/" + url.PathEscape(q.Get("bvid"))
+		if p := q.Get("p"); p != "" && p != "1" {
+			link += "?p=" + url.QueryEscape(p)
+		}
+		return link, "Bilibili"
+	case host == "codepen.io":
+		if i := slices.Index(parts, "embed"); i > 0 && i+1 < len(parts) {
+			return "https://codepen.io/" + url.PathEscape(parts[i-1]) + "/pen/" + url.PathEscape(parts[i+1]), "CodePen"
+		}
+	case host == "codesandbox.io" && len(parts) == 2 && parts[0] == "embed":
+		return "https://codesandbox.io/s/" + url.PathEscape(parts[1]), "CodeSandbox"
+	case host == "stackblitz.com":
+		v := *u
+		vq := v.Query()
+		vq.Del("embed")
+		v.RawQuery = vq.Encode()
+		return v.String(), "StackBlitz"
+	case host == "loom.com" && len(parts) == 2 && parts[0] == "embed":
+		return "https://www.loom.com/share/" + url.PathEscape(parts[1]), "Loom"
+	case host == "figma.com" && parts[0] == "embed" && q.Get("url") != "":
+		return q.Get("url"), "Figma"
+	case host == "open.spotify.com" && len(parts) > 1 && parts[0] == "embed":
+		return "https://open.spotify.com/" + strings.Join(parts[1:], "/"), "Spotify"
+	case host == "w.soundcloud.com" && q.Get("url") != "":
+		return q.Get("url"), "SoundCloud"
+	}
+	return "", ""
+}
+
+// linkShare is the share of n's words that are links' words.
+func linkShare(n *html.Node) float64 {
+	all := len([]rune(collapse(textContent(n))))
+	if all == 0 {
+		return 0
+	}
+	linked := 0
+	for _, a := range queryAll(n, "a") {
+		linked += len([]rune(collapse(textContent(a))))
+	}
+	return float64(linked) / float64(all)
+}
+
+// InteractiveExample is the words of the link that stands in the body for an interactive example, to its place on the
+// original page.
+const InteractiveExample = "互动示例，在原网页查看"
 
 // creditKey keeps the address of a credit under a picture while Readability reads the page (creditLinks).
 const creditKey = "data-trie-credit"
@@ -1022,8 +1610,7 @@ func withoutRepeatedHeader(page string, titles []string, pageURL string) string 
 		title := wanted[squash(text)]
 		prose := !(len(n.Data) == 2 && n.Data[0] == 'h' && n.Data[1] >= '0' && n.Data[1] <= '9')
 		length := web.JSLen(text)
-		dated := prose && length <= 80 && dateLine.MatchString(text) &&
-			web.JSLen(collapse(separators.ReplaceAllString(hashTag.ReplaceAllString(dateLine.ReplaceAllString(text, ""), ""), " "))) <= 24
+		dated := prose && dateOnly(text)
 		label := prose && length <= 48 && magazineLbl.MatchString(text)
 		tag := prose && tags && length <= 24 && !sentenceEnd.MatchString(text)
 		if removed >= 8 || removed >= 3 && !label && !tag || !title && !dated && !label && !tag {
@@ -1046,13 +1633,21 @@ func withoutRepeatedHeader(page string, titles []string, pageURL string) string 
 var (
 	excalidraw  = regexp.MustCompile(`"type":"excalidraw"`)
 	blockID     = regexp.MustCompile(`"blockId":"([\w-]{4,64})"`)
-	sceneFile   = regexp.MustCompile(`"snapshot":"(https://[^"\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]{1,500}?\.json)"`)
+	sceneFile   = regexp.MustCompile(`"snapshot":"(https://[^"\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]{1,500}?\.(?:json|excalidraw))"`)
 	jsonQuoteEs = strings.NewReplacer(`\"`, `"`)
+	// sceneHeld is a whiteboard's scene held in its document data itself, as a JSON string; dynamicBlock a block a
+	// script of the site draws (a component's script and its props), which the page leaves an empty box for.
+	sceneHeld    = regexp.MustCompile(`"snapshot":"\{`)
+	dynamicBlock = regexp.MustCompile(`"type":"dynamic","version":\d+,"\$":\{"blockId":"([\w-]{4,64})"\},"url":"https://`)
+	// blankWhiteboard is a whiteboard's stand-in kept as words: its block saying only "Whiteboard".
+	blankWhiteboard = regexp.MustCompile(`<p><span>Whiteboard</span></p>`)
 )
 
-// placeWhiteboards turns each empty "Whiteboard" block of Innei's blog into a picture whose source is the Excalidraw
-// scene file its document data names; the reader draws it when it saves the article's pictures (whiteboard.go).
-func placeWhiteboards(doc *html.Node, page string) {
+// placeWhiteboards turns each empty "Whiteboard" block of Innei's blog into a picture of the Excalidraw scene its
+// document data names: a picture whose source is the scene's file, which the reader draws when it saves the article's
+// pictures (whiteboard.go), or, for a scene the data holds itself, the scene drawn here. A block a script of the site
+// draws, left an empty box, becomes the link to an interactive example, to the page at the heading above it.
+func placeWhiteboards(doc *html.Node, page, base string) {
 	data := jsonQuoteEs.Replace(page)
 	units := web.Units(data)
 	for _, loc := range excalidraw.FindAllStringIndex(data, -1) {
@@ -1062,16 +1657,90 @@ func placeWhiteboards(doc *html.Node, page string) {
 		if id == nil || scene == nil {
 			continue
 		}
-		block := query(doc, `[data-block-id="`+id[1]+`"]`)
-		if block == nil || query(block, "img, picture, video, svg") != nil || web.JSLen(web.JSTrim(textContent(block))) > 40 {
+		block := blankBlock(doc, id[1])
+		if block == nil {
 			continue
 		}
-		picture := newElement("img", "src", scene[1], "alt", cmpOr(web.JSTrim(textContent(block)), "Whiteboard"))
-		figure := newElement("figure")
-		figure.AppendChild(picture)
-		replaceWith(block, figure)
+		placeWhiteboard(block, scene[1])
+	}
+	streamed := Flight(page)
+	for _, loc := range excalidraw.FindAllStringIndex(streamed, -1) {
+		near := streamed[loc[0]:min(len(streamed), loc[0]+400)]
+		id, held := blockID.FindStringSubmatch(near), sceneHeld.FindStringIndex(near)
+		var scene string
+		if id == nil || held == nil || json.NewDecoder(strings.NewReader(streamed[loc[0]+held[0]+len(`"snapshot":`):])).Decode(&scene) != nil {
+			continue
+		}
+		block := blankBlock(doc, id[1])
+		if block == nil {
+			continue
+		}
+		// The node says it is a whiteboard: a scene saved without its own type is one.
+		var named struct{ Type *string }
+		if json.Unmarshal([]byte(scene), &named) == nil && named.Type == nil {
+			scene = `{"type":"excalidraw",` + strings.TrimPrefix(strings.TrimSpace(scene), "{")
+		}
+		if svg := SanitizeSVG(RenderWhiteboard(scene)); svg != "" {
+			placeWhiteboard(block, "data:image/svg+xml;base64,"+base64.StdEncoding.EncodeToString([]byte(svg)))
+		}
+	}
+	for _, m := range dynamicBlock.FindAllStringSubmatch(streamed, -1) {
+		block := blankBlock(doc, m[1])
+		if block == nil || web.JSTrim(textContent(block)) != "" {
+			continue
+		}
+		f := Figure{Selector: `[data-block-id="` + m[1] + `"]`, Wait: true}
+		placeFigure(block, figureURL(base, f), "", true, sectionOf(doc, block, base))
 	}
 }
+
+// placeWhiteboard puts a picture of src in place of a whiteboard's block. A paragraph holding the stand-in's box is cut
+// in two as the page is read (a box cannot stand in a paragraph), the box after it: that box goes too.
+func placeWhiteboard(block *html.Node, src string) {
+	words := web.JSTrim(textContent(block))
+	if words == "" {
+		if next := nearElement(block, 1); next != nil && query(next, "img, picture, video, svg") == nil &&
+			web.JSTrim(textContent(next)) == "Whiteboard" {
+			remove(next)
+		}
+	}
+	picture := newElement("img", "src", src, "alt", cmpOr(words, "Whiteboard"))
+	figure := newElement("figure")
+	figure.AppendChild(picture)
+	replaceWith(block, figure)
+}
+
+// blankBlock is the block of the page with the id of a block of its document data, when it shows no picture and at
+// most a few words in its place: a stand-in.
+func blankBlock(doc *html.Node, id string) *html.Node {
+	block := query(doc, `[data-block-id="`+id+`"]`)
+	if block == nil || query(block, "img, picture, video, svg") != nil || web.JSLen(web.JSTrim(textContent(block))) > 40 {
+		return nil
+	}
+	return block
+}
+
+// sectionOf is where block stands on the page at base: at the last heading with an id before it, else the page.
+func sectionOf(doc, block *html.Node, base string) string {
+	at := ""
+	for _, n := range queryAll(doc, "*") {
+		if n == block {
+			break
+		}
+		if isHeading(n) && attr(n, "id") != "" {
+			at = attr(n, "id")
+		}
+	}
+	if at == "" {
+		return base
+	}
+	page, _, _ := strings.Cut(base, "#")
+	return page + "#" + at
+}
+
+// HasBlankWhiteboard reports whether a body kept a whiteboard's stand-in as words, as pages read before a scene held
+// in the page's own data was drawn did.
+func HasBlankWhiteboard(page string) bool { return blankWhiteboard.MatchString(page) }
 
 var (
 	feedType = regexp.MustCompile(`(?i)^application/(?:rss|atom)\+xml$`)
@@ -1105,6 +1774,8 @@ func workPage(g *gallery, base string, feeds []string) Extracted {
 	for i := range w.Sections {
 		w.Sections[i].Image = u(w.Sections[i].Image)
 	}
+	// No gallery's page makes a work the library would not load again.
+	w.Facts = fitFacts(w.Facts)
 	w.FromPage = true
 	p.Work = &w
 	return p
@@ -1126,14 +1797,22 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 		return workPage(g, base, nil)
 	}
 	if a := cmp.Or(dataArticle(page, base), grilliArticle(page, base)); a != "" {
+		// The page is held to the limits of any page before the article rebuilt from its data stands for it.
+		if domFor(page) == nil {
+			return empty(unreadable)
+		}
 		page = a
 	}
 	doc := domFor(page)
 	if doc == nil {
 		return empty(unreadable)
 	}
+	var finders map[*html.Node]Figure
+	if !rulesOff["figures"] {
+		finders = figureFinders(doc)
+	}
 	if strings.Contains(page, "excalidraw") && !rulesOff["whiteboard"] {
-		placeWhiteboards(doc, page)
+		placeWhiteboards(doc, page, base)
 	}
 	feeds := []string{}
 	if h := head(doc); h != nil {
@@ -1162,6 +1841,9 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 	if gallery := galleryPage(doc, base); gallery != nil && !rulesOff["gallery"] {
 		return workPage(gallery, base, feeds)
 	}
+	if byline := pageByline(doc, base); byline != "" {
+		defer func() { result.Byline = byline }()
+	}
 	if !rulesOff["react"] {
 		resolveReactSegments(doc)
 	}
@@ -1170,10 +1852,36 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 	if !rulesOff["paywall"] {
 		restricted, verified = schemaRestricted(doc)
 	}
+	var notes []string
+	if !rulesOff["flow"] {
+		cloudflareEmails(doc)
+		addressLinks(doc)
+		inlineFootnotes(doc)
+		codeEditors(doc)
+		notes = tooltipNotes(doc)
+		readerOnlyWords(doc)
+		namedAnchors(doc)
+		scrollySlides(doc)
+		zoomButtons(doc)
+		linkCards(doc)
+		articleDek(doc)
+		articleAsides(doc)
+		loneParagraphs(doc)
+		inlineBoxes(doc)
+		embedLinks(doc, base)
+		headingSelfLinks(doc)
+	}
 	if !rulesOff["hidden"] {
 		removeHidden(doc)
 	}
+	if finders != nil {
+		drawnFigures(doc, base, finders)
+	}
+	if !rulesOff["demo"] {
+		keepDemoLinks(doc)
+	}
 	placeFilms(doc, base)
+	withSourceSets(doc)
 	var widgets []*html.Node
 	for _, n := range queryAll(doc, `[id], [class], [role="dialog"]`) {
 		if paywall.MatchString(attr(n, "id")+" "+className(n)) || attr(n, "role") == "dialog" && loginAsk.MatchString(textContent(n)) {
@@ -1240,12 +1948,14 @@ func ExtractPage(page, pageURL string, trustedArticle bool) (result Extracted) {
 		content = withPictures(content, marked, limit)
 	}
 	content = withCredits(content)
+	content = withNotes(content, notes)
 	// The title as the page names it, with and without the site's name after a separator ("Person of Interest – Wilson
 	// Tovar"); not the page's <h1>, which may say more than the feed's title the reader shows.
 	var titles []string
 	for _, t := range []string{title, attr(query(doc, `meta[property="og:title"]`), "content"), documentTitle(doc)} {
 		if web.JSTrim(t) != "" {
-			titles = append(titles, t, titleDivider.Split(t, 2)[0])
+			parts := titleDivider.Split(t, -1)
+			titles = append(titles, t, parts[0], parts[len(parts)-1]) // "第290期 - 见到李志": either part may head the page
 		}
 	}
 	if !rulesOff["header"] {
@@ -1313,6 +2023,7 @@ func readability(doc *html.Node, base string) (string, string) {
 	}
 	p := readeck.NewParser()
 	p.MaxElemsToParse, p.CharThresholds, p.KeepClasses = maxElements, 120, true
+	holdHeadings(doc)
 	a, err := p.ParseAndMutate(doc, pageURL)
 	if err != nil {
 		panic(err) // Readability throws over maxElemsToParse; extractPage's catch makes it unavailable
@@ -1320,8 +2031,64 @@ func readability(doc *html.Node, base string) (string, string) {
 	if a.Node == nil {
 		return "", ""
 	}
+	releaseHeadings(a.Node)
 	return outerHTML(a.Node), a.Title()
 }
+
+// heldLevel marks a heading kept from Readability's check for the title's repeat (holdHeadings), with its own tag.
+const heldLevel = "data-reader-held"
+
+// holdHeadings keeps Readability from dropping a heading in Chinese, Japanese or Korean as a repeat of the page's title:
+// it compares the two by their Latin words alone, so that "认知错位：大众为什么普遍误读 AI" repeats a title with "AI"
+// in it. A heading in those scripts whose letters and digits, in order, are not within the title's, and an h2 after the
+// article's first paragraph of prose (ishadeed.com's "Introducing Site Seeing", the second half of its title), are h3s
+// while Readability reads the page, its check being for h1 and h2; releaseHeadings gives them their tags back.
+func holdHeadings(doc *html.Node) {
+	title := ""
+	if t := query(doc, "title"); t != nil {
+		title = lettersOf(textContent(t))
+	}
+	var prose *html.Node // the article's first paragraph of prose: a heading after it heads a section, not the article
+	for _, p := range queryAll(doc, "p") {
+		if len([]rune(collapse(textContent(p)))) >= 80 {
+			prose = p
+			break
+		}
+	}
+	for _, h := range queryAll(doc, "h1, h2") {
+		words := textContent(h)
+		if eastAsian.MatchString(words) && !strings.Contains(title, lettersOf(words)) || h.Data == "h2" && prose != nil && after(h, prose) {
+			setAttr(h, heldLevel, h.Data)
+			h.Data, h.DataAtom = "h3", atom.H3
+		}
+	}
+}
+
+// lettersOf is s's letters and digits, in lower case.
+func lettersOf(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
+}
+
+// releaseHeadings gives the headings holdHeadings held their tags back, an h1 an h2, as Readability makes the h1s it
+// keeps.
+func releaseHeadings(n *html.Node) {
+	for _, h := range queryAll(n, "["+heldLevel+"]") {
+		tag := attr(h, heldLevel)
+		if tag == "h1" {
+			tag = "h2"
+		}
+		h.Data, h.DataAtom = tag, atom.Lookup([]byte(tag))
+		h.Attr = slices.DeleteFunc(h.Attr, func(a html.Attribute) bool { return a.Key == heldLevel })
+	}
+}
+
+// eastAsian matches a character of Chinese, Japanese or Korean.
+var eastAsian = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]`)
 
 // CacheImages returns the extracted HTML with each picture's address replaced by its saved
 // copy (a data: URL, SVG sanitized again), or left without a source.
@@ -1372,6 +2139,7 @@ func ExtractFeedBody(page, base, kind string) Extracted {
 	}
 	removeHidden(doc)
 	placeFilms(doc, u)
+	withSourceSets(doc)
 	b := body(doc)
 	withoutFurniture(b, u)
 	headingsFromLooseLines(b)
@@ -1397,73 +2165,3 @@ func ExtractFeedBody(page, base, kind string) Extracted {
 	}
 	return finish(innerHTML(b), u, "ready", nil, ptr("正文由订阅源提供"), true)
 }
-
-// articleKey is the address an article is matched by: public, without www., fragment or trailing slash.
-func articleKey(value, base string) string {
-	safe := publicURL(value, base)
-	if safe == "" {
-		return ""
-	}
-	key, err := web.URLKey(safe)
-	if err != nil {
-		return ""
-	}
-	return key
-}
-
-// ExtractFeed returns the body a publisher's feed carries for one of the article's addresses. ok is false when the
-// feed is refused or unreadable, or carries no body for them.
-func ExtractFeed(xml, feedURL string, articleURLs []string) (result Extracted, ok bool) {
-	base := publicURL(feedURL, "")
-	if base == "" || xml == "" || len(xml) > maxBytes || doctypeOrEntity.MatchString(xml) {
-		return Extracted{}, false
-	}
-	defer func() {
-		if recover() != nil {
-			result, ok = Extracted{}, false
-		}
-	}()
-	items, err := feedItems(xml)
-	if err != nil {
-		return Extracted{}, false
-	}
-	wanted := map[string]bool{}
-	for _, u := range articleURLs {
-		if k := articleKey(u, ""); k != "" {
-			wanted[k] = true
-		}
-	}
-	for _, item := range items {
-		if !truthyJS(item.link) {
-			continue
-		}
-		linkText, isText := item.link.(string)
-		if !isText {
-			return Extracted{}, false // publicURL(value) on an object throws
-		}
-		if !wanted[articleKey(linkText, base)] {
-			continue
-		}
-		isBody := item.body != "" || item.bodyObject
-		text := item.body
-		if item.body == "" {
-			if item.content == nil {
-				return Extracted{}, false
-			}
-			text = *item.content
-		}
-		entryBase := publicURL(linkText, base)
-		doc := domFor(text)
-		if doc == nil {
-			return Extracted{}, false
-		}
-		removeHidden(doc)
-		if isBody {
-			return finish(innerHTML(body(doc)), entryBase, "ready", nil, ptr("正文来自订阅源，完整程度以原文为准"), false), true
-		}
-		return finish(innerHTML(body(doc)), entryBase, "summary", nil, ptr("订阅源仅提供摘要"), false), true
-	}
-	return Extracted{}, false
-}
-
-var doctypeOrEntity = regexp.MustCompile(`(?i)<!DOCTYPE|<!ENTITY`)

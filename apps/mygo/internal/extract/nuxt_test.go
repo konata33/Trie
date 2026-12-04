@@ -79,3 +79,18 @@ func TestBrandIdentityProject(t *testing.T) {
 		t.Errorf("the page's own shell or the upload in place of its WebP: %s", p.HTML)
 	}
 }
+
+// The page is counted as any page is before the project rebuilt from its data stands for it: one of more than 20,000
+// elements is not read.
+func TestBrandIdentityPageLimit(t *testing.T) {
+	page := nuxtPage(t, map[string]any{"title": 1, "content": 2}, "Title", []any{3}, map[string]any{"type": 4, "content": 5}, "paragraph", []any{6},
+		map[string]any{"type": 7, "text": 8}, "text", strings.Repeat("The artwork is a study in rhythm and scale; the type sets the pace. ", 4))
+	const u = "https://the-brandidentity.com/project/project"
+	if p := ExtractPage(page, u, true); p.Status != "ready" {
+		t.Fatalf("the project: %+v", p)
+	}
+	big := strings.Replace(page, "</body>", strings.Repeat("<span></span>", maxElements)+"</body>", 1)
+	if p := ExtractPage(big, u, true); p.Status != "unavailable" {
+		t.Errorf("a page of more than %d elements was read: %s", maxElements, p.Status)
+	}
+}

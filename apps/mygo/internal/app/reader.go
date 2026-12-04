@@ -1,12 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"trie/internal/library"
@@ -19,8 +23,7 @@ import (
 )
 
 // The reader: the bar at the top, the headline and the byline, the body
-// internal/reader shows, its headings as stepping stones (stones.go), and the
-// bar that clips a selection.
+// internal/reader shows, and its headings as stepping stones (stones.go).
 
 // readerPage is an article's reader, kept while the session lasts.
 type readerPage struct {
@@ -28,20 +31,22 @@ type readerPage struct {
 	content *library.ArticleContent
 	work    *library.GalleryWork
 	r       *reader.Reader
-	loading bool
-	mended  bool // a body read again in the background waits for the reader to be left
-	err     string
-	req     int
-	waited  time.Time // the body kept the reader waiting since
-	arrived time.Time // and came then
+	// iconsFor is the reader whose links' sites' icons were asked for as it showed (LinkIcons.Want).
+	iconsFor *reader.Reader
+	loading  bool
+	ahead    bool // the read is ahead of the click (readAhead): reading for the reader takes over from it
+	mended   bool // a body read again in the background waits for the reader to be left
+	mending  int  // the req of the read mended asked for: its body waits as well for a reader read down meanwhile
+	behind   bool // read again for a capture (readAgain), the page is not read until that read is done
+	err      string
+	req      int
 
-	away, lifted bool // the bar: sent up and away, lifted off the page
-	left         bool // not shown since it was left, or yet: the bar starts over
-	focus        bool // the reader is to take the keyboard focus
-	lastY        float32
-	run          float32   // how far this scroll has gone one way
-	runAt        time.Time // when it last moved
-	barY         float32   // where the bar is, sent away or not
+	tuck             // the bar, pushed out of the way as the article is read down
+	lifted bool      // the bar lifted off the page
+	left   bool      // not shown since it was left, or yet: the bar starts over
+	used   time.Time // when it was made or last left: the readers left longest ago go first (spareReaders)
+	focus  bool      // the reader is to take the keyboard focus
+	barY   float32   // where the bar is, pushed away or not
 
 	// The screenshot the strip's amber line went to last, and whether it
 	// went back along the strip to it (workStrip).
@@ -70,29 +75,87 @@ type readerPage struct {
 	flies    bool
 	pickFrom ui.Rect
 	stageBox ui.Rect
+	// A work read page by page (workPages): the page shown and the strip of its pages, in the window as the frame before
+	// laid them out, and how far down each page was read when another was picked.
+	pageBox, pageIndex ui.Rect
+	pageShown          int
+	pageAt             map[int]float32
+	// The pointer's ground under the strip's names held at the top, where it last was; the page a pick from the strip
+	// left (pageTurn).
+	indexHover ui.Rect
+	turn       pageTurn
+	// The strip of the work's pictures, as far as it is scrolled; read page by page, where in the window it is held at
+	// the top, as the frame before laid it out (workStrip).
+	shots ui.ScrollState
+	held  float32
 
 	lit         float32 // the moon as the article was opened, for its row's to wane from
 	foot        int     // the heading being read, under foot at the top edge (stones.go); -1 for none
 	stonePlaces []place // where its headings were, kept while the text settles (stones.go)
 	barOp       float32 // how opaque the bar is, sent away or not
 
-	selKey   string    // the selection, to see it settle
-	selAt    time.Time // when it last changed
-	selHide  string    // a selection whose bar Esc closed
-	clipBusy bool
+	lineHeld time.Time // the last frame the line under the headline waited for the title flying in (underTitle)
 }
 
-// reading is article id's reader, its body asked for if it is not there.
+// reading is article id's reader, its body asked for if it is not there,
+// or only read ahead of the click.
 func (a *App) reading(id string) *readerPage {
-	rp := a.readers[id]
-	if rp == nil {
-		rp = &readerPage{id: id, left: true, foot: -1}
-		a.readers[id] = rp
-	}
-	if rp.content == nil && !rp.loading && rp.err == "" {
+	rp := a.readerOf(id)
+	if rp.content == nil && (!rp.loading || rp.ahead) && rp.err == "" {
 		a.loadReader(rp, false, "")
 	}
 	return rp
+}
+
+// readAhead reads article id ahead of the click, as the pointer rests on its
+// row: only a body the library keeps as it is (reading.Kept), so the pointer
+// alone never reaches the network; one to be read again waits for the click.
+func (a *App) readAhead(id string) {
+	if rp := a.readerOf(id); rp.content == nil && !rp.loading && rp.err == "" && a.trials[id] == nil {
+		a.loadReader(rp, false, reading.Kept)
+	}
+}
+
+func (a *App) readerOf(id string) *readerPage {
+	rp := a.readers[id]
+	if rp == nil {
+		a.spareReaders()
+		rp = &readerPage{id: id, left: true, foot: -1, used: time.Now()}
+		a.readers[id] = rp
+	}
+	return rp
+}
+
+// readersKept is how many readers stay ready besides those in use: each a
+// body and its layout, a work with its pictures, read again from the
+// library when it opens once more.
+const readersKept = 8
+
+// spareReaders lets go of the readers left longest ago past readersKept: not
+// the page's or keep's, one the way back goes to, the page left still shows,
+// the viewer shows or an agent's item is prepared from, nor one being read.
+// Their places stay (positions).
+func (a *App) spareReaders(keep ...page) {
+	if len(a.readers) <= readersKept {
+		return
+	}
+	held := append(append(slices.Clone(a.from), a.page), keep...)
+	if a.left != nil {
+		held = append(held, a.left.page)
+	}
+	var spare []*readerPage
+	for id, rp := range a.readers {
+		if !rp.loading && !rp.behind && a.viewer.rp != rp && a.packOf(id) == nil && !slices.Contains(held, page{"reader", id}) {
+			spare = append(spare, rp)
+		}
+	}
+	slices.SortFunc(spare, func(x, y *readerPage) int { return x.used.Compare(y.used) })
+	for _, rp := range spare[:min(len(spare), len(a.readers)-readersKept)] {
+		a.savePosition(rp) // a place still waiting for its half second
+		rp.rec.close()
+		maps.DeleteFunc(a.thumbs, func(k string, _ *thumb) bool { return strings.HasPrefix(k, "work:"+rp.id+":") })
+		delete(a.readers, rp.id)
+	}
 }
 
 // loadReader reads the article (internal/reading: the library while it is
@@ -100,10 +163,7 @@ func (a *App) reading(id string) *readerPage {
 func (a *App) loadReader(rp *readerPage, refresh bool, source string) {
 	rp.req++
 	req := rp.req
-	rp.loading, rp.err = true, ""
-	if rp.content == nil && rp.waited.IsZero() {
-		rp.waited = time.Now()
-	}
+	rp.loading, rp.err, rp.ahead = true, "", source == reading.Kept
 	svc, id := a.opt.Reading, rp.id
 	art := a.article(id)
 	if art == nil {
@@ -145,14 +205,32 @@ func (a *App) loadReader(rp *readerPage, refresh bool, source string) {
 				return // another read was asked for meanwhile
 			}
 			rp.loading = false
+			if errors.Is(err, reading.ErrNotKept) {
+				return // nothing to read ahead: the click reads it
+			}
 			if err != nil {
 				rp.err = err.Error()
 				return
+			}
+			// Asked for near the top, a mended body that comes once the reader has read down the page waits as well
+			// until it is left (mended).
+			if req == rp.mending && !rp.left && rp.r != nil && rp.r.Scroll.Y > mendedTop {
+				rp.mended = true
+				return
+			}
+			// A work read anew (mended) drops the pictures decoded from the one before, and the page letting go as one was
+			// picked (pageTurn): its places may hold others, or none.
+			if rp.content != nil && !bytes.Equal(rp.content.Work, content.Work) {
+				maps.DeleteFunc(a.thumbs, func(k string, _ *thumb) bool { return strings.HasPrefix(k, "work:"+id+":") })
+				rp.turn = pageTurn{}
 			}
 			rp.content, rp.work, rp.lateAsked = &content, work, false
 			old := rp.r
 			rp.r = reader.NewReader(meta, rc, body)
 			rp.r.Size = a.fontSize
+			if icons := a.opt.LinkIcons; icons != nil {
+				rp.r.SiteIcon = icons.Icon // the ones kept: no network, also for a reader read ahead of the click
+			}
 			switch {
 			case old != nil && old.ContentVersion() == rp.r.ContentVersion():
 				rp.r.Scroll = old.Scroll // an updated body keeps the reader's place
@@ -160,7 +238,7 @@ func (a *App) loadReader(rp *readerPage, refresh bool, source string) {
 				// A body read anew (mended) stands at the same paragraph, not the same pixel, and its place is
 				// kept for this version, for the next time it opens.
 				pos := old.Position()
-				pos.ContentVersion = rp.r.ContentVersion()
+				pos.ContentVersion, pos.Page = rp.r.ContentVersion(), a.pageOf(rp)
 				rp.r.Scroll = old.Scroll
 				rp.r.RestorePosition(pos)
 				if rp.restored {
@@ -170,10 +248,6 @@ func (a *App) loadReader(rp *readerPage, refresh bool, source string) {
 			default:
 				a.restore(rp)
 			}
-			if !rp.waited.IsZero() && time.Since(rp.waited) > motion.Arrived {
-				rp.arrived = time.Now()
-			}
-			rp.waited = time.Time{}
 		}
 	})
 }
@@ -198,10 +272,12 @@ func (a *App) mended(id string) {
 	}
 	rp.mended = false
 	a.loadReader(rp, false, "")
+	rp.mending = rp.req // its result comes later, on the window's thread (App.do)
 }
 
 // restore puts the reader back where it was left: in this session, else
-// as the library kept it, for this version of the body.
+// as the library kept it, for this version of the body; a work read page by
+// page on the page it was left on, the place being in it.
 func (a *App) restore(rp *readerPage) {
 	pos, ok := a.positions[rp.id]
 	if !ok {
@@ -212,10 +288,13 @@ func (a *App) restore(rp *readerPage) {
 		}
 		p := art.ReadingPosition
 		pos = reader.Position{ArticleID: p.ArticleID, ContentVersion: p.ContentVersion, UnitID: p.UnitID, Offset: float32(p.Offset),
-			ScrollTop: float32(p.ScrollTop), Progress: float32(p.Progress)}
+			ScrollTop: float32(p.ScrollTop), Progress: float32(p.Progress), Page: p.Page}
 	}
 	if pos.ContentVersion == rp.r.ContentVersion() {
 		rp.r.RestorePosition(pos)
+		if pos.Page > 0 {
+			rp.show, rp.picked = pos.Page, true // one the work no longer has gives way to its first (staged)
+		}
 	}
 }
 
@@ -231,9 +310,11 @@ func (a *App) keepPosition(c *ui.Context, rp *readerPage) {
 		return
 	}
 	pos := r.Position()
+	pos.Page = a.pageOf(rp)
 	// The progress too: a frame whose body is not laid out yet (a jump far down) measures none, and the next, at
-	// the same scroll, must not keep it.
-	if m := rp.measured; pos.ScrollTop != m.ScrollTop || pos.ContentVersion != m.ContentVersion || pos.Progress != m.Progress {
+	// the same scroll, must not keep it. A page picked in place moves no scroll.
+	if m := rp.measured; pos.ScrollTop != m.ScrollTop || pos.ContentVersion != m.ContentVersion || pos.Progress != m.Progress ||
+		pos.Page != m.Page {
 		rp.measured = pos
 		a.positions[rp.id] = pos
 		rp.saveAt = c.Now().Add(motion.PositionSave)
@@ -244,7 +325,10 @@ func (a *App) keepPosition(c *ui.Context, rp *readerPage) {
 	}
 }
 
-// savePosition writes the reader's place to the library at once.
+// savePosition writes the reader's place to the library at once, in turn with
+// the library's other changes, so that the last place asked for is the one
+// kept. The lists' copy is stamped as it was asked for: a library read once it
+// is written carries a later time, and takes over (accept).
 func (a *App) savePosition(rp *readerPage) {
 	if rp.saveAt.IsZero() || a.libArticle(rp.id) == nil {
 		rp.saveAt = time.Time{}
@@ -252,22 +336,32 @@ func (a *App) savePosition(rp *readerPage) {
 	}
 	rp.saveAt = time.Time{}
 	pos := rp.measured
-	in := library.ReadingPositionInput{ArticleID: pos.ArticleID, ContentVersion: pos.ContentVersion, UnitID: pos.UnitID,
-		Offset: float64(pos.Offset), ScrollTop: float64(pos.ScrollTop), Progress: float64(pos.Progress)}
-	store := a.opt.Store
-	a.do(func() func() {
-		err := store.SaveReadingPosition(in)
-		return func() {
-			if err != nil {
-				a.say(rp, locales.ReaderPositionNotSaved())
-				return
-			}
+	// Under the reader's ID, which follows a post that moved (followMoved), not the one its body was read under.
+	in := library.ReadingPositionInput{ArticleID: rp.id, ContentVersion: pos.ContentVersion, UnitID: pos.UnitID,
+		Offset: float64(pos.Offset), ScrollTop: float64(pos.ScrollTop), Progress: float64(pos.Progress), Page: pos.Page}
+	store, at := a.opt.Store, web.Now()
+	a.queueSave(save{
+		// Stamped as it was asked for, as the lists' copy is: a library read between two saves carries the older
+		// one's time, and accept keeps the newer.
+		write: func() error { return store.SaveReadingPositionAt(in, at) },
+		after: func() {
 			// The lists see it at once.
 			if art := a.article(in.ArticleID); art != nil {
-				art.ReadingPosition = &library.ReadingPosition{ReadingPositionInput: in, UpdatedAt: web.Now()}
+				art.ReadingPosition = &library.ReadingPosition{ReadingPositionInput: in, UpdatedAt: at}
 			}
-		}
+		},
+		failed: func() { a.say(rp, locales.ReaderPositionNotSaved()) },
 	})
+}
+
+// keepPlaces saves at once the places waiting for their half second: the
+// window closing, or the app quitting.
+func (a *App) keepPlaces() {
+	for _, rp := range a.readers {
+		if !rp.saveAt.IsZero() {
+			a.savePosition(rp)
+		}
+	}
 }
 
 // leaveReader keeps the place of a reader being left.
@@ -279,7 +373,8 @@ func (a *App) leaveReader(left, to page) {
 		if rp.r != nil && rp.restored {
 			a.savePosition(rp)
 		}
-		rp.aa, rp.more, rp.left = false, false, true
+		// Its menu closes; its reading options stay as they were while the page goes, folded once it is back (fresh).
+		rp.more, rp.left, rp.used = false, true, time.Now()
 		if rp.mended {
 			a.mended(left.id)
 		}
@@ -308,7 +403,11 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 	// is left it stays as it was.
 	fresh := live && rp.left
 	if fresh {
-		rp.left, rp.away, rp.run, rp.focus = false, false, 0, true
+		rp.left, rp.focus, rp.by, rp.away, rp.way, rp.aa = false, true, 0, false, 0, false
+		// Where it opens is where reading starts: a place restored while it was laid out unseen is not read.
+		if rp.r != nil {
+			rp.lastY = rp.r.Scroll.Y
+		}
 		rp.lit = litOf(art)
 		// Opened, not read ahead: a page kept by older rules is read again behind what shows (mended swaps it in).
 		if svc := a.opt.Reading; svc != nil && a.trials[id] == nil {
@@ -321,16 +420,34 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 		rp.r.Focus, rp.focus = true, false
 	}
 	p := page{"reader", id}
+	if icons := a.opt.LinkIcons; icons != nil && rp.r != nil && rp.iconsFor != rp.r {
+		// The icons of its links' sites not kept yet come as it shows, before the background's: a reader read ahead
+		// of the click asks for none.
+		rp.iconsFor = rp.r
+		icons.Want(rp.r.Body.SiteHosts())
+	}
+	// Its title flying in over the page come without its body, the head stays
+	// alone until the title lands, the body coming in then: the headline the
+	// title flies to stays one element, which the reader would build anew (end).
+	r := rp.r
+	if f := a.titleTo(p); live && f != nil {
+		if r == nil {
+			f.bare = true
+		}
+		if f.bare && !f.landed {
+			r = nil
+		}
+	}
 	src := a.sourceOf(art)
 	col := a.column()
 	sw := ui.Column(c.Key("page")).Grow(1).FillWidth().MinHeight(0).Role(ui.RoleRegion).Label(locales.ReaderRegion())
 	sw.Children(func() {
-		if r := rp.r; r != nil {
-			r.Width, r.Size, r.Live = a.measure(c, sw, live)
+		if r != nil {
+			r.Width, r.Size, r.Live = a.measure(c, sw, live, r.Size)
 			r.Flow = r.Live
 			r.Bar = func() {
 				a.readerBar(c, rp, art, from, fresh)
-				r.Width, r.Size, r.Live = a.measure(c, sw, live) // as its reading options left them
+				r.Width, r.Size, r.Live = a.measure(c, sw, live, r.Size) // as its reading options left them
 				r.Flow = r.Live
 			}
 			r.Above = func() float32 { return a.readerHead(c, rp, art, src, p) }
@@ -339,12 +456,27 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 			if rp.work == nil {
 				r.Below = func() { a.readerEnd(c, art, r.EndGap()) }
 			}
-			// A work's facts go before the body's first h2, or after it.
+			// A work's facts go before the body's first h2, or after it; a work read page by page has its pages there
+			// first.
 			r.Insert = nil
-			if w := rp.work; w != nil && hasWorkFacts(w) {
-				r.Insert = func() (float32, float32) { return a.workFacts(c, w) }
+			if w := rp.work; w != nil && (hasWorkFacts(w) || a.pageWork(rp)) {
+				r.Insert = func() (float32, float32) {
+					if !a.pageWork(rp) {
+						return a.workFacts(c, w)
+					}
+					top := a.workPages(c, rp)
+					if !hasWorkFacts(w) {
+						return top, 0
+					}
+					var ft, fb float32
+					facts := ui.Column(c.Key("facts"))
+					facts.Children(func() { ft, fb = a.workFacts(c, w) })
+					facts.Margin(ft, 0, 0, 0)
+					return top, fb
+				}
 			}
 			r.OnLink = func(href string) { a.openExternal(c, href) }
+			r.LinkMenu = func(c *ui.Context, link ui.Element, href string, open *bool) { a.bodyLinkMenu(c, rp, link, href, open) }
 			r.OnRetry = func() { a.loadReader(rp, true, "") }
 			r.Button = func(c *ui.Context, label string) ui.Element { return a.button(c, label, btnOpt{}) }
 			r.Missing = func(c *ui.Context) ui.Element { return a.pictogram(c, "picture") }
@@ -353,7 +485,6 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 			r.Instant = a.kbd
 			r.Name = locales.ReaderTextName(titleOf(art.Title))
 			a.pictures(c, rp, live)
-			r.SetMarks(a.marksOf(id))
 			r.View(c)
 		} else {
 			// No body yet: the same column, the bar, the head and the waiting or
@@ -365,24 +496,22 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 				})
 			})
 		}
-		if live && rp.r != nil {
+		// The page left keeps its stones, and their fog, as it goes.
+		if r != nil {
 			a.stoneView(c, rp)
 		}
 	})
 	if live {
-		if rp.r != nil {
-			a.scrolling = &rp.r.Scroll
+		if r != nil {
+			a.scrolling = &r.Scroll
 			a.keepPosition(c, rp)
 			a.trackBar(c, rp)
 		} else {
 			a.scrolling = nil
 		}
 	}
-	if live && rp.r != nil && a.libArticle(id) != nil {
-		a.clipBar(c, rp, art)
-	}
-	if rp.feedback != "" && live {
-		a.feedbackView(c, rp)
+	if rp.feedback != "" {
+		a.feedbackView(c, rp) // on the page left too, going with it
 	}
 }
 
@@ -390,57 +519,46 @@ func (a *App) readerPage(c *ui.Context, id string, from []page, live bool) {
 // on the following spring, the text laid out anew each frame (live); a new width is there at once, the text
 // flowing over to it (the reader's Flow), so that it moves rather than flashes over. From the keyboard, under
 // less motion, or for a page laid out unseen, both are there at once, and the reader crosses over to them as
-// it does (a fade, under less motion).
-func (a *App) measure(c *ui.Context, el ui.Element, live bool) (width, size float32, glide bool) {
+// it does (a fade, under less motion). The page left keeps the size it last showed, shown, its words staying
+// as they were while it goes (DESIGN.md The Leaving Page Rule).
+func (a *App) measure(c *ui.Context, el ui.Element, live bool, shown float32) (width, size float32, glide bool) {
 	width, size = a.column(), a.fontSize
+	if !live && !a.warming {
+		return width, el.Jump("size", shown), false
+	}
 	if !live || a.kbd || a.still(c) {
 		return width, el.Jump("size", size), false
 	}
-	return width, el.AnimateTo("size", size, motion.Follow), true
-}
-
-// marksOf are the library's clips of an article, for the body to mark.
-func (a *App) marksOf(id string) []reader.Mark {
-	var out []reader.Mark
-	for _, cl := range a.lib.Clips {
-		if cl.ArticleID == id {
-			out = append(out, reader.Mark{ID: cl.ID, Text: cl.Text, UnitID: cl.UnitID})
-		}
+	// The words take the size itself once the glide is within sizeRest of it, while they still settle: the spring's
+	// last step, too small to show as motion, would draw the page anew at rest, lines a pixel over, after it looked
+	// still.
+	if v := el.AnimateTo("size", size, motion.Follow); abs32(v-size) >= sizeRest {
+		return width, v, true
 	}
-	return out
+	return width, size, true
 }
 
-// trackBar follows the scroll for the bar: reading down past 200
-// sends it up and away, scrolling up brings it back, by more than 6 a
-// scroll either way; a move the reader was sent on (the saved place, a
-// heading) is not reading down. Past 4 it lifts off the page.
+// sizeRest is how near its glide's end the reader's type size is taken as the size itself: the step left then
+// moves the lines no further than the glide's own frames just before it.
+const sizeRest = 0.02
+
+// trackBar follows the scroll for the bar (tuck): pushed up past 200 as
+// the article is read down, brought back as it is scrolled up; a move the
+// reader was sent on (the saved place, a heading) is not reading. Past 4 it
+// lifts off the page. It runs once the reader is built, which is when Sent
+// knows the moves of this frame; the bar, drawn in the reader, is drawn
+// again in the next frame, which it asks for when the scroll moved it, and
+// while a sent move has not been seen to land: the reader's builds end it,
+// before a scroll of the reader's own can be taken for part of it.
 func (a *App) trackBar(c *ui.Context, rp *readerPage) {
-	r := rp.r
-	y := r.Scroll.Y
-	delta := y - rp.lastY
-	rp.lastY = y
+	y := rp.r.Scroll.Y
 	rp.lifted = y > 4
-	if r.Sent() {
-		rp.run = 0
-		return
-	}
-	if delta == 0 {
-		return
-	}
-	// One scroll's way: the frames of a gesture going one way add up, as a
-	// scroll event's delta does in the browser, whatever the frame rate.
-	now := c.Now()
-	if delta*rp.run < 0 || now.Sub(rp.runAt) > scrollGap {
-		rp.run = 0
-	}
-	rp.run, rp.runAt = rp.run+delta, now
-	if rp.run > 6 || rp.run < -6 {
-		rp.away = rp.run > 0 && y > 200
+	was := rp.tuck
+	rp.follow(y, 200, 53, c.Now(), rp.r.Sent(), a.kbd)
+	if rp.tuck != was || rp.r.Sent() {
+		c.AnimationFrame()
 	}
 }
-
-// scrollGap is how long a scroll may pause and stay one scroll.
-const scrollGap = 160 * time.Millisecond
 
 // readerHead is the column above the body: the headline, the byline, and
 // what the reader has to say of the body. It returns the margin under what
@@ -453,7 +571,9 @@ func (a *App) readerHead(c *ui.Context, rp *readerPage, art *library.Article, sr
 	ui.Column(c.Key("head")).Children(func() {
 		h := a.headline(c, title).Role(ui.RoleHeading).Level(1)
 		a.end(h, p, "title:"+art.ID)
-		ui.Row(c).Margin(12, 0, 0, 0).Wrap().Gap(8).AlignItems(ui.Center).FontSize(theme.Body).LineHeight(1.5).TextColor(theme.Muted).FontFeatures(theme.Numbers).Children(func() {
+		by := ui.Row(c).Margin(12, 0, 0, 0).Wrap().Gap(8).AlignItems(ui.Center).FontSize(theme.Body).LineHeight(1.5).TextColor(theme.Muted).FontFeatures(theme.Numbers)
+		a.underTitle(c, rp, p, by)
+		by.Children(func() {
 			a.sourceByline(c, src)
 			if d := articleDate(art, false); d != "" {
 				ui.Text(c, "·").AccessHidden(true)
@@ -516,6 +636,24 @@ func (a *App) readerHead(c *ui.Context, rp *readerPage, art *library.Article, sr
 		return gap
 	}
 	return 36
+}
+
+// underTitle is the line under the headline, by, as the title flies in from below it: it stands where it rests
+// from the first frame, unseen until the title has risen past it, then fades in over FadeIn, so that the title
+// never passes over its words.
+func (a *App) underTitle(c *ui.Context, rp *readerPage, p page, by ui.Element) {
+	if f := a.titleTo(p); f != nil && !f.landed && f.below(by.LayoutBounds().Y) {
+		rp.lineHeld = a.frameAt
+	}
+	if rp.lineHeld.IsZero() {
+		return
+	}
+	if t := float32(a.frameAt.Sub(rp.lineHeld)) / float32(motion.FadeIn); t < 1 {
+		by.Opacity(motion.Ease(t))
+		c.AnimationFrame()
+	} else {
+		rp.lineHeld = time.Time{}
+	}
 }
 
 // readerEnd is what an article ends on, gap under its last words: the host of its page, which opens it in the browser,
@@ -611,33 +749,19 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 	// the top of the scrolled page, 32 over the title.
 	bar := ui.Row(c.Key("bar")).Sticky().Top(0).ZIndex(4).Height(52).Margin(0, -8, 32, -8).Padding(14, 0, 6, 0).Gap(4).
 		AlignItems(ui.Center).Background(theme.Window).Role(ui.RoleToolbar).Label(locales.ReaderToolbar())
-	// Sent away: up by its height and a pixel, faded, out of the
-	// pointer's way; it stays while a control in it has the focus or its
+	// Pushed out of the way as the article is read down, up by its height
+	// and a pixel at most, fading as it goes, out of the pointer's way once
+	// gone (tuck); it comes down while a control in it has the focus or its
 	// panel is open. Under less motion it fades where it is; from the
 	// keyboard it is simply there or gone.
-	away := rp.away && !rp.aa && !rp.more && !bar.FocusWithin()
-	ty, op := float32(0), float32(1)
-	if away {
-		ty, op = -53, 0
-	}
-	if a.still(c) {
-		ty = 0
-	}
-	var o float32
-	if a.kbd || fresh {
-		rp.barY, o = bar.Jump("y", ty), bar.Jump("op", op)
-	} else {
-		rp.barY = bar.AnimateTo("y", ty, ui.Animation{Duration: motion.BarAway, Ease: motion.Ease})
-		o = bar.AnimateTo("op", op, a.ease(motion.BarFade))
-	}
-	rp.barOp = o
+	rp.barY, rp.barOp = rp.stand(c, bar, 53, rp.aa || rp.more || bar.FocusWithin(), a.kbd || fresh, a.still(c))
 	if rp.barY != 0 {
 		bar.Translate(0, rp.barY)
 	}
-	if o < 1 {
-		bar.Opacity(o)
+	if rp.barOp < 1 {
+		bar.Opacity(rp.barOp)
 	}
-	if away {
+	if rp.away {
 		bar.IgnoreInput(true)
 	}
 	// Lifted: a hairline under it once the page has moved.
@@ -645,7 +769,7 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 	if !rp.lifted {
 		lift = ui.Transparent
 	}
-	bar.Shadow(0, 1, 0, 0, bar.AnimateColor("lift", lift, a.ease(motion.BarFade)))
+	bar.Shadow(0, 1, 0, 0, bar.AnimateColor("lift", lift, a.ease(motion.FadeIn)))
 	bar.Children(func() {
 		label := locales.CommonBack()
 		if len(from) > 0 {
@@ -662,7 +786,7 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 		if a.pressing(b) {
 			bg = theme.Selected // pressed, a step up
 		}
-		b.Background(b.AnimateColor("bg", bg, a.ease(motion.Hover))).TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover)))
+		b.Background(b.AnimateColor("bg", bg, a.ease(motion.FadeIn))).TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 		if b.FocusVisible() {
 			b.FocusRing(true)
 		}
@@ -673,7 +797,6 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 		})
 		a.readProgress(c, rp, art, fresh)
 		ui.Box(c).Grow(1)
-		a.captureButton(c, rp, art)
 		open := a.iconBtn(c, "original", iconOpt{icon: "openOriginal", label: locales.ReaderOpenOriginal(), tip: locales.ReaderOpenOriginalTip()})
 		a.control(open)
 		if open.Clicked() {
@@ -687,12 +810,16 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 				a.copyLink(c, rp, art)
 			}
 		})
+		// 方向: a direction drawn from it, once the library has it, as the favourite.
+		if a.libArticle(art.ID) != nil {
+			a.directionButton(c, art)
+		}
 		// The favourite, once the library has the article: an Explore post's takes a moment.
 		if kept := a.libArticle(art.ID); kept != nil {
 			fav := a.favButton(c, kept, 32, 18)
 			a.control(fav)
 		}
-		ui.Row(c.Key("tools")).Gap(4).AlignItems(ui.Center).Role(ui.RoleGroup).Label(locales.ReaderTools()).Children(func() { a.readerTools(c, rp, art) })
+		ui.Row(c.Key("tools")).Gap(4).AlignItems(ui.Center).Role(ui.RoleGroup).Label(locales.ReaderTools()).Children(func() { a.readerTools(c, rp, art, fresh) })
 	})
 	// A new width flows the text over to it (the reader's Flow); the bar widens along with the column, from the
 	// frame it is chosen: as narrow as the old column on the right, the column's slide taking its left.
@@ -707,6 +834,26 @@ func (a *App) readerBar(c *ui.Context, rp *readerPage, art *library.Article, fro
 func (a *App) copyLink(c *ui.Context, rp *readerPage, art *library.Article) {
 	c.Services().WriteClipboard(art.URL)
 	a.say(rp, locales.CommonLinkCopied())
+}
+
+// bodyLinkMenu is a link of the body's right-click menu, as the open button's: open it in the browser, or copy its
+// address, which pastes as a link where links are taken.
+func (a *App) bodyLinkMenu(c *ui.Context, rp *readerPage, link ui.Element, href string, open *bool) {
+	m := ui.ContextMenuBase(c, link, open)
+	m.Popup(func(panel ui.Element) {
+		a.menuPanel(c, panel)
+		if a.menuItem(c, m.Item(), locales.CommonOpenInBrowser(), false, "").Clicked() {
+			a.openExternal(c, href)
+		}
+		if a.menuItem(c, m.Item(), locales.CommonCopyLink(), false, "").Clicked() {
+			if data, err := transfer.URLData(href); err == nil {
+				c.Services().WriteClipboardData(data)
+			} else {
+				c.Services().WriteClipboard(href)
+			}
+			a.say(rp, locales.CommonLinkCopied())
+		}
+	})
 }
 
 // readProgress is how far the article is read, beside the back button: the moon and the share. They follow the
@@ -804,12 +951,17 @@ func unit(v float32) float32 { return max(0, min(1, v)) }
 // backLabel names the page the reader goes back to.
 func backLabel(a *App, p page) string {
 	switch p.kind {
+	case "directions":
+		return locales.TabDirections()
+	case "direction":
+		if d := a.direction(p.id); d != nil {
+			return d.Name
+		}
+		return locales.TabDirections()
 	case "author":
 		return nameOf(a.source(p.id))
 	case "favorites":
 		return locales.TabFavorites()
-	case "clips":
-		return locales.TabClips()
 	case "explore":
 		return locales.TabExplore()
 	case "kind":
@@ -826,17 +978,18 @@ func backLabel(a *App, p page) string {
 // nothing lies over the text they change while it changes; pressed again, or Esc, they fold back into it. What opens
 // and folds is the row's width, the controls held against Aa and cut off at the row's far edge, so that the buttons
 // beside it slide along with it. The controls say what they are to a screen reader; on the bar they need no words.
-func (a *App) readerTools(c *ui.Context, rp *readerPage, art *library.Article) {
+// Open as the page was left, they stay open as it goes, and are folded as it opens again (fresh).
+func (a *App) readerTools(c *ui.Context, rp *readerPage, art *library.Article, fresh bool) {
 	row := ui.Row(c.Key("options")).ClipX().AlignItems(ui.Center).Justify(ui.End).Shrink(0)
 	target := float32(0)
 	if rp.aa {
 		target = rp.optW
 	}
 	var w float32
-	if a.kbd || a.still(c) {
+	if a.kbd || a.still(c) || fresh {
 		w = row.Jump("w", target)
 	} else {
-		w = row.AnimateTo("w", target, ui.Animation{Duration: map[bool]time.Duration{true: motion.PopIn, false: motion.PopOut}[rp.aa], Ease: motion.Ease})
+		w = row.AnimateTo("w", target, motion.Follow)
 	}
 	row.Width(w)
 	if rp.aa || w > 0.5 {
@@ -865,135 +1018,6 @@ func (a *App) readerTools(c *ui.Context, rp *readerPage, art *library.Article) {
 	aa.Expanded(rp.aa)
 }
 
-// clipBar floats over the selection: 摘录 ⌘E, or 取消摘录
-// for a passage already clipped. It shows once the selection settles.
-func (a *App) clipBar(c *ui.Context, rp *readerPage, art *library.Article) {
-	r := rp.r
-	sel, ok := r.Selection()
-	key := ""
-	if ok {
-		key = fmt.Sprint(sel.Start, sel.End, len(sel.Text))
-	}
-	now := c.Now()
-	if key != rp.selKey {
-		rp.selKey, rp.selAt = key, now
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyE) {
-		a.clip(c, rp, art)
-		return
-	}
-	if !ok || key == rp.selHide {
-		return
-	}
-	if wait := motion.SelectionSettle - now.Sub(rp.selAt); wait > 0 && !a.kbd {
-		c.After(wait)
-		return
-	}
-	box, found := r.SelectionBox()
-	if !found {
-		return
-	}
-	existing, inMark := r.SelectedMark()
-	col := min(a.area.W-80, a.column())
-	left := a.area.X + (a.area.W-col)/2
-	x := min(max(box.X+box.W/2, left+60), left+col-60) - a.area.X
-	below := box.Y-max(a.area.Y, a.area.Y+52) < 56
-	bar := ui.Row(c.Key("clipbar")).Absolute().ZIndex(5).Padding(4).Gap(4).Radius(10).Background(theme.Elevated).AlignItems(ui.Center).
-		InsetShadow(0, 0, 0, 1, theme.Line).Shadow(0, 0, 0, 1, theme.ShadowEdge).Shadow(0, 12, 32, 0, theme.ShadowFloat).
-		Role(ui.RoleToolbar).Label(map[bool]string{true: locales.ClipsActions(), false: locales.ReaderSelectionActions()}[inMark])
-	w := bar.LayoutBounds().W
-	bar.Left(x - w/2)
-	if below {
-		bar.Top(box.Y + box.H + 8 - a.area.Y)
-	} else {
-		bar.Top(box.Y - 8 - bar.LayoutBounds().H - a.area.Y)
-	}
-	if bar.OverlayShortcut(0, ui.KeyEscape) {
-		rp.selHide = key
-	}
-	enter := ui.ElementTransition{Duration: motion.ClipBarIn, Ease: motion.Ease, Enter: &ui.Motion{Y: 4, Scale: 0.97}}
-	bar.Transition(a.tr(c, enter)).Children(func() {
-		label := locales.ReaderClip()
-		if inMark {
-			label = locales.ReaderUnclip()
-		}
-		b := ui.ButtonBase(c.Key("clip")).Label(label).KeyShortcuts(ui.Cmd, ui.KeyE).Height(32).Padding(0, 12).Gap(8).Radius(6).AlignItems(ui.Center).FocusRing(false)
-		if b.Hovered() {
-			b.Background(theme.Selected)
-		}
-		if b.FocusVisible() {
-			b.FocusRing(true)
-		}
-		if b.Clicked() {
-			if inMark {
-				a.unclip(rp, existing)
-			} else {
-				a.clip(c, rp, art)
-			}
-		}
-		b.Children(func() {
-			t := ui.Text(c, label).FontSize(theme.Body)
-			if !inMark {
-				t.TextColor(theme.Accent).FontWeight(500)
-			}
-			ui.Row(c).Gap(2).AccessHidden(true).Children(func() { kbd(c, "⌘E") })
-		})
-	})
-}
-
-// clip keeps the selection as a clip in the library (⌘E), or takes back the
-// clip the selection lies within.
-func (a *App) clip(c *ui.Context, rp *readerPage, art *library.Article) {
-	r := rp.r
-	if id, ok := r.SelectedMark(); ok {
-		a.unclip(rp, id)
-		return
-	}
-	sel, ok := r.Selection()
-	if !ok || rp.clipBusy {
-		return
-	}
-	if len([]rune(sel.Text)) > 20000 {
-		a.say(rp, locales.ReaderSelectionTooLong())
-		return
-	}
-	rp.clipBusy = true
-	in := library.ClipInput{ID: sel.ID, ArticleID: art.ID, Text: sel.Text, Note: "", UnitID: sel.UnitID, ContentRevision: sel.ContentRevision}
-	for _, p := range sel.Pictures {
-		in.Pictures = append(in.Pictures, library.ClipPicture{Unit: p.Unit, At: p.At})
-	}
-	a.mutateOr(library.AddClip{Clip: in}, func() {
-		rp.clipBusy = false
-		r.SetMarks(a.marksOf(art.ID))
-		r.ClearSelection()
-		a.say(rp, locales.ReaderClipped())
-	}, func() {
-		rp.clipBusy = false
-		a.say(rp, locales.ReaderClipNotSaved())
-	})
-}
-
-// unclip takes a clip back; the notice offers 撤销.
-func (a *App) unclip(rp *readerPage, id string) {
-	var cl *library.Clip
-	for i := range a.lib.Clips {
-		if a.lib.Clips[i].ID == id {
-			cl = &a.lib.Clips[i]
-		}
-	}
-	if cl == nil {
-		rp.r.Unmark(id)
-		return
-	}
-	restore := library.AddClip{Clip: library.ClipInput{ID: cl.ID, ArticleID: cl.ArticleID, Text: cl.Text, Note: cl.Note, UnitID: cl.UnitID,
-		ContentRevision: cl.ContentRevision, CreatedAt: cl.CreatedAt, Pictures: cl.Pictures}}
-	a.mutate(library.DeleteClip{ID: id}, func() {
-		rp.r.SetMarks(a.marksOf(rp.id))
-		rp.r.ClearSelection()
-		a.notify(locales.ClipsDeleted(), nil, restore)
-	})
-}
-
 // feedbackView is the reader's quiet status line at the window's corner,
 // for three seconds.
 func (a *App) feedbackView(c *ui.Context, rp *readerPage) {
@@ -1007,7 +1031,7 @@ func (a *App) feedbackView(c *ui.Context, rp *readerPage) {
 		return
 	}
 	c.After(left)
-	enter := ui.ElementTransition{Duration: motion.FeedbackIn, Ease: motion.Ease, Enter: &ui.Motion{Y: 4, Scale: 0.97}}
+	enter := ui.ElementTransition{Duration: motion.FadeIn, Ease: motion.Ease, Enter: &ui.Motion{Y: 4, Scale: 0.97}}
 	ui.Text(c.Key("feedback:"+rp.feedback), rp.feedback).Absolute().Right(24).Bottom(24).ZIndex(20).Padding(8, 12).Radius(12).
 		Background(theme.Elevated).Border(1, theme.Line).FontSize(theme.Label).TextColor(theme.Text).Role(ui.RoleStatus).
 		Shadow(0, 0, 0, 1, theme.ShadowEdge).Shadow(0, 12, 32, 0, theme.ShadowFloat).Transition(a.tr(c, enter))

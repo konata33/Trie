@@ -4,7 +4,6 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/base64"
-	"encoding/xml"
 	"errors"
 	"image"
 	"image/color"
@@ -13,7 +12,6 @@ import (
 	"io"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -31,8 +29,6 @@ type picture struct {
 	w, h   float32
 	img    ui.ImageSource
 	player *ui.VideoPlayer // a GIF, which plays
-	texts  []svgText       // an SVG's text, which MyGo's SVGs leave out
-	vb     [4]float32      // the SVG's viewBox, which texts are placed in
 	err    error           // why it shows as a picture that did not load
 	// clear is whether the ring of pixels round its edge is all but see-through (clearEdges): a badge, a logo, a chart
 	// on no ground, which a corner and an edge would frame as a canvas that is not there.
@@ -41,6 +37,9 @@ type picture struct {
 	// its size taken as 16:9, with neither the article's nor a poster's.
 	film    string
 	guessed bool
+	// figure is whether it is a picture of a figure its page draws (data-reader-figure): to be read, it shows as wide
+	// as the column however tall, not narrowed to be seen whole as a portrait photo is (Reader.fit).
+	figure bool
 }
 
 //go:embed picture.svg
@@ -56,7 +55,8 @@ var dataImage = regexp.MustCompile(`^(?i)data:image/(png|jpeg|gif|webp|avif|svg\
 var errRemote = errors.New("the picture was not saved with the article")
 
 func (b *builder) picture(n *node, unit string) *block {
-	p := &picture{src: n.prop("src"), alt: n.prop("alt"), w: float32(n.num("width")), h: float32(n.num("height")), film: n.prop("dataReaderFilm")}
+	p := &picture{src: n.prop("src"), alt: n.prop("alt"), w: float32(n.num("width")), h: float32(n.num("height")), film: n.prop("dataReaderFilm"),
+		figure: n.prop("dataReaderFigure") != ""}
 	if p.film != "" && p.src == "" && (p.w <= 0 || p.h <= 0) {
 		p.w, p.h, p.guessed = filmW, filmH, true
 	}
@@ -104,15 +104,12 @@ func (p *picture) decode() error {
 	}
 	p.img = img
 	p.clear = clearEdges(data, format)
-	switch format {
-	case "gif":
+	if format == "gif" {
 		if d, err := ui.NewGIFDecoder(data); err == nil {
 			if v, err := ui.NewVideoPlayer(d); err == nil {
 				p.player = v.SetLoop(true)
 			}
 		}
-	case "svg+xml":
-		p.texts, p.vb = svgTextsOf(data)
 	}
 	w, h := ui.ImageSize(img)
 	switch {
@@ -238,194 +235,6 @@ func clip8(v int) uint8 {
 		return 0
 	}
 	return 255
-}
-
-// svgText is a line of an SVG's text, in the SVG's user units.
-type svgText struct {
-	text           string
-	x, y           float32 // where its baseline starts, or its anchor
-	size           float32
-	color          ui.Color
-	weight         int
-	anchor, family string // text-anchor: start, middle or end
-}
-
-// svgFrame is what an SVG element passes on to the ones inside it.
-type svgFrame struct {
-	tx, ty, sx, sy float32 // its transform: translations and scales only
-	size           float32
-	color          ui.Color
-	weight         int
-	anchor, family string
-	x, y           float32 // the text position, which tspans move on from
-}
-
-var svgTransform = regexp.MustCompile(`(\w+)\s*\(([^)]*)\)`)
-
-// transform composes the translations and scales of a transform attribute
-// after the frame's; rotations and skews are left out.
-func (f *svgFrame) transform(tr string) {
-	for _, part := range svgTransform.FindAllStringSubmatch(tr, -1) {
-		v := numbers(part[2])
-		var a, d, e, g float32 = 1, 1, 0, 0 // matrix(a b c d e f), with b = c = 0
-		switch {
-		case part[1] == "translate" && len(v) >= 1:
-			e = v[0]
-			if len(v) > 1 {
-				g = v[1]
-			}
-		case part[1] == "scale" && len(v) >= 1:
-			a, d = v[0], v[0]
-			if len(v) > 1 {
-				d = v[1]
-			}
-		case part[1] == "matrix" && len(v) == 6:
-			a, d, e, g = v[0], v[3], v[4], v[5]
-		}
-		f.tx, f.ty = f.tx+e*f.sx, f.ty+g*f.sy
-		f.sx, f.sy = f.sx*a, f.sy*d
-	}
-}
-
-// svgTextsOf reads the text of an SVG, which MyGo draws without (docs/ui
-// image.md): diagrams exported from Excalidraw, Mermaid or Figma label
-// their boxes with it. It returns the SVG's viewBox too, which the text is
-// placed in.
-func svgTextsOf(data []byte) (out []svgText, vb [4]float32) {
-	stack := []svgFrame{{sx: 1, sy: 1, size: 16, color: ui.Hex("#000000"), anchor: "start"}}
-	inText := 0
-	d := xml.NewDecoder(bytes.NewReader(data))
-	d.Strict = false
-	for {
-		tok, err := d.Token()
-		if err != nil {
-			break
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			f := stack[len(stack)-1]
-			attrs := map[string]string{}
-			for _, a := range t.Attr {
-				attrs[a.Name.Local] = a.Value
-			}
-			for _, decl := range strings.Split(attrs["style"], ";") {
-				if k, v, ok := strings.Cut(decl, ":"); ok {
-					attrs[strings.TrimSpace(k)] = strings.TrimSpace(v)
-				}
-			}
-			if t.Name.Local == "svg" && len(stack) == 1 {
-				if v := numbers(attrs["viewBox"]); len(v) == 4 {
-					copy(vb[:], v)
-				} else {
-					vb = [4]float32{0, 0, num(attrs["width"]), num(attrs["height"])}
-				}
-			}
-			if tr := attrs["transform"]; tr != "" {
-				f.transform(tr)
-			}
-			if v, ok := attrs["font-size"]; ok {
-				f.size = num(v)
-			}
-			if c, ok := svgColor(attrs["fill"]); ok {
-				f.color = c
-			}
-			if v, ok := attrs["font-weight"]; ok {
-				f.weight = map[string]int{"bold": 700, "bolder": 700, "normal": 400}[v]
-				if n, err := strconv.Atoi(v); err == nil {
-					f.weight = n
-				}
-			}
-			if v, ok := attrs["text-anchor"]; ok {
-				f.anchor = v
-			}
-			if v, ok := attrs["font-family"]; ok {
-				f.family = v
-			}
-			if t.Name.Local == "text" || (t.Name.Local == "tspan" && inText > 0) {
-				inText++
-				if v, ok := attrs["x"]; ok {
-					f.x = first(v)
-				}
-				if v, ok := attrs["y"]; ok {
-					f.y = first(v)
-				}
-				f.x += first(attrs["dx"])
-				f.y += first(attrs["dy"]) * emOf(attrs["dy"], f.size)
-			}
-			stack = append(stack, f)
-		case xml.EndElement:
-			if t.Name.Local == "text" || t.Name.Local == "tspan" {
-				inText = max(0, inText-1)
-			}
-			if len(stack) > 1 {
-				stack = stack[:len(stack)-1]
-			}
-		case xml.CharData:
-			text := strings.Join(strings.Fields(string(t)), " ")
-			if inText == 0 || text == "" {
-				continue
-			}
-			f := stack[len(stack)-1]
-			out = append(out, svgText{text: text, x: f.tx + f.x*f.sx, y: f.ty + f.y*f.sy,
-				size: f.size * f.sy, color: f.color, weight: f.weight, anchor: f.anchor, family: f.family})
-		}
-	}
-	if vb[2] <= 0 || vb[3] <= 0 {
-		return nil, vb
-	}
-	return out, vb
-}
-
-func numbers(s string) []float32 {
-	var out []float32
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
-		out = append(out, num(f))
-	}
-	return out
-}
-
-func num(s string) float32 {
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(s), "px"), "em"))
-	v, _ := strconv.ParseFloat(s, 32)
-	return float32(v)
-}
-
-func first(s string) float32 {
-	if v := numbers(s); len(v) > 0 {
-		return v[0]
-	}
-	return 0
-}
-
-// emOf turns a dy given in ems into user units.
-func emOf(v string, size float32) float32 {
-	if strings.HasSuffix(strings.TrimSpace(v), "em") {
-		return size
-	}
-	return 1
-}
-
-func svgColor(v string) (ui.Color, bool) {
-	v = strings.TrimSpace(strings.ToLower(v))
-	if v == "" || v == "none" {
-		return ui.Color{}, false
-	}
-	switch {
-	case strings.HasPrefix(v, "#") && (len(v) == 4 || len(v) == 7):
-		if len(v) == 4 {
-			v = "#" + strings.Repeat(v[1:2], 2) + strings.Repeat(v[2:3], 2) + strings.Repeat(v[3:4], 2)
-		}
-		return ui.Hex(v), true
-	case strings.HasPrefix(v, "rgb("):
-		if n := numbers(strings.TrimSuffix(strings.TrimPrefix(v, "rgb("), ")")); len(n) == 3 {
-			return ui.RGB(uint8(n[0]), uint8(n[1]), uint8(n[2])), true
-		}
-	case v == "black":
-		return ui.Hex("#000000"), true
-	case v == "white":
-		return ui.Hex("#ffffff"), true
-	}
-	return ui.Color{}, false
 }
 
 // pngTransparent reports whether a PNG has a tRNS chunk before its pixels.

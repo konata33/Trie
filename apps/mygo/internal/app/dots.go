@@ -92,7 +92,7 @@ type iconLook struct {
 }
 
 // icon builds icon name at size, its accent lit amber when lit: the accent
-// eases over 200 ms, at once after a key.
+// eases over FadeIn, at once after a key.
 func (a *App) icon(c *ui.Context, name string, size float32, lit bool) ui.Element {
 	return a.dotIcon(c, ui.Element{}, name, size, iconLook{lit: lit})
 }
@@ -111,7 +111,7 @@ func (a *App) dotIcon(c *ui.Context, in ui.Element, name string, size float32, l
 	if lit || flow > 0 {
 		dots := inked(ds, l.ink, acc)
 		if flow > 0 {
-			dots = flowed(dots, flow)
+			dots = flowed(dots, flow, theme.Success)
 		}
 		return box.Draw(func(p *ui.Painter, r ui.Rect) { paintDots(p, r, dots, light, l.turn) })
 	}
@@ -129,7 +129,7 @@ func (a *App) dotIcon(c *ui.Context, in ui.Element, name string, size float32, l
 
 // accentOf is the colour of e's accent: icon-fill, amber lit.
 func (a *App) accentOf(e ui.Element, lit, jump bool) ui.Color {
-	target, ease := theme.IconFill, a.ease(motion.Light)
+	target, ease := theme.IconFill, a.ease(motion.FadeIn)
 	if lit {
 		target = theme.Accent
 	}
@@ -175,7 +175,7 @@ func (a *App) lightOf(c *ui.Context, b, e ui.Element) (l dotLight, ok bool) {
 	if on {
 		s.x, s.y = x, y
 	}
-	s.h = b.AnimateTo("dotLight", map[bool]float32{true: 1}[on], a.ease(motion.Hover))
+	s.h = b.AnimateTo("dotLight", map[bool]float32{true: 1}[on], a.ease(motion.FadeIn))
 	l = *s
 	l.rings = slices.Clone(s.rings)
 	return l, l.h > 0.001 || len(l.rings) > 0
@@ -270,21 +270,22 @@ func (a *App) flow(c *ui.Context, e ui.Element, copied bool) float32 {
 	return e.AnimateTo("flow", 0, ui.Animation{Duration: motion.FlowBack, Ease: ui.Linear})
 }
 
-// flowed is ds, copy's dots, k of the way into a check (dots2.mjs
-// morphA): each goes to its share of the check's line, a little after the
-// one before, lifted a little on the way, smaller, and lit amber.
-func flowed(ds []inkDot, k float32) []inkDot {
+// flowed is ds k of the way into a check (dots2.mjs morphA): each goes to
+// its share of the check's line, a little after the one before, lifted a
+// little on the way, smaller, and lit to: green for a thing done (copied),
+// amber for a thing now yours (subscribed).
+func flowed(ds []inkDot, k float32, to ui.Color) []inkDot {
 	n := float32(len(ds))
 	out := make([]inkDot, len(ds))
 	for i, d := range ds {
 		e := motion.Ease(min(1, max(0, (k-float32(i)/n*0.35)/0.65)))
 		tx, ty := alongCheck(float32(i) / max(1, n-1))
 		lift := float32(math.Sin(math.Pi*float64(e))) * 2.2 / 24
-		amber := d.c.Mix(theme.Accent, min(1, 1.2*e))
+		lit := d.c.Mix(to, min(1, 1.2*e))
 		if d.acc {
-			amber = d.c.Mix(theme.Accent, e)
+			lit = d.c.Mix(to, e)
 		}
-		out[i] = inkDot{x: d.x + (tx-d.x)*e, y: d.y + (ty-d.y)*e - lift, r: d.r + (checkDot-d.r)*e, a: d.a + (1-d.a)*e, c: amber, acc: true}
+		out[i] = inkDot{x: d.x + (tx-d.x)*e, y: d.y + (ty-d.y)*e - lift, r: d.r + (checkDot-d.r)*e, a: d.a + (1-d.a)*e, c: lit, acc: true}
 	}
 	return out
 }
@@ -324,7 +325,7 @@ func accentDots(name string, r ui.Rect) []inkDot {
 }
 
 // paintFlight paints the light going from one icon's accent dots to
-// another's, k of the way (DESIGN.md 选中的光是一份): the leading dots leave
+// another's, k of the way: the leading dots leave
 // first, each on a low arc, 5 px high and 6% of its way, a quarter larger
 // midway; where the two have not as many, they part or join.
 func paintFlight(p *ui.Painter, from, to []inkDot, k float32) {

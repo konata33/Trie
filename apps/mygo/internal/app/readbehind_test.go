@@ -34,9 +34,14 @@ func TestOpenedReadsBehind(t *testing.T) {
 	settle(tt)
 	must(t, tt.Click("Anthony Fu"))
 	settle(tt)
+	// The one taken is kept whole, no picture missing, as a page read by older rules was.
 	var id, title string
 	for _, art := range a.lib.Articles {
-		if r, ok := tt.Find(art.Title); art.SourceID == "antfu" && art.BodyStatus != "not_extracted" && ok && r.Y >= 60 && r.Y <= 800 {
+		r, ok := tt.Find(art.Title)
+		if art.SourceID != "antfu" || art.BodyStatus == "not_extracted" || !ok || r.Y < 60 || r.Y > 800 {
+			continue
+		}
+		if c, err := store.Content(art.ID); err == nil && c != nil && (c.MissingImageCount == nil || *c.MissingImageCount == 0) {
 			id, title = art.ID, art.Title
 			break
 		}

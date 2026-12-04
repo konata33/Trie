@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"trie/internal/web"
@@ -227,6 +228,7 @@ func SanitizeSVG(source string) (out string) {
 		}
 	}
 	table := customProperties(root)
+	sheet := styleSheet(root, table)
 	var copyNode func(*xmlNode) *xmlNode
 	copyNode = func(n *xmlNode) *xmlNode {
 		if n.space != svgNS || !svgElements[n.local] {
@@ -250,7 +252,7 @@ func SanitizeSVG(source string) (out string) {
 		if fragmentRef.MatchString(href) {
 			clean.attrs = append(clean.attrs, xmlAttr{local: "href", value: href})
 		}
-		for _, p := range presentation(n, table) {
+		for _, p := range presentation(n, table, sheet) {
 			name, value := p[0], p[1]
 			check := web.JSTrim(value)
 			if name == "id" {
@@ -331,11 +333,122 @@ func resolveVar(value string, table map[string]string, depth int) string {
 	return web.JSTrim(value)
 }
 
-// presentation is an element's own attributes, then the declarations of its style attribute for attributes this
-// sanitizer knows (style wins, as in CSS), each var() resolved.
-func presentation(n *xmlNode, table map[string]string) [][2]string {
+// sheetRule is a rule of an SVG's own style sheet whose selector is one tag name, class or id (a tag before the class or
+// id allowed), with its declarations of attributes this sanitizer knows.
+type sheetRule struct {
+	tag, class, id string
+	rank           int // tag 0, class 1, id 2: the order rules apply in, later in the sheet after earlier at one rank
+	decls          [][2]string
+}
+
+var (
+	cssComment     = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	simpleSelector = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9-]*)?(?:\.([A-Za-z_][A-Za-z0-9_-]*)|#([A-Za-z_][A-Za-z0-9_-]*))?$`)
+)
+
+// styleSheet is the rules of the SVG's style elements that it can write onto the shapes: a logo drawn with classes
+// (.body { fill: #eab67d }) keeps its colours. At-rules (animations, media queries) and other selectors are left out;
+// the custom properties the rules set go into table after those of style attributes, the first definition winning.
+// ponytail: no descendant or attribute selectors; add when a picture needs them.
+func styleSheet(root *xmlNode, table map[string]string) []sheetRule {
+	var text strings.Builder
+	var walk func(*xmlNode)
+	walk = func(n *xmlNode) {
+		for _, c := range n.children {
+			switch {
+			case c.kind == 'e' && c.space == svgNS && c.local == "style":
+				for _, t := range c.children {
+					if t.kind == 't' {
+						text.WriteString(t.text)
+					}
+				}
+				text.WriteString("\n")
+			case c.kind == 'e':
+				walk(c)
+			}
+		}
+	}
+	walk(root)
+	css := cssComment.ReplaceAllString(text.String(), " ")
+	var rules []sheetRule
+	for css != "" {
+		open := strings.IndexByte(css, '{')
+		if open < 0 {
+			break
+		}
+		selector := strings.TrimSpace(css[:open])
+		end, depth := open, 0
+		for ; end < len(css); end++ {
+			if css[end] == '{' {
+				depth++
+			} else if css[end] == '}' {
+				if depth--; depth == 0 {
+					break
+				}
+			}
+		}
+		body := css[open+1 : min(end, len(css))]
+		css = css[min(end+1, len(css)):]
+		if strings.HasPrefix(selector, "@") || strings.Contains(body, "{") {
+			continue
+		}
+		var decls [][2]string
+		for _, d := range strings.Split(body, ";") {
+			if m := declaration_.FindStringSubmatch(d); m != nil {
+				if _, seen := table[m[1]]; !seen {
+					table[m[1]] = m[2]
+				}
+			} else if m := styleDecl.FindStringSubmatch(d); m != nil && svgAttributes[m[1]] && m[1] != "id" {
+				decls = append(decls, [2]string{m[1], m[2]})
+			}
+		}
+		if len(decls) == 0 {
+			continue
+		}
+		for _, one := range strings.Split(selector, ",") {
+			m := simpleSelector.FindStringSubmatch(strings.TrimSpace(one))
+			if m == nil || m[0] == "" {
+				continue
+			}
+			rank := 0
+			if m[2] != "" {
+				rank = 1
+			} else if m[3] != "" {
+				rank = 2
+			}
+			rules = append(rules, sheetRule{tag: m[1], class: m[2], id: m[3], rank: rank, decls: decls})
+		}
+	}
+	slices.SortStableFunc(rules, func(a, b sheetRule) int { return a.rank - b.rank })
+	return rules
+}
+
+// matches tells whether the rule's selector picks n.
+func (r sheetRule) matches(n *xmlNode) bool {
+	if r.tag != "" && r.tag != n.local {
+		return false
+	}
+	if r.id != "" {
+		id, _ := n.get("id")
+		return id == r.id
+	}
+	if r.class != "" {
+		class, _ := n.get("class")
+		return slices.Contains(strings.Fields(class), r.class)
+	}
+	return true
+}
+
+// presentation is an element's own attributes, then the declarations of the SVG's style sheet that pick it, then those
+// of its style attribute, for attributes this sanitizer knows (later wins, as in CSS), each var() resolved.
+func presentation(n *xmlNode, table map[string]string, sheet []sheetRule) [][2]string {
 	var out [][2]string
 	put := func(name, value string) {
+		// A value this sanitizer cannot keep is ignored, as CSS ignores a declaration it cannot read: the one before it,
+		// a fallback (fill: #863bff; fill: color(display-p3 …)), stands.
+		if name != "id" && !safeAttribute(name, resolveVar(value, table, 0)) {
+			return
+		}
 		for i := range out {
 			if out[i][0] == name {
 				out[i][1] = value
@@ -347,6 +460,13 @@ func presentation(n *xmlNode, table map[string]string) [][2]string {
 	for _, a := range n.attrs {
 		if a.name() != "style" && a.space == "" {
 			put(a.name(), a.value)
+		}
+	}
+	for _, r := range sheet {
+		if r.matches(n) {
+			for _, d := range r.decls {
+				put(d[0], d[1])
+			}
 		}
 	}
 	style, _ := n.get("style")
@@ -386,7 +506,7 @@ func safeAttribute(name, value string) bool {
 	case "color", "stop-color":
 		return colorValue.MatchString(value)
 	}
-	return !urlOrTag.MatchString(value)
+	return !urlOrTag.MatchString(value) && !strings.Contains(value, "var(") // a variable left unresolved means nothing as an attribute
 }
 
 var (

@@ -19,7 +19,7 @@ import (
 // Then the words and the pictures show again where the pieces came to rest.
 
 // flowTime is how long the text flows, along the travel spring.
-const flowTime = motion.TravelIn
+const flowTime = motion.Measure
 
 // flowing is a flow under way.
 type flowing struct {
@@ -38,10 +38,7 @@ type flowing struct {
 // the window, the scroll at rest.
 type piece struct {
 	layout   *ui.TextLayout
-	glyphs   []string   // the marks of its objects, in order
-	links    []linkSpan // its links' grounds
-	text     []uint16   // its text in UTF-16, which the grounds go by
-	size     float32    // its text size, which the grounds go by
+	glyphs   map[int]string // the marks of its objects, by their UTF-16 offsets (glyphsAt)
 	color    ui.Color
 	from, to ui.Point
 }
@@ -100,9 +97,9 @@ func (r *Reader) startFlow(c *ui.Context, from float32) {
 		if p.segs != nil && r.near(p.box) {
 			f.old[id] = *p
 			sp := spans(p.segs, p.font.Size)
-			f.words = append(f.words, piece{layout: ui.ShapeRichText(sp, p.font, p.box.W), glyphs: glyphNames(sp), links: linkSpans(p.segs), text: utf16Of(sp),
-				size: p.font.Size, color: p.color,
-				from: ui.Point{X: p.box.X, Y: p.box.Y}, to: ui.Point{X: p.box.X, Y: p.box.Y}})
+			f.words = append(f.words, piece{layout: p.shaped(sp, p.box.W), glyphs: glyphsAt(sp),
+				color: p.color,
+				from:  ui.Point{X: p.box.X, Y: p.box.Y}, to: ui.Point{X: p.box.X, Y: p.box.Y}})
 		}
 	}
 	for b, box := range r.picBox {
@@ -165,7 +162,8 @@ func (r *Reader) flowOn(c *ui.Context) {
 func ghost(sp []ui.Span) []ui.Span {
 	out := make([]ui.Span, len(sp))
 	for i, s := range sp {
-		s.Background, s.Underline, s.Strikethrough = ui.Transparent, false, false
+		// A link's own colour gives way too, to the paragraph's, which the flow clears.
+		s.Background, s.Underline, s.Strikethrough, s.Color = ui.Transparent, false, false, ui.Transparent
 		out[i] = s
 	}
 	return out
@@ -185,12 +183,7 @@ func (r *Reader) paintFlow(p *ui.Painter, _ ui.Rect) {
 		box := ui.Rect{X: lerp(s.from.X, s.to.X) - tx, Y: lerp(s.from.Y, s.to.Y), W: lerp(s.from.W, s.to.W), H: lerp(s.from.H, s.to.H)}
 		// In the corner it takes where it lands, as the body shows it (pictureRadius).
 		rad := pictureRadius(s.pic, s.to.W)
-		p.Clip(box, rad, func() {
-			p.Image(s.pic.img, box, ui.FillBox)
-			if len(s.pic.texts) > 0 {
-				drawSVGTexts(p, box, s.pic)
-			}
-		})
+		p.Clip(box, rad, func() { p.Image(s.pic.img, box, ui.FillBox) })
 		pictureEdge(p, box, rad)
 	}
 	for _, w := range f.words {
@@ -199,11 +192,10 @@ func (r *Reader) paintFlow(p *ui.Painter, _ ui.Rect) {
 			continue
 		}
 		x := lerp(w.from.X, w.to.X) - tx
-		paintMarkers(p, x, y, w.layout, w.text, w.size, w.links)
 		p.TextLayout(w.layout, x, y, w.color)
-		for i, o := range w.layout.Objects() {
-			if i < len(w.glyphs) {
-				drawGlyph(p, w.glyphs[i], ui.Rect{X: x + o.Rect.X, Y: y + o.Rect.Y, W: o.Rect.W, H: o.Rect.H}, w.color)
+		for _, o := range w.layout.Objects() {
+			if name, ok := w.glyphs[o.Index]; ok {
+				r.drawGlyph(p, name, ui.Rect{X: x + o.Rect.X, Y: y + o.Rect.Y, W: o.Rect.W, H: o.Rect.H})
 			}
 		}
 	}
@@ -213,8 +205,7 @@ func (r *Reader) paintFlow(p *ui.Painter, _ ui.Rect) {
 // where it comes to rest.
 func cut(old para, width float32, at ui.Point) []piece {
 	sp := spans(old.segs, old.font.Size)
-	links := linkSpans(old.segs)
-	l0, l1 := ui.ShapeRichText(sp, old.font, old.box.W), ui.ShapeRichText(sp, old.font, width)
+	l0, l1 := old.shaped(sp, old.box.W), old.shaped(sp, width)
 	a, b := l0.Lines(), l1.Lines()
 	var out []piece
 	for i, j := 0, 0; i < len(a) && j < len(b); {
@@ -223,8 +214,7 @@ func cut(old para, width float32, at ui.Point) []piece {
 			if words := slice(sp, start, end); len(words) > 0 {
 				c0 := l0.CaretAt(ui.TextCaretPosition{Index: start, Affinity: ui.TextDownstream})
 				c1 := l1.CaretAt(ui.TextCaretPosition{Index: start, Affinity: ui.TextDownstream})
-				out = append(out, piece{layout: ui.ShapeRichText(words, old.font, 0), glyphs: glyphNames(words),
-					links: within(links, start, end), text: utf16Of(words), size: old.font.Size, color: old.color,
+				out = append(out, piece{layout: ui.ShapeRichText(words, old.font, 0), glyphs: glyphsAt(words), color: old.color,
 					from: ui.Point{X: old.box.X + c0.X, Y: old.box.Y + a[i].Rect.Y},
 					to:   ui.Point{X: at.X + c1.X, Y: at.Y + b[j].Rect.Y}})
 			}
@@ -239,6 +229,14 @@ func cut(old para, width float32, at ui.Point) []piece {
 		}
 	}
 	return out
+}
+
+// shaped is the paragraph's text sp laid out at width w as the body lays it out, its alignment and its breaking
+// (TextShape) the body's: the flow's lines are the ones the body shows.
+func (p *para) shaped(sp []ui.Span, w float32) *ui.TextLayout {
+	s := p.shape
+	s.Width = w
+	return ui.ShapeRichTextWith(sp, p.font, s)
 }
 
 // slice is the part of spans from UTF-16 offset start to end; nil when it holds only spaces.

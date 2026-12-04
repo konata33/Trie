@@ -49,11 +49,6 @@ func TestRealLibrary(t *testing.T) {
 	}
 	goDump["sites"] = sites
 	goDump["contentLinks"] = attempt(s.ContentLinks())
-	var clipIDs []string
-	for _, c := range state.Clips {
-		clipIDs = append(clipIDs, c.ID)
-	}
-	goDump["clips"] = attempt(s.Clips(clipIDs))
 
 	rows, err := s.all(`SELECT a.id, json_extract(a.data, '$.url') AS url,
       CASE WHEN json_extract(c.data, '$.status') = 'ready' THEN json_extract(c.data, '$.html') END AS content,
@@ -115,7 +110,7 @@ func TestRealLibrary(t *testing.T) {
 	goDump["previews"] = previews
 
 	failed := false
-	for _, section := range []string{"library", "content", "feedContent", "pictures", "sites", "contentLinks", "clips", "allPictures", "images", "keys", "previews"} {
+	for _, section := range []string{"library", "content", "feedContent", "pictures", "sites", "contentLinks", "allPictures", "images", "keys", "previews"} {
 		var diffs []string
 		compare(section, ts[section], reparse(t, goDump[section]), &diffs)
 		t.Logf("%-12s %s", section, summary(diffs))
@@ -149,8 +144,7 @@ func replay(t *testing.T, source string, seed Snapshot, ts map[string]any) {
 		switch {
 		case step["mutate"] != nil:
 			kinds := map[string]LibraryAction{"toggle-favorite": &ToggleFavorite{}, "set-favorites": &SetFavorites{}, "mark-read": &MarkRead{},
-				"set-read-batch": &SetReadBatch{}, "rename-source": &RenameSource{}, "set-subscription": &SetSubscription{},
-				"add-clip": &AddClip{}, "update-clip-note": &UpdateClipNote{}, "delete-clip": &DeleteClip{}}
+				"set-read-batch": &SetReadBatch{}, "rename-source": &RenameSource{}, "set-subscription": &SetSubscription{}}
 			action := kinds[step["mutate"].(map[string]any)["type"].(string)]
 			decode("mutate", action)
 			_, err = s.Mutate(reflect.ValueOf(action).Elem().Interface().(LibraryAction))
@@ -193,8 +187,8 @@ func replay(t *testing.T, source string, seed Snapshot, ts map[string]any) {
 	}
 	tsAt, _ := web.JSDateParse(ts["dumpedAt"].(string))
 	from, to := started.UnixMilli()-60_000, time.Now().UnixMilli()+60_000
-	// A time each store stamped as it ran (toggle-favorite, a clip's
-	// updatedAt, a reading position) matches the other's stamp.
+	// A time each store stamped as it ran (toggle-favorite, a reading
+	// position) matches the other's stamp.
 	sameMoment = func(a, b any) bool {
 		x, okX := a.(string)
 		y, okY := b.(string)
@@ -321,7 +315,6 @@ func roundTrip(t *testing.T, source string, seed Snapshot) {
 		{"article_content", "articleID", func() any { return new(ArticleContent) }},
 		{"article_feed_content", "articleID", func() any { return new(FeedBody) }},
 		{"article_reading_positions", "articleID", func() any { return new(ReadingPosition) }},
-		{"clips", "id", func() any { return new(Clip) }},
 		{"article_previews", "articleID", func() any {
 			return new(struct {
 				storedPreview

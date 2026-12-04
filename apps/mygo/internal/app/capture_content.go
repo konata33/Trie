@@ -1,54 +1,66 @@
 package app
 
 import (
-	"bytes"
-	"image"
-	"image/color"
-	"image/png"
-	"math"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"trie/internal/explore"
 	"trie/internal/library"
-	"trie/internal/locales"
-	"trie/internal/theme"
 )
 
-// What 拓本 takes (PAGES.md 拓本): the thing the page is about. A work of a gallery that collects websites, with a site
-// of its own, is that site, taken live, its gallery's account of it at the foot of its README; anything else (an
-// article, a work of another gallery, a site's work without a site) is its own content, written from what the reader
-// has without opening a page.
+// What Trie prepares for an agent (HANDOFF.md): the thing the page is about, by its kind, written from what the reader
+// has without opening a page: a website, an effect, a brand, type in use or an article.
 
-// Kinds of pack, as packItem.Kind keeps them: a live page, a work's content, an article's content.
-const (
-	packLive    = ""
-	packWork    = "work"
-	packArticle = "article"
-)
+// packArticle is an item's kind until its page is read and its content's kind is known (explore.KindWebsite…).
+const packArticle = explore.KindArticle
 
-// packSubject is what the reader's page captures: the address taken live (or, for content, the page the reader has
-// open), the pack's kind, and the content it is written from or, for a live site, its gallery's account of it.
+// packSubject is what the reader's page captures: the page the reader has open, the pack's kind and the content it is
+// written from.
 func (a *App) packSubject(rp *readerPage, art *library.Article) (link, kind string, content *explore.PackContent) {
 	c := a.packContent(rp, art)
-	if w := rp.work; w != nil && w.Site != nil && strings.TrimSpace(*w.Site) != "" && a.collectsSites(art) {
-		return strings.TrimSpace(*w.Site), packLive, c
+	c.Kind = a.packKind(art)
+	return art.URL, c.Kind, c
+}
+
+// packKind is what art's page is about (HANDOFF.md 两种形态): a website on a gallery of websites, whichever
+// door it came through; else an effect, a brand or type in use by the first of its doors that is one, the sections its
+// subscriptions read last; else an article.
+func (a *App) packKind(art *library.Article) string {
+	if a.collectsSites(art) {
+		return explore.KindWebsite
 	}
-	kind = packArticle
-	if rp.work != nil {
-		kind = packWork
+	for _, k := range append(a.kindsOf(art), a.sectionKinds(art)...) {
+		switch k {
+		case "motion":
+			return explore.KindEffect
+		case "brand":
+			return explore.KindBrand
+		case "type":
+			return explore.KindType
+		}
 	}
-	return art.URL, kind, c
+	return explore.KindArticle
 }
 
 // collectsSites tells whether art's gallery collects websites, whose works' sites are the works themselves.
 func (a *App) collectsSites(art *library.Article) bool {
 	src := a.sourceOf(art)
 	return src != nil && a.opt.Explore != nil && a.opt.Explore.CollectsSites(*src)
+}
+
+// sectionKinds are the kinds of the gallery sections that art's subscriptions read (explore.Service.SectionKinds):
+// an article read from a section's feed is of that section's door whether or not Explore lists it now.
+func (a *App) sectionKinds(art *library.Article) []string {
+	if a.opt.Explore == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range memberships(art) {
+		if src := a.source(id); src != nil {
+			out = append(out, a.opt.Explore.SectionKinds(*src)...)
+		}
+	}
+	return out
 }
 
 // packContent is what the reader has of the page, as a content pack is written from it.
@@ -62,14 +74,12 @@ func (a *App) packContent(rp *readerPage, art *library.Article) *explore.PackCon
 	}
 	if rp.content != nil {
 		c.HTML = rp.content.HTML
+		if len(c.Authors) == 0 && rp.content.Byline != "" {
+			c.Authors = []string{rp.content.Byline} // the feed names no author; the page does
+		}
 	}
 	w := rp.work
 	if w == nil {
-		for _, cl := range a.lib.Clips {
-			if cl.ArticleID == art.ID {
-				c.Clips = append(c.Clips, explore.PackClip{Text: cl.Text, Note: cl.Note})
-			}
-		}
 		return c
 	}
 	if w.Name != "" {
@@ -87,16 +97,33 @@ func (a *App) packContent(rp *readerPage, art *library.Article) *explore.PackCon
 	if w.BuiltWith != nil && *w.BuiltWith != "" && !slices.ContainsFunc(c.Facts, func(f explore.PackFact) bool { return f.Label == "技术" }) {
 		c.Facts = append(c.Facts, explore.PackFact{Label: "技术", Values: []string{*w.BuiltWith}})
 	}
-	if src := held(w.Poster, w.PosterSource); src != "" {
-		c.Pictures = append(c.Pictures, explore.PackPicture{Src: src, Name: "First screen"})
-	}
-	for _, s := range w.Sections {
-		if src := held(s.Image, s.Source); src != "" {
-			c.Pictures = append(c.Pictures, explore.PackPicture{Src: src, Name: s.Name})
+	for _, s := range workPictureStages(w) {
+		if s == 0 {
+			c.Pictures = append(c.Pictures, explore.PackPicture{Src: held(w.Poster, w.PosterSource), Name: w.PosterName}) // none when the gallery gives none
+		} else {
+			sec := w.Sections[s-1]
+			c.Pictures = append(c.Pictures, explore.PackPicture{Src: held(sec.Image, sec.Source), Name: sec.Name})
 		}
 	}
-	if src := held(w.Video, w.VideoSource); src != "" {
-		c.Films = append(c.Films, src)
+	// The recording is given by its address, with stills read from the copy the library holds; one the gallery refuses to
+	// readers by its address alone, with the gallery's poster as its poster.
+	if src := held(w.Video, w.VideoSource); src == "" && w.VideoURL != nil {
+		c.Films = append(c.Films, explore.PackFilm{Src: *w.VideoURL, Link: *w.VideoURL, Poster: held(w.Poster, w.PosterSource)})
+	} else if src != "" {
+		f := explore.PackFilm{Src: src}
+		switch {
+		case w.VideoURL != nil:
+			f.Link = *w.VideoURL
+		case !strings.HasPrefix(src, "data:"):
+			f.Link = src
+		}
+		c.Films = append(c.Films, f)
+	}
+	// The clips its pictures are stills of (Awwwards' elements), by their address, each still its poster.
+	for _, s := range w.Sections {
+		if s.Film != nil && *s.Film != "" {
+			c.Films = append(c.Films, explore.PackFilm{Src: *s.Film, Link: *s.Film, Name: s.Name, Poster: held(s.Image, s.Source)})
+		}
 	}
 	return c
 }
@@ -110,129 +137,4 @@ func held(v *string, source library.MaybeString) string {
 		return strings.TrimSpace(*source.Value)
 	}
 	return ""
-}
-
-// packCover is the file a pack's first picture is read from: a live pack's first screen, a content pack's first
-// picture; "" for none.
-func packCover(dir string) string {
-	if f := filepath.Join(dir, "screens", "00.jpg"); fileThere(f) {
-		return f
-	}
-	if pics := packPictures(dir); len(pics) > 0 {
-		return filepath.Join(dir, filepath.FromSlash(pics[0]))
-	}
-	return ""
-}
-
-// packPictures are a content pack's pictures in order, as paths in it.
-func packPictures(dir string) []string {
-	entries, _ := os.ReadDir(filepath.Join(dir, "pictures"))
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			out = append(out, "pictures/"+e.Name())
-		}
-	}
-	return out // os.ReadDir sorts by name: 01, 02…
-}
-
-// The proof an article of words alone keeps as its picture, at the card's dots and the thumbnail's, one pixel a dot,
-// hidden in its pack: not the article's, so not listed for the reader's AI.
-const proofCard, proofThumb = ".proof.png", ".proof-thumb.png"
-
-// saveProof keeps g in the pack at dir.
-func saveProof(dir string, g *dotPic) {
-	for name, grid := range map[string]*dotGrid{proofCard: g.card, proofThumb: g.thumb} {
-		if grid == nil {
-			continue
-		}
-		img := image.NewNRGBA(image.Rect(0, 0, grid.cols, grid.rows))
-		for i, c := range grid.c {
-			img.SetNRGBA(i%grid.cols, i/grid.cols, color.NRGBA{c.R, c.G, c.B, c.A})
-		}
-		var b bytes.Buffer
-		if png.Encode(&b, img) == nil {
-			_ = os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o644)
-		}
-	}
-}
-
-// readProof is the proof kept in the pack at dir; nil for none.
-func readProof(dir string) *dotPic {
-	read := func(name string) *dotGrid {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return nil
-		}
-		img, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil
-		}
-		b := img.Bounds()
-		g := &dotGrid{cols: b.Dx(), rows: b.Dy(), c: make([]ui.Color, b.Dx()*b.Dy())}
-		for i := range g.c {
-			c := color.NRGBAModel.Convert(img.At(b.Min.X+i%g.cols, b.Min.Y+i/g.cols)).(color.NRGBA)
-			g.c[i] = ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
-		}
-		return g
-	}
-	card := read(proofCard)
-	if card == nil {
-		return nil
-	}
-	return &dotPic{card: card, thumb: read(proofThumb)}
-}
-
-// proofImage is the proof g as the card shows it developed, w px wide at 16:10: each dot a round dot of its colour on
-// the window's ground. nil for no proof.
-func proofImage(g *dotPic, w int) image.Image {
-	if g == nil || g.card == nil || g.card.cols == 0 {
-		return nil
-	}
-	d := g.card
-	h := w * 10 / 16
-	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	ground := color.NRGBA{theme.Window.R, theme.Window.G, theme.Window.B, 255}
-	for i := range img.Pix {
-		img.Pix[i] = [4]uint8{ground.R, ground.G, ground.B, ground.A}[i%4]
-	}
-	cell := float64(w) / float64(d.cols)
-	top := (float64(h) - cell*float64(d.rows)) / 2
-	r := cell * 0.32
-	for i, c := range d.c {
-		cx, cy := (float64(i%d.cols)+0.5)*cell, top+(float64(i/d.cols)+0.5)*cell
-		for y := int(cy - r - 1); y <= int(cy+r+1); y++ {
-			for x := int(cx - r - 1); x <= int(cx+r+1); x++ {
-				if x < 0 || y < 0 || x >= w || y >= h {
-					continue
-				}
-				dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
-				if k := r + 0.5 - math.Sqrt(dx*dx+dy*dy); k > 0 {
-					a := min(1, k) * float64(c.A) / 255
-					o := img.PixOffset(x, y)
-					for j, v := range [3]uint8{c.R, c.G, c.B} {
-						img.Pix[o+j] = uint8(float64(img.Pix[o+j])*(1-a) + float64(v)*a + 0.5)
-					}
-				}
-			}
-		}
-	}
-	return img
-}
-
-func fileThere(f string) bool {
-	st, err := os.Stat(f)
-	return err == nil && !st.IsDir()
-}
-
-// packBrief is what 复制 gives the reader's AI for it, its folder at dir: rebuild a live page; borrow from a work's
-// design; draw on an article.
-func packBrief(it *packItem, dir string) string {
-	switch it.Kind {
-	case packWork:
-		return locales.CaptureBriefWork(it.Name, it.URL, dir)
-	case packArticle:
-		return locales.CaptureBriefArticle(it.Name, it.URL, dir)
-	}
-	return locales.CaptureBrief(it.Name, it.URL, dir)
 }

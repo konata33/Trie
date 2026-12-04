@@ -284,7 +284,9 @@ func semantic(n *hnode, depth int, c *semanticCounter) (any, error) {
 		return children, nil
 	}
 	attributes := object()
-	for _, key := range []string{"href", "title", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start"} {
+	// The attributes that change meaning, a film's address among them: what plays over its poster; and a figure's place
+	// on its page, which shows its picture as wide as the column.
+	for _, key := range []string{"href", "title", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderFilm", "dataReaderFigure"} {
 		if v, ok := n.prop(key); ok {
 			attributes.set(key, v)
 		}
@@ -400,7 +402,7 @@ func (d *docBuilder) convert(n *hnode, depth int, inUnit bool) (*hnode, error) {
 		}
 	}
 	result := &hnode{typ: "element", tag: n.tag}
-	for _, key := range []string{"id", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderFilm"} {
+	for _, key := range []string{"id", "href", "title", "src", "alt", "width", "height", "colSpan", "rowSpan", "scope", "start", "dataReaderFilm", "dataReaderFigure"} {
 		value, ok := n.prop(key)
 		if !ok {
 			continue
@@ -419,9 +421,9 @@ func (d *docBuilder) convert(n *hnode, depth int, inUnit bool) (*hnode, error) {
 			if s, ok := value.(string); ok {
 				result.setProp("src", s)
 			}
-		case "dataReaderFilm":
-			if film := readerLink(value); n.tag == "img" && strings.HasPrefix(film, "http") {
-				result.setProp(key, film)
+		case "dataReaderFilm", "dataReaderFigure":
+			if at := readerLink(value); n.tag == "img" && strings.HasPrefix(at, "http") {
+				result.setProp(key, at)
 			}
 		case "width", "height", "colSpan", "rowSpan", "start":
 			number := jsNumberOf(value)
@@ -434,7 +436,10 @@ func (d *docBuilder) convert(n *hnode, depth int, inUnit bool) (*hnode, error) {
 			if number == math.Trunc(number) && math.Abs(number) <= 1<<53-1 && number >= least && number <= 100000 {
 				result.setProp(key, number)
 			}
-		default:
+		default: // title, alt and scope, cut to the 8,192 characters the document's check takes
+			if s, ok := value.(string); ok && web.JSLen(s) > 8192 {
+				value = web.FromUnits(truncateUnits(web.Units(s), 8192))
+			}
 			result.setProp(key, value)
 		}
 	}

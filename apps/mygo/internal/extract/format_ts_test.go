@@ -46,6 +46,17 @@ func TestSVGResolvesVariables(t *testing.T) {
 	must(t, strings.Contains(r, `<text fill="#262626">Label</text>`) && !match(`evil|url\(http|var\(|style=`, r), "%s", r)
 }
 
+func TestSVGStyleSheetColours(t *testing.T) {
+	// The shape of a logo drawn with classes (Nudeps'): its colours in its own style sheet, among animations.
+	r := SanitizeSVG(svgDoc(`<defs><style>/* colours */ svg { --blink: 0; animation: blink 3s infinite } @keyframes blink { 82% { opacity: 0 } }
+.body { fill: #eab67d } .tongue { opacity: var(--tongue) } svg { --tongue: 0 } .lost { opacity: calc(1 - var(--gone)) } .shadow, .soft { fill: #a66c59; opacity: .18 } #cheek { fill: #ef877d } path.line { stroke: #333 } g circle { fill: red } .leak { fill: url(https://evil.example/x) }</style></defs>` +
+		`<path class="body" d="M0 0"/><ellipse class="shadow" rx="2" ry="1"/><circle id="cheek" class="body" r="1"/><path class="body line" style="fill:#fff" d="M1 1"/><g><circle class="leak" r="2"/></g><path class="tongue" d="M2 2"/><path class="lost" d="M3 3"/>`))
+	for _, want := range []string{`<path d="M0 0" fill="#eab67d"/>`, `<ellipse rx="2" ry="1" fill="#a66c59" opacity=".18"/>`, `<circle id="cheek" r="1" fill="#ef877d"/>`, `<path d="M1 1" fill="#fff" stroke="#333"/>`, `<g><circle r="2"/></g>`, `<path d="M2 2" opacity="0"/>`, `<path d="M3 3"/>`} {
+		must(t, strings.Contains(r, want), "%s missing in %s", want, r)
+	}
+	must(t, !match(`style|class|evil|blink|animation|var\(`, r), "%s", r)
+}
+
 func TestSVGLocalReferencesOnly(t *testing.T) {
 	for _, value := range []string{`https://evil.example/a`, `//evil.example/a`, `data:image/svg+xml,bad`, `javascript:alert(1)`, `url(https://evil.example/a)`, `url(//evil.example/a)`, `url(\68 ttps://evil.example/a)`, `u\72l(#paint)`, `url(%23paint)`, `url(#paint) red`, `url(#paint);color:red`} {
 		escaped := strings.NewReplacer("&", "&amp;", `"`, "&quot;").Replace(value)
@@ -196,6 +207,15 @@ func TestHeadingIDsAndTOC(t *testing.T) {
 	must(t, strings.Contains(first.HTML, "Explain [[toc]] here") && strings.Contains(first.HTML, "<code>[[toc]]</code>") && strings.Contains(first.HTML, "<blockquote><p>[[toc]]</p></blockquote>"), "%s", first.HTML)
 }
 
+// A link's or a picture's id stays, where in-page links go (a footnote, a figure), in the HTML and the document; the
+// library keeps it, and laid out again it stays.
+func TestFormattedAnchors(t *testing.T) {
+	f := format(t, `<p>See <a href="#fn1" id="ref1">1</a> and <a href="#figure">the figure</a>.</p><img id="figure" src="`+tinyPNG+`" alt="Figure"><ol><li><a id="fn1"></a>Author's note.</li></ol>`)
+	_, root := decode(t, f)
+	must(t, strings.Contains(root, `"id":"fn1"`) && strings.Contains(root, `"id":"ref1"`) && strings.Contains(root, `"id":"figure"`) && storable(t, f), "%s", root)
+	must(t, strings.Contains(f.HTML, `<li><a id="fn1"></a>Author's note.</li>`) && format(t, f.HTML).HTML == f.HTML, "%s", f.HTML)
+}
+
 func TestCallouts(t *testing.T) {
 	kinds := []string{"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"}
 	var page strings.Builder
@@ -209,6 +229,9 @@ func TestCallouts(t *testing.T) {
 	}
 	must(t, strings.Count(r.HTML, `class="reader-callout `) == 5, "%s", r.HTML)
 	must(t, strings.Contains(r.HTML, "[!CUSTOM]") && strings.Contains(r.HTML, "[!NOTE] is ordinary prose") && r.CodeBlocks[0].Code == "[!NOTE]\n[[toc]]\n", "%s", r.HTML)
+	// The line's break after the marker written as a space.
+	soft := format(t, `<blockquote><p>[!TIP] Keep this content.</p></blockquote>`)
+	must(t, strings.Contains(soft.HTML, `<blockquote class="reader-callout reader-tip"><p class="reader-callout-title">Tip</p><p>Keep this content.</p></blockquote>`), "%s", soft.HTML)
 }
 
 // TestCodeTextAndLanguage is "highlights real code while preserving its exact copy text and plain-language fallback"
@@ -419,12 +442,30 @@ func TestSourceImageIdentity(t *testing.T) {
 	first, root := decode(t, format(t, page, &library.ReaderSourceSnapshot{HTML: `<p>Same text</p><img src="https://example.com/one.png" alt="Same alt">`, Provenance: "source"}))
 	second, _ := decode(t, format(t, page, &library.ReaderSourceSnapshot{HTML: `<p>Same text</p><img src="https://example.com/two.png" alt="Same alt">`, Provenance: "source"}))
 	must(t, first.ContentRevision != second.ContentRevision && !strings.Contains(root, "https://example.com"), "%s", root)
+	// Under the same poster, another film is another body.
+	film := func(clip string) string {
+		attr := ` data-reader-film="https://example.com/` + clip + `.mp4"`
+		d, _ := decode(t, format(t, `<p>Short film</p><img src="`+tinyPNG+`"`+attr+`>`,
+			&library.ReaderSourceSnapshot{HTML: `<p>Short film</p><img src="https://example.com/still.jpg"` + attr + `>`, Provenance: "source"}))
+		return d.ContentRevision
+	}
+	must(t, film("clip-1") != film("clip-2"), "another film keeps the revision")
 }
 
 func TestInvalidSizeAttributes(t *testing.T) {
 	f := format(t, `<p>Keep this text</p><img src="`+tinyPNG+`" width="0"><table><tr><th>Head</th></tr><tr><td rowspan="0" colspan="oops">Span text</td></tr></table>`)
 	_, root := decode(t, f)
 	must(t, storable(t, f) && strings.Contains(root, "Keep this text") && strings.Contains(root, `"rowSpan":0`) && !match(`"width":0|"colSpan":"oops"`, root), "%s", root)
+}
+
+// A picture's description or a title longer than the document's check takes (8,192 characters) is cut to it in the
+// document, the picture's unit too, and the body is still laid out; its HTML keeps them whole.
+func TestLongAttributes(t *testing.T) {
+	long := strings.Repeat("a", 8193)
+	f := format(t, `<p>Article prose should survive an unusually long image description.</p><img src="`+tinyPNG+`" alt="`+long+`" title="`+long+`"><p><a href="https://example.com/" title="`+long+`">A link</a></p>`)
+	d, root := decode(t, f)
+	must(t, storable(t, f) && strings.Count(root, `":"`+long[1:]+`"`) == 3 && !strings.Contains(root, long) && d.Units[1].Text == long[1:], "%.200s", root)
+	must(t, strings.Count(f.HTML, long) == 3, "the HTML lost them")
 }
 
 // A first paragraph labelled as the summary is the dek: the label goes, the paragraph is marked, the library keeps it,
@@ -462,6 +503,22 @@ func TestFurniture(t *testing.T) {
 	// Ordinary closing words stay, and a long last paragraph that mentions a newsletter is the article's.
 	for _, words := range []string{"Thanks for reading!", strings.Repeat("I wrote about the history of the newsletter and why people sign up to an inbox they never read. ", 4)} {
 		must(t, strings.Contains(format(t, prose+"<p>"+words+"</p>").HTML, words[:15]), "%s", words)
+	}
+	// An opening sentence holding a date is the article's (TestDateLines).
+	must(t, strings.Contains(format(t, `<p>It began on May 8, 2024.</p>`+prose).HTML, "It began on May 8, 2024."), "an opening sentence went")
+}
+
+// A date line is only a date, with at most tags, a byline or a reading time beside it, maybe named (Posted on, a
+// weekday, a time); a sentence holding a date is none, however short.
+func TestDateLines(t *testing.T) {
+	for _, line := range []string{"2026-10-20", "May 8, 2024", "07 Nov, 2026", "21 September 2026 #pi #claude", "By Ana Ruiz · May 8, 2024",
+		"May 8, 2024 · 5 min read", "Design · May 8, 2024", "Date November 9, 2026", "Posted on May 8, 2024 by admin",
+		"Wednesday, May 8, 2024 at 10:30 am", "Last updated: 2024-05-08 14:05", "2026年11月4日 · 阅读 5 分钟", "发布于 2024年5月8日 星期三"} {
+		must(t, dateOnly(line), "%q is a date line", line)
+	}
+	for _, line := range []string{"It began on May 8, 2024.", "It began on May 8, 2024", "On May 8, 2024, we shipped the first version.",
+		"2024年5月8日，我们发布了第一版。", "Version 2024-05-08 fixes the importer"} {
+		must(t, !dateOnly(line), "%q is a sentence", line)
 	}
 }
 
@@ -505,8 +562,21 @@ print(a + b)</code></pre></td></tr></table>`)
 	}
 }
 
+// A span holding only the space between two words, or two tokens of highlighted code, leaves the space in its place,
+// joined to the text beside it; an empty one goes. Laid out again, the body and its units stay as they are.
+func TestSpaceBetweenSpans(t *testing.T) {
+	f := format(t, `<p><strong>First</strong><span> </span><em>second</em><span></span></p><p>one<span> </span>two</p>`+
+		`<pre><code><span>if</span><span> </span><span>ok</span> {}`+"\n<span>\t</span>"+`return</code></pre>`)
+	d, _ := decode(t, f)
+	must(t, slices.Equal(unitTexts(d), [][2]string{{"paragraph", "First second"}, {"paragraph", "one two"}, {"code", "if ok {}\n\treturn"}}) && !strings.Contains(f.HTML, "<span>"), "%q %s", unitTexts(d), f.HTML)
+	again := format(t, f.HTML)
+	a, _ := decode(t, again)
+	must(t, again.HTML == f.HTML && a.UnitsRevision == d.UnitsRevision && a.ContentRevision == d.ContentRevision, "laid out again: %s", again.HTML)
+}
+
 // What shows as nothing at a heading's ends goes: the no-break space an icon left, a line break, an empty link; an
-// anchor stays. A heading repeating the one before at its level, nothing but empty blocks between, goes.
+// anchor stays. A heading repeating the one before at its level, nothing but empty blocks between, goes. Code at a cell's
+// ends is left whole.
 func TestHeadingEdgesAndRepeats(t *testing.T) {
 	r := format(t, `<h2>&nbsp;Time &amp; Format</h2><p>x</p><h2><br>Design debt is real<br></h2><p>y</p>`+
 		`<h2> <a href="https://example.com/"> </a> <span> 见到李志 </span> <a href="https://example.com/en"> </a> </h2><p>z</p>`+
@@ -519,4 +589,17 @@ func TestHeadingEdgesAndRepeats(t *testing.T) {
 	must(t, strings.Count(repeats.HTML, "Course Schedule") == 1 && strings.Contains(repeats.HTML, `<h2 id="agenda">Course Schedule</h2>`), "%s", repeats.HTML)
 	must(t, strings.Count(repeats.HTML, ">Monday</h3>") == 2 && strings.Count(repeats.HTML, ">Same</h") == 2, "%s", repeats.HTML)
 	must(t, format(t, repeats.HTML).HTML == repeats.HTML && format(t, r.HTML).HTML == r.HTML, "laid out again, they stay")
+
+	code := format(t, "<table><tr><th>Example</th></tr><tr><td> <pre><code>    return 1\n</code></pre> </td></tr></table>")
+	must(t, len(code.CodeBlocks) == 1 && code.CodeBlocks[0].Code == "    return 1\n", "%+v", code.CodeBlocks)
+}
+
+// A colour the sanitizer cannot keep, written after one it can (design tools export a wide-gamut colour after its
+// sRGB fallback), is ignored as CSS ignores it: the fallback stands, not no colour at all.
+func TestSVGColourFallback(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" fill="none"><path d="M0 0h10v10H0z" fill="#863BFF" ` +
+		`style="fill:#863BFF;fill:color(display-p3 0.5252 0.2300 1.0000);fill-opacity:1;"/></svg>`
+	if clean := SanitizeSVG(svg); !strings.Contains(clean, `fill="#863BFF"`) {
+		t.Errorf("the fallback colour is lost: %s", clean)
+	}
 }

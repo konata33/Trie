@@ -64,7 +64,7 @@ func TestMoonWanesOnHomeAndFavorites(t *testing.T) {
 				if wanes := m != nil && m.started && m.from == 1; wanes == k.kbd {
 					t.Fatalf("the moon wanes %v", wanes)
 				}
-				tt.Advance(motion.MoonWane)
+				tt.Advance(motion.FollowFor)
 				tt.Advance(16 * time.Millisecond)
 				if a.moonBack != nil {
 					t.Error("the moon rests where the reader left it")

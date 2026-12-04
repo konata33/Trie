@@ -16,6 +16,15 @@ import (
 
 const maxWhiteboardElements = 2000
 
+// What drawing one scene may take, whatever its sizes, gaps and numbers (a huge shape, a hairline gap, a value past
+// what a float holds): a step of a fill's scan or of halving a curve takes 1; a line or a point it makes takes
+// drawnWork, what writing one out costs. A scene taking more is not drawn. A fill of 10,000 by 10,000 px takes about
+// 70,000, and a scene of strokes up to 30 px that takes it all would write more than the 256 KB SanitizeSVG keeps.
+const (
+	whiteboardWork = 1 << 20
+	drawnWork      = 32
+)
+
 var (
 	whiteboardColor = regexp.MustCompile(`(?i)^(?:#[\da-f]{3,8}|[a-z]+)$`)
 	whiteboardText  = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
@@ -73,10 +82,12 @@ func wbColor(value, fallback string) string {
 func wbNumber(v float64) string { return jsNumber(jsRound(float64(v*10)) / 10) }
 
 // Excalidraw's font numbers: 1 Virgil, 5 Excalifont and 8 Comic Shanns are handwriting; 3 Cascadia is code; the rest sans.
+// Chinese in a handwriting font is set in PingFang SC: Excalidraw writes it in an even, marker-like line, nearer to
+// PingFang than to the thin brush of Kai, which it would fall back to.
 func wbFont(family float64, ok bool) string {
 	switch {
 	case ok && (family == 1 || family == 5 || family == 8):
-		return "'Comic Sans MS', 'Chalkboard SE', cursive"
+		return "'Comic Sans MS', 'Chalkboard SE', 'PingFang SC', cursive"
 	case ok && family == 3:
 		return "'SF Mono', Menlo, monospace"
 	}
@@ -90,7 +101,7 @@ type wbOptions struct {
 	dash  []float64
 }
 
-func wbOptionsFor(e element, closed bool) wbOptions {
+func wbOptionsFor(e element, closed bool, work *int) wbOptions {
 	width := e.numOr("strokeWidth", 2)
 	style := e.str("strokeStyle")
 	if _, set := e.o.values["strokeStyle"]; !set || e.o.get("strokeStyle") == nil {
@@ -100,7 +111,7 @@ func wbOptionsFor(e element, closed bool) wbOptions {
 	big, small := math.Max(w, h), math.Min(w, h)
 	roughness := e.numOr("roughness", 1)
 	o := defaultRough()
-	o.seed = e.numOr("seed", 1)
+	o.seed, o.work = e.numOr("seed", 1), work
 	o.stroke = wbColor(e.str("strokeColor"), "#1e1e1e")
 	o.strokeWidth = width
 	var dash []float64
@@ -130,11 +141,16 @@ func wbOptionsFor(e element, closed bool) wbOptions {
 	return wbOptions{rough: o, dash: dash}
 }
 
-// draw runs one generator call: a fresh copy of the options, so each shape starts from its seed.
+// draw runs one generator call: a fresh copy of the options, so each shape starts from its seed. A shape past what the
+// scene may take is not written out, as the scene will not be drawn.
 func draw(o wbOptions, shape func(*roughOptions) []opSet) string {
 	r := o.rough
 	r.random = nil
-	return wbPaths(shape(&r), o)
+	sets := shape(&r)
+	if !spend(r.work, 0) {
+		return ""
+	}
+	return wbPaths(sets, o)
 }
 
 func wbPaths(sets []opSet, o wbOptions) string {
@@ -215,7 +231,7 @@ func arrowhead(points [][2]float64, end bool, kind string, o wbOptions, length f
 	return draw(o, func(r *roughOptions) []opSet { return []opSet{linearPath([]point{left, tip, right}, false, r)} })
 }
 
-func wbShape(e element) (string, bool) {
+func wbShape(e element, work *int) (string, bool) {
 	w, h := e.numOr("width", 0), e.numOr("height", 0)
 	switch e.str("type") {
 	case "text":
@@ -238,7 +254,7 @@ func wbShape(e element) (string, bool) {
 		family, ok := e.num("fontFamily")
 		return `<text font-family="` + wbFont(family, ok) + `" font-size="` + jsNumber(size) + `" text-anchor="` + align + `" fill="` + wbColor(e.str("strokeColor"), "#1e1e1e") + `">` + b.String() + `</text>`, true
 	case "rectangle":
-		o := wbOptionsFor(e, true)
+		o := wbOptionsFor(e, true, work)
 		if r := corner(math.Min(w, h), e); r != 0 && !math.IsNaN(r) {
 			n := jsNumber
 			d := "M " + n(r) + " 0 L " + n(w-r) + " 0 Q " + n(w) + " 0, " + n(w) + " " + n(r) + " L " + n(w) + " " + n(h-r) + " Q " + n(w) + " " + n(h) + ", " + n(w-r) + " " + n(h) +
@@ -247,17 +263,17 @@ func wbShape(e element) (string, bool) {
 		}
 		return draw(o, func(ro *roughOptions) []opSet { return roughRectangle(0, 0, w, h, ro) }), true
 	case "ellipse":
-		o := wbOptionsFor(e, true)
+		o := wbOptionsFor(e, true, work)
 		o.rough.curveFitting = 1
 		return draw(o, func(ro *roughOptions) []opSet { return roughEllipse(w/2, h/2, w, h, ro) }), true
 	case "diamond":
-		o := wbOptionsFor(e, true)
+		o := wbOptionsFor(e, true, work)
 		return draw(o, func(ro *roughOptions) []opSet {
 			return roughPolygon([]point{{w / 2, 0}, {w, h / 2}, {w / 2, h}, {0, h / 2}}, ro)
 		}), true
 	case "freedraw":
 		if points := e.points(); len(points) > 0 {
-			o := wbOptionsFor(e, false)
+			o := wbOptionsFor(e, false, work)
 			o.rough.roughness = 0
 			return draw(o, func(ro *roughOptions) []opSet { return []opSet{roughCurve(points, ro)} }), true
 		}
@@ -266,7 +282,7 @@ func wbShape(e element) (string, bool) {
 		if len(points) < 2 {
 			break
 		}
-		o := wbOptionsFor(e, false)
+		o := wbOptionsFor(e, false, work)
 		length := 0.0
 		for i := 1; i < len(points); i++ {
 			length += jsHypot(points[i][0]-points[i-1][0], points[i][1]-points[i-1][1])
@@ -319,7 +335,8 @@ func jsMax(a, b float64) float64 {
 	return math.Max(a, b)
 }
 
-// RenderWhiteboard returns the scene as an SVG picture, or "" for anything that is not one.
+// RenderWhiteboard returns the scene as an SVG picture, or "" for anything that is not one or would take more drawing
+// than whiteboardWork.
 func RenderWhiteboard(source string) string {
 	v, err := parseJS(source)
 	if err != nil {
@@ -348,9 +365,10 @@ func RenderWhiteboard(source string) string {
 		}
 	}
 	var drawn []string
+	work := whiteboardWork
 	for _, e := range elements {
-		body, ok := wbShape(e)
-		if !ok {
+		body, ok := wbShape(e, &work)
+		if !ok || work < 0 {
 			return ""
 		}
 		if body == "" {

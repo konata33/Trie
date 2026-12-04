@@ -33,8 +33,8 @@ import (
 var (
 	long    = strings.Repeat("This is a public paragraph with useful article content and code explanations. ", 8)
 	page    = `<html><article><h1>Reader</h1><p>` + long + `</p><pre><code>const answer = 42;</code></pre><a href="https://example.com/reference">Reference</a></article></html>`
-	png     = []byte{137, 80, 78, 71, 13, 10, 26, 10, 0}
-	jpegish = []byte{255, 216, 255}
+	png     = wholePNG // whole pictures (fetching_test.go): a picture is kept only when its file is whole
+	jpegish = wholeJPEG
 	empty   = library.Snapshot{Version: 1, AsOf: "2026-11-01", Sources: []library.SourceSnapshot{}, Articles: []library.ArticleSnapshot{}, ReviewItems: []library.ReviewItem{}}
 )
 
@@ -45,10 +45,7 @@ var direct = Extractors{
 		return extract.ExtractPage(html, url, false), nil
 	},
 	Feed: func(xml, url string, aliases []string) (*extract.Extracted, error) {
-		if found, ok := extract.ExtractFeed(xml, url, aliases); ok {
-			return &found, nil
-		}
-		return nil, nil
+		return feedArticle(xml, url, aliases), nil
 	},
 	Images: func(html string, images map[string]string) (string, error) {
 		return extract.CacheImages(html, images), nil
@@ -233,7 +230,8 @@ func TestColdFailures(t *testing.T) {
 	check(t, read(t, service, id, false).Status == "unavailable", "a failed read was not unavailable")
 	check(t, content(t, store, id) == nil, "a failed read was saved")
 	read(t, service, id, false)
-	check(t, calls.Load() == 2, "%d calls", calls.Load())
+	// Each read asks the page, then the home page for the feeds it declares.
+	check(t, calls.Load() == 4, "%d calls", calls.Load())
 }
 
 // a transient page connection failure retries once without falling back to a stale partial cache
@@ -312,6 +310,40 @@ func TestPublisherFeedFallback(t *testing.T) {
 	}), direct)
 	result := read(t, service, item.ID, false)
 	check(t, result.Status == "summary" && result.SourceKind == "feed", "%s %s", result.Status, result.SourceKind)
+}
+
+// a publisher's feed read for a page that cannot be is read as a subscription reads it: an entry's body is the text
+// however short, HTML's named characters are read, XHTML keeps its order. The entry is the article's by its address
+// without www. or a closing slash, but not with another scheme or query; a description is a summary; a feed that is no
+// XML, or declares entities, is refused
+func TestPublisherFeedEntries(t *testing.T) {
+	const post = "https://example.com/posts/story"
+	rss := func(items ...string) string {
+		return `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Feed</title>` + strings.Join(items, "") + `</channel></rss>`
+	}
+	item := func(link, tag, body string) string {
+		return `<item><title>Post</title><link>` + link + `</link><` + tag + `>` + body + `</` + tag + `></item>`
+	}
+	entry := func(xml string, urls ...string) *extract.Extracted {
+		t.Helper()
+		return must[*extract.Extracted](t)(Worker.Feed(xml, "https://example.com/feed.xml", urls))
+	}
+	short := entry(rss(item(post, "content:encoded", `<![CDATA[<p>A short complete post with a single new idea.</p>]]>`)), post)
+	check(t, short != nil && short.Status == "ready" && strings.Contains(short.HTML, "a single new idea"), "a short body: %+v", short)
+	named := entry(rss(item(post, "description", "The region is called &Ouml;stergötland, a name in an ordinary sentence.")), post)
+	check(t, named != nil && named.Status == "summary" && strings.Contains(named.HTML, "Östergötland"), "a named character: %+v", named)
+	atom := `<feed xmlns="http://www.w3.org/2005/Atom"><title>Feed</title><entry><title>Post</title><link rel="alternate" href="` + post + `/"/><content type="xhtml">` +
+		`<div xmlns="http://www.w3.org/1999/xhtml"><p>The introduction is the first thing the reader should see.</p><h2>Next section</h2><p>The ending follows the heading.</p></div></content></entry></feed>`
+	x := entry(atom, post)
+	check(t, x != nil && x.Status == "ready" && strings.Index(x.HTML, "Next section") >= 0 && strings.Index(x.HTML, "Next section") < strings.Index(x.HTML, "The ending"), "XHTML: %+v", x)
+	two := rss(item("https://example.com/other", "content:encoded", "<![CDATA[<p>Wrong article.</p>]]>"), item("https://www.example.com/posts/story/", "content:encoded", "<![CDATA[<p>Right article.</p>]]>"))
+	right := entry(two, post)
+	check(t, right != nil && strings.Contains(right.HTML, "Right article") && !strings.Contains(right.HTML, "Wrong"), "aliases: %+v", right)
+	check(t, entry(two, "http://example.com/posts/story") == nil && entry(two, post+"?other=1") == nil, "another scheme or query matched")
+	for _, xml := range []string{`<rss><broken>`, `<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss>&x;</rss>`,
+		`<rss>` + strings.Repeat("<a>", 100) + strings.Repeat("</a>", 100) + `</rss>`} {
+		check(t, entry(xml, post) == nil, "accepted %q", xml[:min(30, len(xml))])
+	}
 }
 
 // images are cached as data URLs and unavailable images do not erase readable text
@@ -471,7 +503,7 @@ func TestImageFailures(t *testing.T) {
 // image caching remains bounded by per-image, total-byte and count limits
 func TestImageLimits(t *testing.T) {
 	const mb = 1024 * 1024
-	for _, sizes := range [][]int{{9 * mb, 6 * mb, 6 * mb, 6 * mb}, slices.Repeat([]int{10}, 70)} {
+	for _, sizes := range [][]int{{9 * mb, 6 * mb, 6 * mb, 6 * mb}, slices.Repeat([]int{100}, 70)} {
 		store := open(t, ":memory:", snapshot(t))
 		var requested atomic.Int32
 		number := regexp.MustCompile(`/(\d+)\.jpg$`)
@@ -487,8 +519,9 @@ func TestImageLimits(t *testing.T) {
 			requested.Add(1)
 			var i int
 			fmt.Sscan(m[1], &i)
+			// Whole, and see-through: the budget is not met by shrinking it.
 			body := make([]byte, sizes[i])
-			copy(body, jpegish)
+			copy(body, png)
 			return reply(url, 200, "image/jpeg", body), nil
 		}), direct)
 		result := read(t, service, first(t, store).ID, false)
@@ -798,7 +831,7 @@ var gallerySnapshot = library.Snapshot{Version: 1, AsOf: "2026-11-05", Sources: 
 
 var (
 	mp4  = append(append([]byte{0, 0, 0, 24}, "ftypisom"...), make([]byte, 16)...)
-	jpeg = []byte{255, 216, 255, 224, 0, 16}
+	jpeg = wholeJPEG
 )
 
 func importXML(t *testing.T, s *library.Store, source, xml, feedURL string) string {
@@ -989,6 +1022,27 @@ func TestStandInMendedQuietly(t *testing.T) {
 	check(t, calls.Load() > 0 && result.RefreshError == nil && strings.Contains(result.HTML, "Words before the code."), "%d reads, %+v", calls.Load(), result)
 }
 
+// So is a page kept with a whiteboard's stand-in, read before a scene its data held was drawn; one read since is not.
+func TestBlankWhiteboardMended(t *testing.T) {
+	for _, c := range []struct {
+		fetched string
+		reads   bool
+	}{{"2026-11-28T00:00:00Z", true}, {"2026-12-02T00:00:00Z", false}} {
+		store := open(t, ":memory:", formatSnapshot)
+		kept := cached("<p>Words before the drawing.</p><div><p><span>Whiteboard</span></p></div>")
+		kept.FetchedAt = c.fetched
+		save(t, store, kept)
+		var calls atomic.Int32
+		reader := New(store, serve(func(string, func(string) bool, int) (*fetch.Response, error) {
+			calls.Add(1)
+			return nil, errors.New("offline")
+		}), bare(extract.FormatArticleHTML))
+		result := read(t, reader, "article", false)
+		check(t, (calls.Load() > 0) == c.reads && result.RefreshError == nil && strings.Contains(result.HTML, "Words before the drawing."),
+			"fetched %s: %d reads, %+v", c.fetched, calls.Load(), result)
+	}
+}
+
 // Late reformat cannot overwrite a body refreshed while its worker was running
 func TestLateReformatKeepsNewBody(t *testing.T) {
 	store := open(t, ":memory:", formatSnapshot)
@@ -1055,7 +1109,7 @@ func TestRepairPartialPageCache(t *testing.T) {
 		Message: str("部分图片暂未保存，可前往原文查看"), FeedVersion: &version})
 	reader := New(store, serve(func(url string, _ func(string) bool, _ int) (*fetch.Response, error) {
 		if strings.HasSuffix(url, "/photo.png") {
-			return reply(url, 200, "image/png", png[:8]), nil
+			return reply(url, 200, "image/png", png), nil
 		}
 		return reply(url, 200, "text/html", []byte(`<article><p>`+strings.Repeat("Original page content. ", 20)+`</p><img src="/photo.png"></article>`)), nil
 	}), withFragment(direct))

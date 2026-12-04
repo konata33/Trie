@@ -214,7 +214,7 @@ func TestReplay(t *testing.T) {
 		return &s
 	}
 	for _, e := range entries {
-		if found, _ := s.site(e.ID); found != nil {
+		if found, _ := s.site(e.ID, ""); found != nil {
 			sites[e.ID] = &site{found.HomeURL, found.Host, found.Writer, found.Pictures}
 		} else {
 			sites[e.ID] = nil

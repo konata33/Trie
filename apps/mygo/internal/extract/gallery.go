@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
@@ -28,6 +29,13 @@ type Work struct {
 	Sections  []Shot  `json:"sections"`
 	Poster    *string `json:"poster"`
 	Video     *string `json:"video"`
+	// PosterSecond tells the gallery shows its first section (its recording) above its poster.
+	PosterSecond bool `json:"posterSecond,omitempty"`
+	// PosterName is what the gallery calls its poster ("Desktop", "Hero"), "" when it gives it no name.
+	PosterName string `json:"posterName,omitempty"`
+	// VideoURL is the address of a recording the gallery shows but refuses to readers: a capture names it; the reader,
+	// which cannot play it, does not show it.
+	VideoURL *string `json:"videoURL,omitempty"`
 	// FromPage is a work read from the gallery's own entry page (or its data), not stood from its feed's card.
 	FromPage bool `json:"fromPage,omitempty"`
 }
@@ -37,9 +45,32 @@ type Fact struct {
 	Values []string `json:"values"`
 }
 
+// fitFacts are facts within what the library keeps of a work's (its isGalleryWork): 16 facts of 64 values at most, a
+// label of 64 characters and a value of 128, cut to fit; the rest are left out.
+func fitFacts(facts []Fact) []Fact {
+	cut := func(s string, n int) string {
+		if web.JSLen(s) <= n {
+			return s
+		}
+		return web.FromUnits(web.Units(s)[:n])
+	}
+	out := []Fact{}
+	for _, f := range facts[:min(16, len(facts))] {
+		values := []string{}
+		for _, v := range f.Values[:min(64, len(f.Values))] {
+			values = append(values, cut(v, 128))
+		}
+		out = append(out, Fact{Label: cut(f.Label, 64), Values: values})
+	}
+	return out
+}
+
 type Shot struct {
 	Name  string  `json:"name"`
 	Image *string `json:"image"`
+	// Film is the address of the clip the picture is the still of, as Awwwards shows a site's elements: a capture names
+	// it; the reader shows the still.
+	Film *string `json:"film,omitempty"`
 }
 
 type gallery struct {
@@ -48,19 +79,20 @@ type gallery struct {
 }
 
 var (
-	factLabels   = map[string]string{"tech": "技术", "typefaces": "字体", "typeface": "字体", "category": "类别", "style": "风格", "color": "配色", "colors": "配色", "features": "功能", "platform": "平台"}
-	galleryQuote = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
-	srcsetEntry  = regexp.MustCompile(`([^\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+)` + sp + `+(\d+)w`)
-	onSuffix     = regexp.MustCompile(sp + `+on` + sp + `+[^\n\r\x{2028}\x{2029}]+$`)
-	referral     = regexp.MustCompile(`[?&]ref=onepagelove\b`)
-	awardLine    = regexp.MustCompile(`^([^\n\r\x{2028}\x{2029}]+?)` + sp + `+-` + sp + `+(\w+ \d{1,2}, \d{4})$`)
-	scoreNumber  = regexp.MustCompile(`\d+(?:\.\d+)?`)
-	swatch       = regexp.MustCompile(`(?i)background:` + sp + `*(#[0-9a-f]{3,8})\b`)
-	hexPrefix    = regexp.MustCompile(`(?i)^HEX` + sp + `*`)
-	trackingKey  = regexp.MustCompile(`^(?:utm_|ref$)`)
-	httpPrefix   = regexp.MustCompile(`^https?:`)
-	blankVideo   = regexp.MustCompile(`/blank\.mp4$`)
-	scoreKinds   = map[string]string{"design": "设计", "usability": "可用性", "creativity": "创意", "content": "内容"}
+	factLabels    = map[string]string{"tech": "技术", "typefaces": "字体", "typeface": "字体", "category": "类别", "style": "风格", "color": "配色", "colors": "配色", "features": "功能", "platform": "平台"}
+	galleryQuote  = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+	srcsetEntry   = regexp.MustCompile(`([^\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+)` + sp + `+(\d+)w`)
+	srcsetDensity = regexp.MustCompile(`([^\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+)` + sp + `+(\d+(?:\.\d+)?)x`)
+	onSuffix      = regexp.MustCompile(sp + `+on` + sp + `+[^\n\r\x{2028}\x{2029}]+$`)
+	referral      = regexp.MustCompile(`[?&]ref=onepagelove\b`)
+	awardLine     = regexp.MustCompile(`^([^\n\r\x{2028}\x{2029}]+?)` + sp + `+-` + sp + `+(\w+ \d{1,2}, \d{4})$`)
+	scoreNumber   = regexp.MustCompile(`\d+(?:\.\d+)?`)
+	swatch        = regexp.MustCompile(`(?i)background:` + sp + `*(#[0-9a-f]{3,8})\b`)
+	hexPrefix     = regexp.MustCompile(`(?i)^HEX` + sp + `*`)
+	trackingKey   = regexp.MustCompile(`^(?:utm_|ref$|via$)`) // via: SaaS Landing Page's referral, which some sites send to sign-up
+	httpPrefix    = regexp.MustCompile(`^https?:`)
+	blankVideo    = regexp.MustCompile(`/blank\.mp4$`)
+	scoreKinds    = map[string]string{"design": "设计", "usability": "可用性", "creativity": "创意", "content": "内容"}
 )
 
 func textOfNode(n *html.Node) string {
@@ -89,6 +121,12 @@ func bestSource(img *html.Node) (string, bool) {
 		w, _ := strconv.ParseFloat(m[2], 64)
 		cs = append(cs, candidate{strings.TrimPrefix(m[1], ","), w})
 	}
+	// A density ("2x") is as wide as the picture is shown, times it.
+	shown, _ := strconv.ParseFloat(attr(img, "width"), 64)
+	for _, m := range srcsetDensity.FindAllStringSubmatch(attr(img, "srcset"), -1) {
+		d, _ := strconv.ParseFloat(m[2], 64)
+		cs = append(cs, candidate{strings.TrimPrefix(m[1], ","), d * cmp.Or(shown, 400)})
+	}
 	var fitting []candidate
 	for _, c := range cs {
 		if c.width <= 1600 {
@@ -106,6 +144,18 @@ func bestSource(img *html.Node) (string, bool) {
 		return v, true
 	}
 	return getAttr(img, "data-src")
+}
+
+// elementClip is an Awwwards element's picture: a clip's still and the clip's address, or a picture and no clip.
+func elementClip(media *html.Node) (still, film *string) {
+	if !htmlElement(media, "video") {
+		return real(media, "data-src", "src"), nil
+	}
+	film = real(query(media, "source"), "data-src", "src")
+	if film == nil {
+		film = real(media, "data-src", "src")
+	}
+	return real(media, "data-poster", "poster"), film
 }
 
 // hostOf is a URL's hostname without www., or nil.
@@ -196,6 +246,12 @@ func onePageLove(doc *html.Node) *gallery {
 			sections = append(sections, Shot{Name: collapse(name), Image: ptr(src)})
 		}
 	}
+	// The phone view shown beside the recording, first, under the name the page gives it.
+	if img := query(doc, "#opl-mob-float img"); img != nil {
+		if src, ok := bestSource(img); ok && src != "" {
+			sections = append([]Shot{{Name: cmpOr(collapse(attr(img, "alt")), collapse(textOfNode(query(doc, "#opl-mob-label"))), "Mobile"), Image: ptr(src)}}, sections...)
+		}
+	}
 	designers := unique(texts(queryAll(doc, ".review-credits .credit-text")))
 	name := cmpOr(collapse(textOfNode(query(doc, ".review-name h1"))), collapse(textOfNode(query(doc, "h1"))))
 	for i := range facts {
@@ -218,7 +274,12 @@ func onePageLove(doc *html.Node) *gallery {
 	} else if recording != nil {
 		w.Video = optional(attr(query(recording, "source[src]"), "src"))
 	}
-	return &gallery{html: workBody(metaDescription(doc), name), work: w}
+	// The review in full, as the page shows it; the page's description is the review cut short.
+	body := workBody(metaDescription(doc), name)
+	if review := texts(queryAll(doc, ".review-by-rob p")); len(review) > 0 {
+		body = prose(review...)
+	}
+	return &gallery{html: body, work: w}
 }
 
 // replaceFirst is String.prototype.replace with a regex that is not global.
@@ -252,8 +313,33 @@ func awwwards(doc *html.Node) *gallery {
 		return nil
 	}
 	facts := []Fact{}
+	var awards []string
 	if award := awardLine.FindStringSubmatch(collapse(textOfNode(query(head, ".c-heading__top")))); award != nil {
-		facts = append(facts, Fact{Label: "荣誉", Values: []string{award[1] + " · " + awardDate(award[2])}})
+		awards = append(awards, award[1]+" · "+awardDate(award[2]))
+	}
+	// The developer review, its score and then its marks, as an award of its own: the scores are the jury's. Each mark is
+	// a value of its own, named as the review's, as all of them in one line can be longer than a fact's value may be
+	// (fitFacts).
+	if dev := query(doc, ".layout-overall--dev"); dev != nil {
+		for _, h := range queryAll(doc, ".c-heading-score h2") {
+			total := scoreNumber.FindString(textOfNode(query(h, ".c-heading-score__note")))
+			if !strings.HasPrefix(strings.ToUpper(collapse(textOfNode(h))), "DEV AWARD") || total == "" {
+				continue
+			}
+			awards = append(awards, "DEV Award "+total+" / 10")
+			types, bars := queryAll(dev, ".layout-overall__type"), queryAll(dev, ".js-chart-bar[data-note]")
+			for i, t := range types {
+				if i < len(bars) {
+					if n := scoreNumber.FindString(attr(bars[i], "data-note")); n != "" {
+						awards = append(awards, "DEV Award · "+collapse(textOfNode(t))+" "+n)
+					}
+				}
+			}
+			break
+		}
+	}
+	if len(awards) > 0 {
+		facts = append(facts, Fact{Label: "荣誉", Values: awards})
 	}
 	// The first chart is the jury's; a second one holds the developer review.
 	var kinds, marks []string
@@ -360,32 +446,21 @@ func awwwards(doc *html.Node) *gallery {
 	sections := []Shot{}
 	for _, card := range queryAll(doc, ".gallery-site--two-cols .card-slide") {
 		media := query(card, "video, img")
-		var src *string
-		if htmlElement(media, "video") {
-			src = real(media, "data-poster", "poster")
-		} else {
-			src = real(media, "data-src", "src")
-		}
+		src, film := elementClip(media)
 		label := collapse(attr(query(card, "a[aria-label]"), "aria-label"))
 		if label == "" {
 			label = collapse(textOfNode(query(card, ".card-slide__data a")))
 		}
 		if src != nil && len(sections) < 12 {
-			sections = append(sections, Shot{Name: label, Image: src})
+			sections = append(sections, Shot{Name: label, Image: src, Film: film})
 		}
 	}
 	// A site sent in and not yet judged shows its highlights alone, each a clip (its still kept) or a picture, named.
 	if len(sections) == 0 {
 		for _, fig := range queryAll(doc, "#elements figure.figure-rollover") {
-			media := query(fig, "video, img")
-			var src *string
-			if htmlElement(media, "video") {
-				src = real(media, "data-poster", "poster")
-			} else {
-				src = real(media, "data-src", "src")
-			}
+			src, film := elementClip(query(fig, "video, img"))
 			if src != nil && len(sections) < 12 {
-				sections = append(sections, Shot{Name: collapse(attr(query(fig, "a[aria-label]"), "aria-label")), Image: src})
+				sections = append(sections, Shot{Name: collapse(attr(query(fig, "a[aria-label]"), "aria-label")), Image: src, Film: film})
 			}
 		}
 	}
@@ -405,7 +480,8 @@ func awwwards(doc *html.Node) *gallery {
 		video = real(recording, "data-src", "src")
 	}
 	credits := queryAll(head, ".head-site__credits .avatar-name__name strong")
-	return &gallery{html: workBody(cmpOr(metaDescription(doc), collapse(textOfNode(query(doc, "#details .c-heading__middle")))), name), work: Work{
+	// The description as the page shows it in full; its meta description is cut short.
+	return &gallery{html: workBody(cmpOr(collapse(textOfNode(query(doc, "#details .c-heading__middle"))), metaDescription(doc)), name), work: Work{
 		Name: name, Sections: sections, Designer: optional(strings.Join(unique(texts(credits)), "、")), Site: site, Host: hostOf(site),
 		Facts: facts, Poster: poster, Video: video,
 	}}
@@ -553,16 +629,19 @@ var (
 )
 
 // IsTeaser is whether page is a feed body that is only a lead-in, a short text ending in a link to the full
-// piece ("Full Review", "Read more", 阅读全文). Design galleries publish entries this way.
+// piece ("Full Review", "Read more", 阅读全文). Design galleries publish entries this way. A link of those words with
+// words after it (a link to "Read more about the specification" in the middle of a post) is part of the post.
 func IsTeaser(page string) bool {
-	text := collapse(anyEntity.ReplaceAllString(anyTag.ReplaceAllString(scriptBlock.ReplaceAllString(page, " "), " "), " "))
+	page = scriptBlock.ReplaceAllString(page, " ")
+	text := collapse(anyEntity.ReplaceAllString(anyTag.ReplaceAllString(page, " "), " "))
 	if web.JSLen(text) >= 600 {
 		return false
 	}
-	for _, m := range anchor.FindAllStringSubmatch(page, -1) {
-		if moreLink.MatchString(web.JSTrim(anyTag.ReplaceAllString(m[1], ""))) {
-			return true
+	end := -1
+	for _, m := range anchor.FindAllStringSubmatchIndex(page, -1) {
+		if moreLink.MatchString(web.JSTrim(anyTag.ReplaceAllString(page[m[2]:m[3]], ""))) {
+			end = m[1]
 		}
 	}
-	return false
+	return end >= 0 && lettersOf(anyEntity.ReplaceAllString(anyTag.ReplaceAllString(page[end:], " "), " ")) == ""
 }

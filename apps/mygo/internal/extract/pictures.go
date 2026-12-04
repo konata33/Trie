@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +21,10 @@ const markKey = "data-trie-at"
 var (
 	notPicture  = regexp.MustCompile(`(?i)logo|avatar|icon|emoji|sprite|badge|spinner|gravatar|placeholder|button|anchor|permalink`)
 	srcsetWidth = regexp.MustCompile(`\s(\d+)w(?:\s*,|\s*$)`)
+	// A Tailwind class that sets a width or a height: its variant (md, hover), what it sets, and its value, with
+	// Tailwind's ! before or after it; and a value in px: N × 4, px, [Npx], [Nrem] at 16 px a rem.
+	sizeClass   = regexp.MustCompile(`^(?:(.*?):)?!?(w|h|size)-(.+?)!?$`)
+	sizeValue   = regexp.MustCompile(`^(?:(\d+(?:\.\d+)?)|px|\[(\d+(?:\.\d+)?)(px|rem)\])$`)
 	furnitureOf = `nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"]`
 	// Blocks a picture can be set after: not inside a paragraph, a list, a table, a figure, a quotation or a heading.
 	settable = set("p div section article figure ul ol blockquote pre table h1 h2 h3 h4 h5 h6 hr")
@@ -65,12 +70,29 @@ func address(img *html.Node) string {
 	return src
 }
 
-// picture reports whether img is a picture of the post: not a drawing, a logo, an avatar or an icon, nor marked small.
+// chosen is the address img's picture is read from, which tells it from the page's other pictures: the candidate its
+// srcset gives, else the first address of the others, a lazy picture's data-* first (pictureSources), as the sanitizer
+// picks them; else src, an inline picture. A srcset alone, or a placeholder shared by lazy pictures, tells none apart.
+// Addresses resolve against a stand-in for the page's own, which resolves them alike.
+func chosen(img *html.Node) string {
+	const page = "https://page.example/"
+	sets, keys := pictureSources(attr(img, "class"))
+	address := fromSrcset(cmpOr(attr(img, sets[0]), attr(img, sets[1])), page)
+	for _, key := range keys {
+		if address == "" {
+			address = publicURL(attr(img, key), page)
+		}
+	}
+	return cmpOr(address, attr(img, "src"))
+}
+
+// picture reports whether img is a picture of the post: not a drawing, a logo, an avatar or an icon, nor marked small
+// by its attributes or its classes.
 func picture(img *html.Node) bool {
 	src := address(img)
 	srcset := cmpOr(attr(img, "srcset"), attr(img, "data-srcset"))
-	if attr(img, filmKey) != "" {
-		return true // a film, which a poster may stand for
+	if attr(img, filmKey) != "" || isFigure(src) {
+		return true // a film, which a poster may stand for, or a figure the page draws (figures.go)
 	}
 	if src == "" && srcset == "" || strings.HasPrefix(src, "data:") && srcset == "" {
 		return false
@@ -88,14 +110,59 @@ func picture(img *html.Node) bool {
 			width = w
 		}
 	}
-	return !(width > 0 && width < 300 || height > 0 && height < 200)
+	// A picture with no size of its own shows at the one its Tailwind classes set; one with its width or height given is
+	// held to that, since a site's own stylesheet may give the same class names other sizes.
+	w, h := float64(width), float64(height)
+	if attr(img, "width") == "" && attr(img, "height") == "" {
+		cw, ch := classSize(img)
+		w, h = cmp.Or(cw, w), cmp.Or(ch, h)
+	}
+	return !(w > 0 && w < 300 || h > 0 && h < 200)
 }
 
-// pictures are the pictures under n not in page furniture.
+// classSize is the width and height, in px, img's Tailwind classes set: w-7, h-1.5 and size-7 (N × 4 px), w-px,
+// w-[28px], h-[1.75rem]; 0 for one they do not set, or set as no length (w-full, h-auto, w-1/2). None when a variant
+// sets one (md:w-1/2, sm:h-auto): the picture's size changes with the screen. w-25, w-50, w-75, w-100 and their h- are
+// left out too: Bootstrap's, shares of the box (w-50 is half of it).
+func classSize(img *html.Node) (width, height float64) {
+	for _, c := range strings.Fields(className(img)) {
+		m := sizeClass.FindStringSubmatch(c)
+		if m == nil {
+			continue
+		}
+		if m[1] != "" {
+			return 0, 0
+		}
+		v := sizeValue.FindStringSubmatch(m[3])
+		if v == nil || m[3] == "25" || m[3] == "50" || m[3] == "75" || m[3] == "100" {
+			continue
+		}
+		px := 1.0 // w-px
+		if v[1] != "" {
+			n, _ := strconv.ParseFloat(v[1], 64)
+			px = n * 4
+		} else if v[2] != "" {
+			px, _ = strconv.ParseFloat(v[2], 64)
+			if v[3] == "rem" {
+				px *= 16
+			}
+		}
+		if m[2] != "h" {
+			width = px
+		}
+		if m[2] != "w" {
+			height = px
+		}
+	}
+	return width, height
+}
+
+// pictures are the pictures under n not in page furniture, nor in a control: a button's are its own (a demo's), and a
+// zoom button's picture is out of it by now (zoomButtons).
 func pictures(n *html.Node) []*html.Node {
 	var out []*html.Node
 	for _, img := range queryAll(n, "img") {
-		if picture(img) && closest(img, furnitureOf) == nil {
+		if picture(img) && closest(img, furnitureOf+", button") == nil {
 			out = append(out, img)
 		}
 	}
@@ -126,18 +193,21 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 		return content
 	}
 	has := func(img *html.Node) bool { _, ok := kept[markOf(img)]; return ok }
-	// The first box with more pictures may add a quarter more words, and a line for each picture; a box beyond it must
-	// add next to none, so the next posts' cards around an article stay out.
-	words := web.JSLen(collapse(textContent(box)))
-	most, wider, widerWords := 0, (*html.Node)(nil), 0
-	for p := parentElement(area); p != nil && p.Data != "body" && p.Data != "html" && contains(limit, p); p = parentElement(p) {
-		n := web.JSLen(collapse(textContent(p)))
-		missing := 0
+	// A box's words, and the pictures in it that Readability left out.
+	measure := func(p *html.Node) (n, missing int) {
 		for _, img := range pictures(p) {
 			if !has(img) {
 				missing++
 			}
 		}
+		return web.JSLen(collapse(textContent(p))), missing
+	}
+	// The first box with more pictures may add a quarter more words, and a line for each picture; a box beyond it must
+	// add next to none, so the next posts' cards around an article stay out.
+	words := web.JSLen(collapse(textContent(box)))
+	most, wider, widerWords := 0, (*html.Node)(nil), 0
+	for p := parentElement(area); p != nil && p.Data != "body" && p.Data != "html" && contains(limit, p); p = parentElement(p) {
+		n, missing := measure(p)
 		// It may add a line for each picture it adds too (a credit, a caption): a short post among many pictures, as a
 		// foundry's showcase, comes with its credits.
 		if n > words*5/4+100+40*missing || wider != nil && n > widerWords+40 {
@@ -148,11 +218,20 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 		}
 	}
 	if wider == nil {
-		return content
+		// No box around what Readability kept adds pictures (one would hold its pictures too): its own box may, those
+		// it left out between its blocks; as above, the page's body is not one.
+		n, missing := 0, 0
+		if area.Data != "body" && area.Data != "html" {
+			n, missing = measure(area)
+		}
+		if missing == 0 || n > words*5/4+100+40*missing {
+			return content
+		}
+		wider = area
 	}
 	seen := map[string]bool{}
 	for _, img := range queryAll(box, "img") {
-		seen[address(img)] = true
+		seen[chosen(img)] = true
 	}
 	// Where a picture goes: after the last block before it that it is not inside.
 	var blocks []*html.Node
@@ -169,7 +248,7 @@ func withPictures(content string, marked []*html.Node, limit *html.Node) string 
 	var places []placed
 	leading := 0
 	for _, img := range pictures(wider) {
-		src := address(img)
+		src := chosen(img)
 		if has(img) || seen[src] {
 			continue
 		}

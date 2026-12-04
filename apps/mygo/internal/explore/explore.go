@@ -9,8 +9,10 @@
 //	subs := subscription.New(store, nil, func(home string) *string { return ex.IconFor(home) },
 //		func(feedURL, home string) string { return ex.NameFor(&feedURL, home) })
 //	resources, _ := mygo.App.Path(mygo.PathResources)
-//	ex = explore.Open(filepath.Join(resources, "explore"), dir, store, subs, reader, func() { win.Update(reload) })
+//	cache, _ := explore.CacheDir(dir) // kept apart from the library, in the system's caches folder
+//	ex = explore.Open(filepath.Join(resources, "explore"), cache, store, subs, reader, func() { win.Update(reload) })
 //	store.AdoptNames(ex.NameFor)
+//	ex.Trim(explore.CacheLimit) // as the app opens, before Explore reads or writes a picture
 //	ex.Start() // captures the design room's first screens behind anything Explore asks for
 //
 // Captures need MyGo's event loop: a window closing while one is under way is not the last window closing until it
@@ -106,15 +108,18 @@ func (e catalogEntry) shelfFeeds() []string {
 	return out
 }
 
-// shelved is a gallery's work with the kinds it is shelved under, and the feed that lists it.
+// shelved is a gallery's work with the kinds it is shelved under, the feed that lists it, and the pictures the other
+// lists show of it (others).
 type shelved struct {
 	work
-	kinds []string
-	feed  string
+	kinds  []string
+	feed   string
+	others []string
 }
 
 // works are a gallery's works and its sections', each once, newest first, with the kinds they are shelved under.
-// Work's pictures go by their place here. s.mu is held.
+// Work's pictures go by their place here. A work two of the lists show with different pictures stands on the first,
+// and on the others when the first cannot be had (Work). s.mu is held.
 func (s *Service) works(e catalogEntry) []shelved {
 	var out []shelved
 	at := map[string]int{}
@@ -124,6 +129,8 @@ func (s *Service) works(e catalogEntry) []shelved {
 			i = len(out)
 			at[w.URL] = i
 			out = append(out, shelved{work: w, feed: feed})
+		} else if w.Image != "" && w.Image != out[i].Image && !slices.Contains(out[i].others, w.Image) {
+			out[i].others = append(out[i].others, w.Image)
 		}
 		if kind != "" && !slices.Contains(out[i].kinds, kind) {
 			out[i].kinds = append(out[i].kinds, kind)
@@ -206,6 +213,15 @@ type Entry struct {
 	Works []Post `json:"works"`
 	// What a design gallery is good for, and where its works of each kind come from.
 	Shelves []Shelf `json:"shelves,omitempty"`
+	// For a recommended writer, where each upstream recommending their posts ranks them: a post several recommend is
+	// listed once (Posts), at its best place among them (Post.From and Rank).
+	Ranks []Ranked `json:"-"`
+}
+
+// Ranked is a recommended post's place in one upstream's list.
+type Ranked struct {
+	URL, From string
+	Rank      int
 }
 
 // siteInfo is what stands behind an entry. A design site shows its own first screen, captured from
@@ -252,12 +268,16 @@ type Options struct {
 
 // Service is Explore, with the app's handlers (shell.go). Its methods may be called from any goroutine.
 type Service struct {
-	o                             Options
-	iconsPath, shotsDir, worksDir string
+	o                                        Options
+	iconsPath, shotsDir, worksDir, movedPath string
 
 	mu      sync.Mutex
 	catalog []catalogEntry // nil until read
 	stats   map[string]*stats
+	// Where a catalog feed's reads ended, by the address the catalog gives it, for one that redirected elsewhere: the
+	// library keeps a subscription at the address its read ended at alone, and List matches it to the catalog by either.
+	// Kept in explore-moved.json and published with the snapshot.
+	moved map[string]string
 	// Recommended writers' and featured sites' icons by site, as data URLs; nil when a site offers none the shell can
 	// read. Kept in explore-icons.json.
 	icons    map[string]*string
@@ -273,12 +293,18 @@ type Service struct {
 	pulledAt                      time.Time
 	hostedFiles                   map[string]bool // the pictures and first screens the snapshot holds (held)
 	lookingForIcons, readingPages bool
+	readingWriters                bool
 	// Sites whose icon could not be reached this session; they are asked again next launch.
 	unreached map[string]bool
+	// Catalog writers' posts whose page was read this session for an opening (lookForWriterOpenings); again next launch.
+	pageRead map[string]bool
 	// Each recommended writer's site and latest pictures, and each website a gallery featured, by entry.
 	pickSites, featuredSites map[string]siteInfo
 	bg                       sync.WaitGroup // reads behind the list, for tests to wait for
 	saving                   sync.Mutex     // one write of a file at a time, the latest state last
+	// life ends at Stop: the reads and fetches it started give up then.
+	life context.Context
+	end  context.CancelFunc
 
 	shell
 }
@@ -293,11 +319,13 @@ type capture struct {
 func New(o Options) *Service {
 	dir := filepath.Dir(o.Cache)
 	s := &Service{o: o, iconsPath: filepath.Join(dir, "explore-icons.json"), shotsDir: filepath.Join(dir, "explore-shots"), worksDir: filepath.Join(dir, "explore-works"),
+		movedPath: filepath.Join(dir, movedFile), moved: map[string]string{},
 		icons: map[string]*string{}, images: map[string]*string{}, captures: map[string]capture{}, inflight: map[string]chan struct{}{},
-		shown: map[string]library.FeedEntry{}, unreached: map[string]bool{}, pickSites: map[string]siteInfo{}, featuredSites: map[string]siteInfo{}}
+		shown: map[string]library.FeedEntry{}, unreached: map[string]bool{}, pageRead: map[string]bool{}, pickSites: map[string]siteInfo{}, featuredSites: map[string]siteInfo{}}
+	s.life, s.end = context.WithCancel(context.Background())
 	s.shell.init()
 	if o.Shots != nil {
-		o.Shots.hosted = s.hostedShot
+		o.Shots.hosted, o.Shots.life = s.hostedShot, s.life
 	}
 	if data, err := os.ReadFile(s.iconsPath); err == nil {
 		var icons map[string]*string
@@ -305,20 +333,27 @@ func New(o Options) *Service {
 			s.icons = icons
 		}
 	}
-	// A seed shipped with the catalog makes the first visit instant; it is refreshed in the background like any stale cache.
+	if data, err := os.ReadFile(s.movedPath); err == nil {
+		var moved map[string]string
+		if json.Unmarshal(data, &moved) == nil && moved != nil {
+			s.moved = moved
+		}
+	}
+	// A seed shipped with the catalog makes the first visit instant; it is refreshed in the background like any stale
+	// cache. What the cache keeps of a feed stands over the seed's when it is the later read (fresher): a feed the
+	// catalog added since the cache was written still shows the seed's.
 	s.stats = map[string]*stats{}
-	for _, file := range []string{o.Cache, filepath.Join(o.Resources, "seed.json")} {
+	for _, file := range []string{filepath.Join(o.Resources, "seed.json"), o.Cache} {
 		data, err := os.ReadFile(file)
 		var m map[string]*stats
-		if err != nil || json.Unmarshal(data, &m) != nil || m == nil {
+		if err != nil || json.Unmarshal(data, &m) != nil {
 			continue
 		}
 		for url, st := range m {
-			if st != nil {
+			if fresher(s.stats[url], st) {
 				s.stats[url] = st
 			}
 		}
-		break
 	}
 	return s
 }
@@ -388,6 +423,7 @@ func (s *Service) captured(site string, width int) *string {
 		if err != nil {
 			return nil
 		}
+		shown(file)
 		c = capture{info.ModTime(), dataURL("image/jpeg", data)}
 		s.captures[file] = c
 	}
@@ -411,6 +447,27 @@ func (s *Service) designSites() []siteInfo {
 	for _, e := range catalog {
 		if e.Kind == "site" {
 			out = append(out, siteInfo{HomeURL: e.HomeURL, Host: host(e.HomeURL)})
+		}
+	}
+	return out
+}
+
+// designHosts are the design room's sites' hosts (designSites) from the cached stats alone: no first screen read, no
+// icon looked for, as designSites's list of entries does.
+func (s *Service) designHosts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	catalog, err := s.load()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, site := range s.featuredList(catalog) {
+		out = append(out, site.host)
+	}
+	for _, e := range catalog {
+		if e.Kind == "site" {
+			out = append(out, host(e.HomeURL))
 		}
 	}
 	return out
@@ -484,8 +541,32 @@ func sameFeed(a, b string) bool {
 	return err == nil && x == y
 }
 
+// movedFile keeps moved, beside the cache and in the snapshot.
+const movedFile = "explore-moved.json"
+
+// Subscribed tells Explore where a feed subscribed to at asked, an entry's FeedURL, is kept: the address the
+// subscription's read of it ended at. List then stands the entry for that subscription, after a restart too.
+func (s *Service) Subscribed(asked, at string) { s.ended(asked, at) }
+
+// ended keeps where a read of a catalog feed asked for at asked ended, at, when that is another address (moved); an
+// address it once moved to stays matched, as a subscription may still be kept there.
+func (s *Service) ended(asked, at string) {
+	catalog, _ := s.catalogEntries()
+	s.mu.Lock()
+	changed := at != "" && s.moved[asked] != at && !sameFeed(asked, at) && feedEntry(catalog, asked) != nil
+	if changed {
+		s.moved[asked] = at
+	}
+	s.mu.Unlock()
+	if changed {
+		s.save(s.movedPath, func() any { return s.moved })
+	}
+}
+
+// changed tells Options.Changed, as the reads behind the page and the captures land (tell); after Stop it tells
+// nobody, as what was under way was given up.
 func (s *Service) changed() {
-	if s.o.Changed != nil {
+	if s.o.Changed != nil && s.life.Err() == nil {
 		s.o.Changed()
 	}
 }
@@ -562,8 +643,9 @@ func (s *Service) readAll(b batch, ahead bool) {
 }
 
 func (s *Service) read(url string, ahead bool) {
-	feed, err := s.o.FetchFeed(context.Background(), url)
+	feed, err := s.o.FetchFeed(s.life, url)
 	if err == nil {
+		s.ended(url, feed.FeedURL)
 		if ahead {
 			s.fetchAhead(url, feed)
 		}
@@ -574,7 +656,8 @@ func (s *Service) read(url string, ahead bool) {
 		}
 	}
 	s.mu.Lock()
-	if err != nil {
+	// A read Stop gave up says nothing of the feed: its stats stay as they were.
+	if err != nil && s.life.Err() == nil {
 		next := stats{Posts: []Post{}, Works: []work{}}
 		if prev := s.stats[url]; prev != nil {
 			next = *prev
@@ -608,7 +691,8 @@ func (s *Service) remember(url string, feed library.ParsedFeed) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A post already looked up on its page keeps what was found, so reading the upstream again does not hide it
-		// until it is looked up anew.
+		// until it is looked up anew. One whose page gave no article is looked up again with this read of the upstream
+		// (at most every fresh): the page may only have failed for a moment.
 		before := map[string]*pickRecord{}
 		if prev := s.stats[url]; prev != nil && prev.V == version {
 			for _, p := range prev.Picks {
@@ -621,7 +705,6 @@ func (s *Service) remember(url string, feed library.ParsedFeed) {
 				p.Excerpt = was.Excerpt
 			}
 			p.Thin = thin[i] && (was == nil || was.Thin)
-			p.Unreadable = thin[i] && was != nil && was.Unreadable
 		}
 		s.stats[url] = &stats{At: float64(nowMS()), Posts: []Post{}, V: version, Picks: made}
 		for _, p := range picks {
@@ -641,12 +724,29 @@ func (s *Service) remember(url string, feed library.ParsedFeed) {
 	st.At, st.V = float64(nowMS()), version
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// An opening read off a post's page stays while the feed still gives none.
+	if prev := s.stats[url]; prev != nil {
+		for i, p := range st.Posts {
+			if j := slices.IndexFunc(prev.Posts, func(q Post) bool { return q.URL == p.URL && q.Opened }); j >= 0 && p.Excerpt == "" {
+				st.Posts[i].Excerpt, st.Posts[i].Opened = prev.Posts[j].Excerpt, true
+			}
+		}
+	}
 	s.stats[url] = &st
 	for _, p := range st.Posts {
 		s.keepShown(feed, p.URL)
 	}
 	for _, w := range st.Works {
 		s.keepShown(feed, w.URL)
+	}
+}
+
+// unknownEntry keeps the entry behind a post a preview read its feed again for, unless one is known: the preview takes
+// the post's body from it and leaves the stats to the refreshes, as a slow preview's read may be older than theirs.
+// s.mu is held.
+func (s *Service) unknownEntry(url string, entry library.FeedEntry) {
+	if _, ok := s.shown[url]; !ok {
+		s.shown[url] = entry
 	}
 }
 
@@ -755,7 +855,7 @@ func (s *Service) ahead(url string, read *stats) {
 	if len(jobs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), aheadWait)
+	ctx, cancel := context.WithTimeout(s.life, aheadWait)
 	defer cancel()
 	next := make(chan func(context.Context), len(jobs))
 	for _, j := range jobs {
@@ -798,7 +898,12 @@ func (s *Service) ReadTarget(ctx context.Context, entryID, postURL string) (read
 		}
 		if !isShown {
 			if f, err := s.o.FetchFeed(ctx, from.FeedURL); err == nil {
-				s.remember(from.FeedURL, f)
+				picks := from.Picks(f)
+				s.mu.Lock()
+				for _, p := range picks {
+					s.unknownEntry(p.URL, p.Entry)
+				}
+				s.mu.Unlock()
 			}
 		}
 		s.mu.Lock()
@@ -835,7 +940,11 @@ func (s *Service) ReadTarget(ctx context.Context, entryID, postURL string) (read
 	}
 	if !isShown {
 		if f, err := s.o.FetchFeed(ctx, feedURL); err == nil {
-			s.remember(feedURL, f)
+			s.mu.Lock()
+			for _, a := range f.Articles {
+				s.unknownEntry(a.URL, a)
+			}
+			s.mu.Unlock()
 		}
 	}
 	s.mu.Lock()
@@ -900,27 +1009,73 @@ func (s *Service) links() []string {
 	return out
 }
 
-// workImage is where the picture of one of a gallery's works lives; the shell fetches and keeps it.
-func (s *Service) workImage(entryID string, index int) (string, error) {
+// workImages are where the pictures of one of a gallery's works live, the one it stands on first, as its lists now
+// show them (works); the shell fetches and keeps each.
+func (s *Service) workImages(entryID string, index int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	catalog, err := s.load()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if e := find(catalog, entryID); e != nil && e.gallery() {
-		if ws := s.works(*e); index >= 0 && index < len(ws) {
-			return ws[index].Image, nil
+		if ws := s.works(*e); index >= 0 && index < len(ws) && ws[index].Image != "" {
+			return append([]string{ws[index].Image}, ws[index].others...), nil
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
-// site is what stands behind an entry; nil for none.
-func (s *Service) site(entryID string) (*siteInfo, error) {
+// alternates are the other pictures of the gallery's work that stands on src first, as its lists now show them
+// (works): those of the first such work that has any.
+func (s *Service) alternates(src string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	catalog, err := s.load()
+	if err != nil {
+		return nil
+	}
+	for _, e := range catalog {
+		if !e.gallery() {
+			continue
+		}
+		for _, w := range s.works(e) {
+			if w.Image == src && len(w.others) > 0 {
+				return w.others
+			}
+		}
+	}
+	return nil
+}
+
+// workAlternates are the pictures of gallery entryID's work at url other than src, as its lists now show them (works):
+// the one it stands on first, when that is no longer src, then the others; never another work's.
+func (s *Service) workAlternates(entryID, url, src string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	catalog, err := s.load()
+	if err != nil {
+		return nil
+	}
+	if e := find(catalog, entryID); e != nil && e.gallery() {
+		for _, w := range s.works(*e) {
+			if w.URL == url {
+				return slices.DeleteFunc(append([]string{w.Image}, w.others...), func(p string) bool { return p == "" || p == src })
+			}
+		}
+	}
+	return nil
+}
+
+// site is what stands behind an entry; nil for none. A writer stands on the pictures of their post at post, as the page
+// lists them ("" their latest): a feed read since may list a newer post first, whose pictures are not that one's.
+func (s *Service) site(entryID, post string) (*siteInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.pickSites[entryID]; ok {
+		if post != "" {
+			p.Pictures = s.pickPictures(post)
+		}
 		return &p, nil
 	}
 	if f, ok := s.featuredSites[entryID]; ok {
@@ -935,10 +1090,30 @@ func (s *Service) site(entryID string) (*siteInfo, error) {
 		return nil, nil
 	}
 	out := &siteInfo{HomeURL: e.HomeURL, Host: host(e.HomeURL), Writer: e.Kind == "blog", Pictures: []string{}}
-	if st := s.stats[e.feed()]; e.feed() != "" && st != nil && len(st.Posts) > 0 && st.Posts[0].URL != "" && len(st.Pictures[st.Posts[0].URL]) > 0 {
-		out.Pictures = st.Pictures[st.Posts[0].URL]
+	if st := s.stats[e.feed()]; e.feed() != "" && st != nil && len(st.Posts) > 0 {
+		if post == "" {
+			post = st.Posts[0].URL
+		}
+		if pics := st.Pictures[post]; post != "" && len(pics) > 0 {
+			out.Pictures = pics
+		}
 	}
 	return out, nil
+}
+
+// pickPictures is the pictures of a post an upstream recommends, by its address; none for one no upstream lists now.
+// s.mu is held.
+func (s *Service) pickPictures(post string) []string {
+	for _, up := range s.o.Upstreams {
+		if st := s.stats[up.FeedURL]; st != nil {
+			for _, p := range st.Picks {
+				if p.URL == post && len(p.Pictures) > 0 {
+					return p.Pictures
+				}
+			}
+		}
+	}
+	return []string{}
 }
 
 // settled waits for a background read of the feeds behind an entry (its own, or the upstreams' for a recommended
@@ -979,8 +1154,9 @@ func (s *Service) settled(entryID string) {
 }
 
 // lookForOpenings reads, four at a time, the pages of recommended posts whose feed gives less than an article, for the
-// article; a page that cannot be read marks its post unreadable and it is never shown. A post is shown only once it is
-// known to read, so nothing reaches the page that opens to a teaser. s.mu is held.
+// article; a page that cannot be read marks its post unreadable, not shown until the upstream's next read looks it up
+// again (remember). A post is shown only once it is known to read, so nothing reaches the page that opens to a teaser.
+// s.mu is held.
 func (s *Service) lookForOpenings() {
 	if s.readingPages || s.o.ReadPage == nil {
 		return
@@ -1010,7 +1186,7 @@ func (s *Service) lookForOpenings() {
 			wg.Go(func() {
 				for p := range next {
 					// A record's address, home and title never change; its excerpt and marks do, under s.mu.
-					html := s.o.ReadPage(context.Background(), p.URL, p.HomeURL)
+					html := s.o.ReadPage(s.life, p.URL, p.HomeURL)
 					opening := ""
 					if html != "" {
 						opening = excerpt(library.FeedEntry{Title: p.Title, URL: p.URL, FeedBody: &library.FeedBody{HTML: html}})
@@ -1021,7 +1197,7 @@ func (s *Service) lookForOpenings() {
 							p.Excerpt = opening
 						}
 						p.Thin = false
-					} else {
+					} else if s.life.Err() == nil { // a read Stop gave up says nothing of the page
 						p.Unreadable = true
 					}
 					s.mu.Unlock()
@@ -1032,6 +1208,50 @@ func (s *Service) lookForOpenings() {
 		s.save(s.o.Cache, func() any { return s.stats })
 		s.mu.Lock()
 		s.readingPages = false
+		s.mu.Unlock()
+		s.changed()
+	})
+}
+
+// lookForWriterOpenings reads, one at a time and once a session, the page of each catalog writer's latest post whose
+// feed gives no opening, for the opening its card shows (Post.Opened). It waits for the feeds being read to land, so
+// the post is the latest. s.mu is held.
+func (s *Service) lookForWriterOpenings(catalog []catalogEntry) {
+	if s.readingWriters || s.o.ReadPage == nil || len(s.inflight) > 0 {
+		return
+	}
+	type page struct{ feed, url, home, title string }
+	var waiting []page
+	for _, e := range catalog {
+		st := s.stats[e.feed()]
+		if e.Kind != "blog" || st == nil || len(st.Posts) == 0 || st.Posts[0].Excerpt != "" || s.pageRead[st.Posts[0].URL] {
+			continue
+		}
+		s.pageRead[st.Posts[0].URL] = true
+		waiting = append(waiting, page{e.feed(), st.Posts[0].URL, e.HomeURL, st.Posts[0].Title})
+	}
+	if len(waiting) == 0 {
+		return
+	}
+	s.readingWriters = true
+	s.bg.Go(func() {
+		for _, p := range waiting {
+			opening := ""
+			if html := s.o.ReadPage(s.life, p.url, p.home); html != "" {
+				opening = excerpt(library.FeedEntry{Title: p.title, URL: p.url, FeedBody: &library.FeedBody{HTML: html}})
+			}
+			s.mu.Lock()
+			// The feed may have been read again meanwhile; the post is found by its address.
+			if st := s.stats[p.feed]; st != nil && opening != "" {
+				if i := slices.IndexFunc(st.Posts, func(q Post) bool { return q.URL == p.url }); i >= 0 && st.Posts[i].Excerpt == "" {
+					st.Posts[i].Excerpt, st.Posts[i].Opened = opening, true
+				}
+			}
+			s.mu.Unlock()
+		}
+		s.save(s.o.Cache, func() any { return s.stats })
+		s.mu.Lock()
+		s.readingWriters = false
 		s.mu.Unlock()
 		s.changed()
 	})
@@ -1056,7 +1276,7 @@ func (s *Service) lookForIcons(homes [][2]string) {
 				// ponytail: a site that answered with no readable icon is remembered as nil and never asked again;
 				// clear explore-icons.json to retry.
 				for h := range next {
-					icon, err := s.o.FindIcon(context.Background(), h[1])
+					icon, err := s.o.FindIcon(s.life, h[1])
 					s.mu.Lock()
 					if err != nil {
 						s.unreached[h[0]] = true
@@ -1112,7 +1332,7 @@ func writeFile(file string, data []byte) error {
 
 // shot is a large capture of a design site's home page, for Explore's stage; the list itself only carries the small one.
 func (s *Service) shot(entryID string) string {
-	site, err := s.site(entryID)
+	site, err := s.site(entryID, "")
 	if err != nil || site == nil || site.Writer {
 		return ""
 	}
@@ -1173,10 +1393,35 @@ func (s *Service) List(ctx context.Context) ([]Entry, error) {
 		b := s.claim(behind)
 		claimed = &b
 	}
+	// The subscriptions that are a catalog feed, an entry's own or one of its sections', at the catalog's address or
+	// the one its reads ended at (moved): none stands for another entry by their shared site (entry).
+	canon := func(u string) string {
+		c, err := feed.CanonicalFeedURL(u)
+		if err != nil {
+			return ""
+		}
+		return c
+	}
+	feeds := map[string]bool{}
+	for _, e := range catalog {
+		for _, f := range append([]string{e.feed()}, e.shelfFeeds()...) {
+			for _, at := range []string{f, s.moved[f]} {
+				if c := canon(at); c != "" {
+					feeds[c] = true
+				}
+			}
+		}
+	}
+	listed := map[string]bool{} // by source ID
+	for _, src := range sources {
+		if src.FeedURL != nil && *src.FeedURL != "" && feeds[canon(*src.FeedURL)] {
+			listed[src.ID] = true
+		}
+	}
 	out := make([]Entry, 0, len(catalog))
 	for _, e := range catalog {
 		if e.Kind != "site" || e.gallery() || !s.failedShot(host(e.HomeURL)) {
-			out = append(out, s.entry(e, sources))
+			out = append(out, s.entry(e, catalog, sources, listed))
 		}
 	}
 	out = append(out, s.picked(catalog, sources)...)
@@ -1249,8 +1494,10 @@ func (s *Service) failedShot(site string) bool {
 	return s.o.Shots != nil && s.o.Shots.Failed(site)
 }
 
-// entry is a catalog site as List shows it. s.mu is held.
-func (s *Service) entry(e catalogEntry, sources []library.Source) Entry {
+// entry is a catalog site as List shows it, subscribed by its feed, at the catalog's address or the one its reads ended
+// at (moved); one without a feed by its site, through a subscription that is no catalog feed (listed, by source ID:
+// another entry's, or a section's) and is its own on a site several entries share (ownSite). s.mu is held.
+func (s *Service) entry(e catalogEntry, catalog []catalogEntry, sources []library.Source, listed map[string]bool) Entry {
 	out := Entry{ID: e.ID, Name: e.Name, Kind: e.Kind, Section: e.Section, Intro: e.Intro, HomeURL: e.HomeURL, Host: e.Host, FeedURL: e.FeedURL,
 		Icon: s.icon(e.ID), Posts: []Post{}, Works: []Post{}}
 	if e.Kind == "site" {
@@ -1274,13 +1521,16 @@ func (s *Service) entry(e catalogEntry, sources []library.Source) Entry {
 	}
 	var match *library.Source
 	for i, src := range sources {
-		if e.feed() != "" && src.FeedURL != nil && *src.FeedURL != "" && sameFeed(*src.FeedURL, e.feed()) {
+		if f := e.feed(); f != "" && src.FeedURL != nil && *src.FeedURL != "" &&
+			(sameFeed(*src.FeedURL, f) || s.moved[f] != "" && sameFeed(*src.FeedURL, s.moved[f])) {
 			match = &sources[i]
 			break
 		}
 	}
+	// By its site: an entry without a feed; one with a feed only as its site's one entry, where a subscription by
+	// another of the site's feeds (Atom for the RSS listed) is its own; where entries share a host, feeds tell them apart.
 	for i, src := range sources {
-		if match == nil && host(src.HomeURL) == host(e.HomeURL) {
+		if match == nil && (e.feed() == "" || alone(catalog, e)) && !listed[src.ID] && ownSite(catalog, e, src.HomeURL) {
 			match = &sources[i]
 		}
 	}
@@ -1289,6 +1539,52 @@ func (s *Service) entry(e catalogEntry, sources []library.Source) Entry {
 		out.SubscribedSourceID = &id
 	}
 	return out
+}
+
+// ownSite tells whether a subscription whose site is at home is entry e's by its site: on e's host, and, where several
+// catalog entries share that host, under e's address more nearly than under any other's (writers told apart by path).
+func ownSite(catalog []catalogEntry, e catalogEntry, home string) bool {
+	h, p := host(home), sitePath(home)
+	if h == "" || h != host(e.HomeURL) {
+		return false
+	}
+	owner, longest, there := "", -1, 0
+	for _, c := range catalog {
+		if host(c.HomeURL) != h {
+			continue
+		}
+		there++
+		if q := sitePath(c.HomeURL); (p == q || strings.HasPrefix(p, q+"/")) && len(q) > longest {
+			owner, longest = c.ID, len(q)
+		}
+	}
+	return there == 1 || owner == e.ID
+}
+
+// alone tells whether e is its site's one feed: the only catalog entry on its host, without sections that have feeds
+// of their own.
+func alone(catalog []catalogEntry, e catalogEntry) bool {
+	for _, k := range e.Kinds {
+		if k.Feed != "" {
+			return false
+		}
+	}
+	h, n := host(e.HomeURL), 0
+	for _, c := range catalog {
+		if host(c.HomeURL) == h {
+			n++
+		}
+	}
+	return n == 1
+}
+
+// sitePath is an address's path without its trailing slash, "" for a site's root.
+func sitePath(value string) string {
+	u, err := web.ParseURL(value, nil)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(u.Pathname(), "/")
 }
 
 // published is a time a post sorts by: Date.parse(value) || 0.
@@ -1314,6 +1610,7 @@ func (s *Service) picked(catalog []catalogEntry, sources []library.Source) []Ent
 	}
 	s.lookForIcons(unknown)
 	s.lookForOpenings()
+	s.lookForWriterOpenings(catalog)
 	return writers
 }
 
@@ -1324,7 +1621,9 @@ func (s *Service) writers(catalog []catalogEntry, sources []library.Source) ([]E
 	for _, e := range catalog {
 		known[host(e.HomeURL)] = true
 	}
-	seen, at, unknownAt := map[string]bool{}, map[string]int{}, map[string]int{}
+	at, unknownAt := map[string]int{}, map[string]int{}
+	type place struct{ writer, post int }
+	listed := map[string]place{} // where a post stands, by its address
 	var writers []Entry
 	var unknown [][2]string
 	pictures := map[string][]string{}
@@ -1333,16 +1632,31 @@ func (s *Service) writers(catalog []catalogEntry, sources []library.Source) ([]E
 		if st == nil {
 			continue
 		}
-		for _, p := range st.Picks {
+		for rank, p := range st.Picks {
 			site := host(p.HomeURL)
 			post, _, _ := strings.Cut(p.URL, "?")
 			post, _, _ = strings.Cut(post, "#")
 			post = strings.TrimRight(post, "/")
-			// A post with no opening yet waits for its page to be read; one whose page cannot be read is left out.
-			if site == "" || known[site] || seen[post] || p.Excerpt == "" || p.Thin {
+			if site == "" || known[site] {
 				continue
 			}
-			seen[post] = true
+			// A post listed already, by an earlier upstream, stays listed once as it came first; this upstream's place for
+			// it is kept too (Ranks; its first, where it lists the post twice), and the post stands at its best place.
+			if was, ok := listed[post]; ok {
+				w := &writers[was.writer]
+				q := &w.Posts[was.post]
+				if !slices.ContainsFunc(w.Ranks, func(r Ranked) bool { return r.URL == q.URL && r.From == up.Name }) {
+					w.Ranks = append(w.Ranks, Ranked{URL: q.URL, From: up.Name, Rank: rank})
+					if rank < q.Rank {
+						q.From, q.Rank = up.Name, rank
+					}
+				}
+				continue
+			}
+			// A post with no opening yet waits for its page to be read; one whose page cannot be read is left out.
+			if p.Excerpt == "" || p.Thin {
+				continue
+			}
 			onPlatform, key := platforms[site], site
 			if onPlatform {
 				key = site + ":" + p.Author
@@ -1364,7 +1678,9 @@ func (s *Service) writers(catalog []catalogEntry, sources []library.Source) ([]E
 				i, at[key] = len(writers), len(writers)
 				writers = append(writers, w)
 			}
-			writers[i].Posts = append(writers[i].Posts, Post{Title: p.Title, URL: p.URL, PublishedAt: p.PublishedAt, Excerpt: p.Excerpt})
+			listed[post] = place{i, len(writers[i].Posts)}
+			writers[i].Posts = append(writers[i].Posts, Post{Title: p.Title, URL: p.URL, PublishedAt: p.PublishedAt, Excerpt: p.Excerpt, From: up.Name, Rank: rank})
+			writers[i].Ranks = append(writers[i].Ranks, Ranked{URL: p.URL, From: up.Name, Rank: rank})
 			if len(p.Pictures) > 0 {
 				pictures[p.URL] = p.Pictures
 			}
@@ -1397,27 +1713,33 @@ func (s *Service) featured(catalog []catalogEntry) []Entry {
 	return found
 }
 
-// features is featured's entries and the sites whose icons have not been looked for. s.mu is held.
-func (s *Service) features(catalog []catalogEntry) ([]Entry, [][2]string) {
+// featuredItem is a site a gallery featured (from), by its host.
+type featuredItem struct {
+	featuredRecord
+	from, host string
+}
+
+// featuredList is the sites galleries featured, newest first, each once, none the catalog has: what features lists,
+// from the cached stats alone. s.mu is held.
+func (s *Service) featuredList(catalog []catalogEntry) []featuredItem {
 	known := map[string]bool{}
 	for _, e := range catalog {
 		known[host(e.HomeURL)] = true
 	}
-	type item struct {
-		featuredRecord
-		from string
-	}
-	var all []item
+	var all []featuredItem
 	for _, g := range catalog {
 		if st := s.stats[g.feed()]; g.gallery() && g.feed() != "" && st != nil {
 			for _, site := range st.Sites {
-				all = append(all, item{site, g.Name})
+				// Records kept before featuredSite left out the gallery's subdomains and the articles it cites.
+				if u, err := web.ParseURL(site.URL, nil); err != nil || within(host(site.URL), host(g.HomeURL)) || datedPath.MatchString(u.Pathname()) {
+					continue
+				}
+				all = append(all, featuredItem{featuredRecord: site, from: g.Name})
 			}
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return published(all[i].PublishedAt) > published(all[j].PublishedAt) })
-	var found []Entry
-	var unknown [][2]string
+	var out []featuredItem
 	seen := map[string]bool{}
 	for _, site := range all {
 		name := host(site.URL)
@@ -1425,6 +1747,18 @@ func (s *Service) features(catalog []catalogEntry) ([]Entry, [][2]string) {
 			continue
 		}
 		seen[name] = true
+		site.host = name
+		out = append(out, site)
+	}
+	return out
+}
+
+// features is featured's entries and the sites whose icons have not been looked for. s.mu is held.
+func (s *Service) features(catalog []catalogEntry) ([]Entry, [][2]string) {
+	var found []Entry
+	var unknown [][2]string
+	for _, site := range s.featuredList(catalog) {
+		name := site.host
 		// A gallery that titles its items with a sentence about the project (Mindsparkle) names the site by its address instead.
 		title, from := site.Title, site.from
 		if web.JSLen(title) > 32 {

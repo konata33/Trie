@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"time"
 
@@ -16,20 +17,23 @@ import (
 
 // A post from Explore, opened, is kept in the library (Keep) under its
 // author's source, added unsubscribed when the library has none: it reads,
-// keeps, clips and remembers its place as any article does. Until the
+// keeps and remembers its place as any article does. Until the
 // library has it, which takes a moment, its trial stands for it. Its body is
 // read through Explore (readExplorePost), which knows its feed's copy, and
 // is kept with it.
 
 // trial is an Explore post as the reader shows it until the library has it:
 // the entry it came from, the article it stands for, under the library's ID
-// it is kept by, and the entry as a source; kept closes once the library has it.
+// it is kept by, and the entry as a source; kept closes once the library has it,
+// saved then the ID the library keeps it by ("" when it keeps nothing), which
+// may spell its address otherwise.
 type trial struct {
 	entry explore.Entry
 	post  explore.Post
 	art   library.Article
 	src   library.Source
 	kept  chan struct{}
+	saved string
 }
 
 // postID is the library's ID of the post at url: the article it has at that
@@ -43,14 +47,40 @@ func (a *App) postID(url string) string {
 	return url
 }
 
-// libArticle is article id as the library has it; nil until it does.
+// libArticle is article id as the library has it, also under the ID it keeps it by now: a post merged into its new
+// address, one kept by its address as the library spells it; nil until it has it.
 func (a *App) libArticle(id string) *library.Article {
-	for i := range a.lib.Articles {
-		if a.lib.Articles[i].ID == id {
-			return &a.lib.Articles[i]
+	find := func(id string) *library.Article {
+		for i := range a.lib.Articles {
+			if a.lib.Articles[i].ID == id {
+				return &a.lib.Articles[i]
+			}
 		}
+		return nil
+	}
+	if art := find(id); art != nil {
+		return art
+	}
+	if now := a.postID(id); now != id {
+		return find(now)
 	}
 	return nil
+}
+
+// keptAs is the ID lib keeps the post at url by, "" when it has none there.
+func keptAs(lib library.LibraryState, url string) string {
+	key, err := web.URLKey(url)
+	if err != nil {
+		return ""
+	}
+	for _, art := range lib.Articles {
+		for _, u := range append([]string{art.ID, art.URL}, art.Aliases...) {
+			if k, err := web.URLKey(u); err == nil && k == key {
+				return art.ID
+			}
+		}
+	}
+	return ""
 }
 
 // newTrial is post of e as the reader shows it, under e's own source.
@@ -78,7 +108,13 @@ func (a *App) keep(e *explore.Entry, post explore.Post) {
 	t := a.newTrial(e, post)
 	a.trials[id] = t
 	feed, src := "", subscription.PersonID(e.ID)
-	if e.FeedURL != nil && *e.FeedURL != "" {
+	if known := e.SubscribedSourceID; known != nil && a.source(*known) != nil {
+		// A writer the library has, whatever address the entry subscribes by (a pick's is its home page).
+		src = *known
+		if f := a.source(src).FeedURL; f != nil {
+			feed = *f
+		}
+	} else if e.FeedURL != nil && *e.FeedURL != "" {
 		feed = *e.FeedURL
 		var err error
 		if src, _, err = subscription.SourceID(a.lib.Sources, feed, e.HomeURL); err != nil {
@@ -96,6 +132,9 @@ func (a *App) keep(e *explore.Entry, post explore.Post) {
 		Name: e.Name, FeedURL: feed, Article: art}
 	a.do(func() func() {
 		lib, err := store.Mutate(action)
+		if err == nil {
+			t.saved = keptAs(lib, post.URL)
+		}
 		close(t.kept)
 		if err != nil {
 			return nil // the trial goes on standing for it: it reads, and keeps nothing
@@ -106,7 +145,7 @@ func (a *App) keep(e *explore.Entry, post explore.Post) {
 
 // openPost opens one of an entry's posts in the reader, kept in the library
 // as it opens: its title travels to the headline while the ground spreads
-// from its button (底色先动); a work, opened from its picture, just
+// from its button; a work, opened from its picture, just
 // crosses. From the keys it is simply there.
 func (a *App) openPost(c *ui.Context, e *explore.Entry, post explore.Post, from *trialFrom) {
 	a.keep(e, post)
@@ -127,7 +166,8 @@ func (a *App) openPost(c *ui.Context, e *explore.Entry, post explore.Post, from 
 	still := a.still(c)
 	if !still && from.title.W > 0 {
 		// From where its title shows: built before its click came, it was not there yet to give its box (end).
-		a.fly("title:"+id, titleOf(post.Title), at, m.to, from.style, a.headline, 32/from.size, motion.Deep).w.From = from.title
+		f := a.fly("title:"+id, at, m.to, motion.Deep)
+		f.near, f.sizes[0] = from.title, from.size
 	}
 	if from.button.W > 0 {
 		a.lay, a.layRow = &motion.Lay{Ground: motion.Spread, From: from.button, To: a.paper(), Run: a.run, Still: still}, ""
@@ -136,10 +176,15 @@ func (a *App) openPost(c *ui.Context, e *explore.Entry, post explore.Post, from 
 
 // trialRead reads a post's body through Explore (readExplorePost): source
 // "page" or "feed" afresh from that source, a refresh afresh as the reader
-// decides ("auto"), else reusing a recent preview. A body read whole is kept
-// with the article once the library has it.
+// decides ("auto"), else reusing a recent preview. Once the library keeps the
+// post (under the ID it keeps it by now: moved, or spelt otherwise), a body it
+// keeps already is its own to give, as for any article: a refresh may have read
+// a newer one meanwhile. Explore's body stands for it until then, kept only
+// where the library still has none; one Explore no longer lists is read from
+// the library.
 func (a *App) trialRead(t *trial, refresh bool, source string) func() (library.ArticleContent, error) {
-	svc, store := a.opt.Explore, a.opt.Store
+	svc, store, lib := a.opt.Explore, a.opt.Store, a.opt.Reading
+	asked := source
 	if source == "" && refresh {
 		source = "auto"
 	}
@@ -148,17 +193,30 @@ func (a *App) trialRead(t *trial, refresh bool, source string) func() (library.A
 		if svc == nil {
 			return library.ArticleContent{}, errors.New(locales.ExploreUnavailable())
 		}
+		saved := ""
+		select {
+		case <-t.kept:
+			saved = t.saved
+		case <-time.After(10 * time.Second):
+		}
+		if saved != "" && store != nil {
+			if now, err := store.Current(saved); err == nil {
+				saved = now
+			}
+			if kept, err := store.Content(saved); err == nil && kept != nil && lib != nil {
+				return lib.Read(bg, saved, refresh, asked)
+			}
+		}
 		content, err := svc.Read(bg, entryID, url, source)
 		if err != nil {
+			if saved != "" && lib != nil {
+				return lib.Read(bg, saved, refresh, asked)
+			}
 			return content, err
 		}
-		content.ArticleID = id
-		if content.Status == "ready" && store != nil {
-			select {
-			case <-t.kept:
-				store.SaveContent(content) // ponytail: a body not kept is read again through the library next time
-			case <-time.After(10 * time.Second):
-			}
+		content.ArticleID = cmp.Or(saved, id)
+		if content.Status == "ready" && store != nil && saved != "" {
+			store.SaveFirstContent(content) // ponytail: a body not kept is read again through the library next time
 		}
 		return content, nil
 	}

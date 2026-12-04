@@ -221,6 +221,34 @@ func TestWorkPagePictures(t *testing.T) {
 	equal(t, string(must[*ArticleContent](t)(s.Content(previewBase)).Work), work, "cached work")
 }
 
+// Works tells a read's shape as Content keeps the read: a work only where its work passes the check, told anew once
+// the read changes; an article never read is left out.
+func TestWorks(t *testing.T) {
+	s := mustOpen(t, libraryPath(t), previewSnapshot())
+	works := func() map[string]bool {
+		return must[map[string]bool](t)(s.Works([]string{previewBase, "https://nowhere.example/"}))
+	}
+	equal(t, works(), map[string]bool{}, "never read")
+	c := pageContent("<p>A landing page for a design studio, picked by the gallery.</p>")
+	for _, tc := range []struct {
+		work  string
+		as    bool
+		valid bool
+	}{
+		{`{"name":"Hello","designer":null,"site":null,"host":null,"builtWith":null,"facts":[],"poster":null,"video":null,"sections":[]}`, true, true},
+		{`{}`, false, false},
+		{``, false, false},
+		{`{"name":"Hello","designer":null,"site":null,"host":null,"builtWith":null,"facts":[],"poster":null,"video":null,"sections":[]}`, true, true},
+	} {
+		c.Work = json.RawMessage(tc.work)
+		if err := s.SaveContent(c); err != nil {
+			t.Fatal(err)
+		}
+		equal(t, works(), map[string]bool{previewBase: tc.as}, "work "+tc.work)
+		equal(t, len(must[*ArticleContent](t)(s.Content(previewBase)).Work) > 0, tc.valid, "content's work "+tc.work)
+	}
+}
+
 func TestPlainText(t *testing.T) {
 	equal(t, plainText("<p>a</p><p>b&lt;c</p><!-- x --><div class=\"reader-code-header\">copy</div>"), "a b<c", "plain text")
 }

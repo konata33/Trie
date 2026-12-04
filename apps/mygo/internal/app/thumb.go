@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	xdraw "golang.org/x/image/draw"
@@ -18,14 +20,25 @@ import (
 	"trie/internal/fetch"
 )
 
-// thumb is a picture decoded once: a work's (workImage).
+// thumb is a work's picture as its page shows it (workThumb): its size, read from its header before it is decoded; once
+// decoded, a small copy for the strip and its edges' colours, which stay, and the picture whole while it shows
+// (keepWorkPictures).
 type thumb struct {
-	img  *ui.Bitmap
-	done bool
+	img   *ui.Bitmap // whole
+	small *ui.Bitmap // the strip's: its top screen for a whole page (pageTop), at most smallW wide
 	// edges are the colours of the picture's top, right, bottom and left edges, each where it is one colour (a page's
 	// ground going on), for the room a picture shown whole leaves in its frame; zero where it is not, as a photograph's.
-	edges [4]ui.Color
+	edges  [4]ui.Color
+	size   [2]int
+	busy   bool        // being decoded off the window's thread
+	whole  atomic.Bool // wanted whole by the decode on its way, though it was asked for the small copy alone (workImage)
+	failed bool        // it does not decode
+	of     string      // the reader page whose work it is a picture of
+	used   time.Time   // the frame that last showed it whole
 }
+
+// ok says whether t is a picture to show: one whose header reads, which has not failed to decode.
+func (t *thumb) ok() bool { return t != nil && t.size[0] > 0 && t.size[1] > 0 && !t.failed }
 
 // thumbImage is an article's picture at most size wide, kept on disk by
 // article and source; 1200 for the cards of 收藏 and the author pages, whose
@@ -63,16 +76,11 @@ func (a *App) thumbImage(id string, index, size int, fetching bool) (image.Image
 		}
 		body = res.Body
 	}
-	img := decodeAny(body)
+	img := pageTop(decodeAny(body))
 	if img == nil {
 		return nil, nil
 	}
-	if w := img.Bounds().Dx(); w > size {
-		h := img.Bounds().Dy() * size / w
-		small := image.NewRGBA(image.Rect(0, 0, size, max(1, h)))
-		xdraw.CatmullRom.Scale(small, small.Bounds(), img, img.Bounds(), xdraw.Src, nil)
-		img = small
-	}
+	img = shrink(img, size, xdraw.CatmullRom)
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, err
@@ -81,4 +89,15 @@ func (a *App) thumbImage(id string, index, size int, fetching bool) (image.Image
 		os.WriteFile(file, buf.Bytes(), 0o644)
 	}
 	return decodeAny(buf.Bytes()), nil
+}
+
+// shrink is img at most w wide, scaled down whole by k.
+func shrink(img image.Image, w int, k xdraw.Interpolator) image.Image {
+	b := img.Bounds()
+	if b.Dx() <= w {
+		return img
+	}
+	small := image.NewRGBA(image.Rect(0, 0, w, max(1, b.Dy()*w/b.Dx())))
+	k.Scale(small, small.Bounds(), img, b, xdraw.Src, nil)
+	return small
 }

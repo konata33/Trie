@@ -9,15 +9,10 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.toast.undo != nil && c.Shortcut(ui.Cmd, ui.KeyZ) {
 		a.toast.undo()
 	}
-	// The card a passage opens in is modal: only its own keys.
-	if a.page.kind == "clips" && a.clips != nil && a.clips.open != "" {
-		a.clipsKeys(c)
-		return
-	}
 	if c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.layers.sheet = false
 		switch cur := a.current(); cur.kind {
-		case "author", "favorites", "clips", "home":
+		case "author", "favorites", "home":
 			if a.page.kind == "reader" {
 				a.back(c)
 			}
@@ -26,20 +21,14 @@ func (a *App) shortcuts(c *ui.Context) {
 				a.list(cur.id).search = true
 			case "favorites":
 				a.favs().search = true
-			case "home":
-				a.homeSt().search = true
 			default:
-				a.clipsSt().search = true
+				a.homeSt().search = true
 			}
 		case "explore":
 			// Explore has no search of its own: ⌘F goes to 首页's.
 			a.tab(c, "home")
 			a.homeSt().search = true
 		}
-	}
-	// The capture card open takes its own keys, and the island its Esc (island).
-	if a.capture.card != "" {
-		return
 	}
 	if a.layers.dialog != nil || a.layers.menu != "" {
 		return
@@ -48,9 +37,9 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.toggleSheet(ui.Rect{})
 		return
 	}
-	for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4} {
-		if c.Shortcut(ui.Cmd, k) {
-			a.tab(c, tabs[i].kind)
+	for i, t := range tabs { // ⌘1 to ⌘4, in the sidebar's order
+		if c.Shortcut(ui.Cmd, []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}[i]) {
+			a.tab(c, t.kind)
 		}
 	}
 	switch a.page.kind {
@@ -69,7 +58,7 @@ func (a *App) shortcuts(c *ui.Context) {
 		case c.Shortcut(0, ui.KeyO):
 			a.openExternal(c, art.URL)
 		case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyC):
-			if rp := a.readers[art.ID]; rp != nil {
+			if rp := a.readers[a.page.id]; rp != nil {
 				a.copyLink(c, rp, art)
 			}
 		}
@@ -86,15 +75,18 @@ func (a *App) shortcuts(c *ui.Context) {
 		}
 	case "favorites":
 		a.favKeys(c)
-	case "clips":
-		a.clipsKeys(c)
 	case "home":
 		a.homeKeys(c)
+	case "directions":
+		a.directionsKeys(c)
+	case "direction":
+		a.directionKeys(c, a.page.id)
 	}
 }
 
 // listKeys moves the list cursor (J, K and the arrows), opens its article
-// (Enter on it, through its button), keeps it (S), and leaves (Esc).
+// (Enter on it, through its button), keeps the entry whose favourite shows
+// (S), and leaves (Esc).
 func (a *App) listKeys(c *ui.Context, id string) {
 	au := a.writer(id)
 	if au == nil {
@@ -127,17 +119,26 @@ func (a *App) listKeys(c *ui.Context, id string) {
 	case c.Shortcut(0, ui.KeyK), c.Shortcut(0, ui.KeyUp):
 		step = -1
 	case c.Shortcut(0, ui.KeyS):
-		a.toggleFav(items[at])
+		// The favourite the entry shows (entry): the one the pointer came onto, else the one the keyboard is on;
+		// with neither, or one the library does not keep yet, there is none.
+		on := l.pointed
+		if !containsArticle(items, on) {
+			on = l.focused
+		}
+		for _, art := range items {
+			if art.ID == on && a.libArticle(on) != nil {
+				a.toggleFav(art)
+			}
+		}
 		return
 	case c.Shortcut(0, ui.KeyEnter):
-		if l.cursor == "" {
-			l.cursor = items[0].ID
-		}
+		l.cursor, l.pointed = items[at].ID, "" // the cursor's article, or the first shown when none or one the search leaves out
 		a.open(c, l.cursor, l.rows[l.cursor])
 		return
 	default:
 		return
 	}
+	l.pointed = "" // the keys moved on from where the pointer is
 	if l.cursor != "" {
 		at = max(0, min(len(items)-1, at+step))
 	}

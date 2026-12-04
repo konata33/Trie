@@ -123,6 +123,7 @@ func ParseURL(input string, base *URL) (*URL, error) {
 	}, input))
 	u := &URL{port: -1}
 	var buf []rune
+	var user, pass []byte // the userinfo, encoded, until the authority ends
 	atSign, brackets, password := false, false, false
 	state := sSchemeStart
 	at := func(i int) rune {
@@ -250,9 +251,9 @@ func ParseURL(input string, base *URL) (*URL, error) {
 						continue
 					}
 					if password {
-						u.Password += percentEncode(r, userinfoSet)
+						pass = percentEncode(pass, r, userinfoSet)
 					} else {
-						u.Username += percentEncode(r, userinfoSet)
+						user = percentEncode(user, r, userinfoSet)
 					}
 				}
 				buf = buf[:0]
@@ -260,6 +261,7 @@ func ParseURL(input string, base *URL) (*URL, error) {
 				if atSign && len(buf) == 0 {
 					return nil, errURL
 				}
+				u.Username, u.Password = string(user), string(pass)
 				p -= len(buf) + 1
 				buf, state = buf[:0], sHost
 			default:
@@ -394,11 +396,11 @@ func ParseURL(input string, base *URL) (*URL, error) {
 			}
 		case sPath:
 			if !ends {
-				buf = append(buf, []rune(percentEncode(c, pathSet))...)
+				buf = append(buf, c)
 				break
 			}
 			slash := c == '/' || special && c == '\\'
-			seg := string(buf)
+			seg := encoded(buf, pathSet) // isDrive below reads buf: a drive's letter and colon read the same encoded
 			switch {
 			case doubleDot(seg):
 				u.shorten()
@@ -422,19 +424,25 @@ func ParseURL(input string, base *URL) (*URL, error) {
 				u.fragment, state = ptr(""), sFragment
 			}
 		case sOpaquePath:
-			switch {
-			case c == '?':
+			switch c {
+			case '?':
 				u.query, state = ptr(""), sQuery
-			case c == '#':
+			case '#':
 				u.fragment, state = ptr(""), sFragment
-			case c == ' ':
-				if next := at(p + 1); next == '?' || next == '#' {
-					u.opath += "%20"
-				} else {
-					u.opath += " "
+			case -1:
+			default:
+				// The path runs to the query, the fragment or the end, and is encoded at once; a space just before
+				// the query or the fragment is encoded too.
+				e := p
+				for e < len(in) && in[e] != '?' && in[e] != '#' {
+					e++
 				}
-			case c != -1:
-				u.opath += percentEncode(c, c0Set)
+				path := encoded(in[p:e], c0Set)
+				if e < len(in) && in[e-1] == ' ' {
+					path = path[:len(path)-1] + "%20"
+				}
+				u.opath += path
+				p = e - 1
 			}
 		case sQuery:
 			if c == '#' || c == -1 {
@@ -442,11 +450,7 @@ func ParseURL(input string, base *URL) (*URL, error) {
 				if special {
 					set = specialQuerySet
 				}
-				var b strings.Builder
-				for _, r := range buf {
-					b.WriteString(percentEncode(r, set))
-				}
-				*u.query += b.String()
+				*u.query += encoded(buf, set)
 				buf = buf[:0]
 				if c == '#' {
 					u.fragment, state = ptr(""), sFragment
@@ -455,9 +459,9 @@ func ParseURL(input string, base *URL) (*URL, error) {
 				buf = append(buf, c)
 			}
 		case sFragment:
-			if c != -1 {
-				*u.fragment += percentEncode(c, fragmentSet)
-			}
+			// The rest of the input is the fragment.
+			*u.fragment += encoded(in[p:], fragmentSet)
+			return u, nil
 		}
 		if p >= len(in) {
 			return u, nil
@@ -512,15 +516,28 @@ func userinfoSet(c rune) bool {
 	return pathSet(c) || strings.ContainsRune("/:;=@[\\]^|", c)
 }
 
-func percentEncode(c rune, set func(rune) bool) string {
+// percentEncode appends c to b, its UTF-8 bytes percent-encoded when c is in set.
+func percentEncode(b []byte, c rune, set func(rune) bool) []byte {
 	if !set(c) {
-		return string(c)
+		return utf8.AppendRune(b, c)
 	}
-	var b strings.Builder
-	for _, x := range []byte(string(c)) {
-		b.WriteString("%" + strings.ToUpper(strconv.FormatUint(uint64(x)>>4, 16)+strconv.FormatUint(uint64(x)&15, 16)))
+	const hex = "0123456789ABCDEF"
+	var u [utf8.UTFMax]byte
+	for _, x := range u[:utf8.EncodeRune(u[:], c)] {
+		b = append(b, '%', hex[x>>4], hex[x&15])
 	}
-	return b.String()
+	return b
+}
+
+// encoded is rs percent-encoded (percentEncode), a whole component at once. The standard appends to a component a
+// code point at a time, which JavaScript joins without copying; a Go string is copied whole by every +=, so a long
+// component would take time and memory in the square of its length.
+func encoded(rs []rune, set func(rune) bool) string {
+	b := make([]byte, 0, len(rs))
+	for _, c := range rs {
+		b = percentEncode(b, c, set)
+	}
+	return string(b)
 }
 
 func forbiddenHost(r rune) bool {
@@ -545,14 +562,10 @@ func parseHost(input string, opaque bool) (string, error) {
 		return "[" + ipv6String(a) + "]", nil
 	}
 	if opaque {
-		var b strings.Builder
-		for _, r := range input {
-			if forbiddenHost(r) {
-				return "", errURL
-			}
-			b.WriteString(percentEncode(r, c0Set))
+		if strings.IndexFunc(input, forbiddenHost) >= 0 {
+			return "", errURL
 		}
-		return b.String(), nil
+		return encoded([]rune(input), c0Set), nil
 	}
 	domain := strings.ToValidUTF8(percentDecode(input), "�")
 	ascii := strings.ToLower(domain)

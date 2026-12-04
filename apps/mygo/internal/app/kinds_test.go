@@ -2,6 +2,7 @@ package app
 
 import (
 	"image"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -224,6 +225,40 @@ func picked(tt *ui.Tester) string {
 	return ""
 }
 
+// A gallery picked by the pointer with the wall read down, the wall left goes out of focus where it stood while the
+// page goes back up under the index and the one picked comes in (DESIGN.md 同级切换), and is gone once out.
+func TestKindWallLeftGoesWhereItStood(t *testing.T) {
+	a, _ := newExploreApp(t, nil)
+	tt := exploreTester(a)
+	toExplore(t, a, tt)
+	must(t, tt.Click("字体"))
+	rest(tt)
+	kw := a.wall("type")
+	tt.Scroll(700, 500, 0, 900)
+	rest(tt)
+	tt.Scroll(700, 500, 0, -100) // the index comes back down
+	rest(tt)
+	was, left := kw.scroll.Y, kw.shows
+	g := kw.all[0].entry
+	n := 0
+	for _, w := range kw.all {
+		if w.entry == g {
+			n++
+		}
+	}
+	must(t, tt.Click(locales.KindIndexItem(g.Name+map[bool]string{true: g.Host}[g.Name == ""], n)))
+	if kw.only != g.ID || len(kw.gone) != 1 || kw.gone[0].gen != left.gen || kw.gone[0].gen == kw.gen {
+		t.Fatalf("picked %q: the wall left is not going (%d going)", kw.only, len(kw.gone))
+	}
+	if up := was - kw.scroll.Y; was <= kindIndexTop || kw.gone[0].up != up {
+		t.Fatalf("the page went up from %v to %v; the wall left moved %v the other way", was, kw.scroll.Y, kw.gone[0].up)
+	}
+	tt.Advance(motion.Side.Crossing().Out + 50*time.Millisecond)
+	if len(kw.gone) != 0 {
+		t.Fatal("the wall left is not let go once out")
+	}
+}
+
 // A site two galleries featured stands on its kind's wall once, as the newer
 // feature; the older one still knows its kind, for a keep of it.
 func TestKindWallOnce(t *testing.T) {
@@ -269,7 +304,7 @@ func TestDoorLeave(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleNavigation, "按要做的东西找"); ok {
 		t.Fatal("the page left is not read out")
 	}
-	tt.Advance(motion.DoorLeave)
+	tt.Advance(motion.FollowFor)
 	if a.left != nil {
 		t.Fatalf("Explore is let go once gone: %+v", a.left)
 	}
@@ -464,21 +499,36 @@ func TestMapLayout(t *testing.T) {
 	}
 }
 
-// A door stands on its kind's own drawing, shipped with the app. Pointed
-// at, it lights and its moving part goes to where it is drawn; the
-// pendulum swings once and comes to rest; the brand's mark lights once the
-// stamp has pressed it. Back from a wall, a door that played does not play
-// again. From the keys it is lit at once and nothing plays; under less
-// motion the part stands where it is drawn and only the light changes.
+// A door's drawing is its kind's own, in ink dots inside its scene, with one
+// amber part, its lowest dot on the row's line, at rest, through its act and
+// at its end. Pointed at, the door lights and its drawing acts the way things
+// with weight move: a state goes in from rest on its spring and, left half
+// way, turns from where it is at the speed it has; a pass runs once at an even
+// pace and, left half way, runs on while it settles rather than going back.
+// From the keys a door is lit and at its act's end at once; under less motion
+// the drawing keeps its rest and only the light changes.
 func TestDoorDrawing(t *testing.T) {
 	for _, k := range kindOrder {
-		art := doorArts()[k]
-		if art.still.svg == nil || art.moving.svg == nil || art.amber.svg == nil || art.faint.svg == nil {
-			t.Errorf("%s's drawing is missing layers", k)
+		for _, act := range []float64{0, 0.5, 1} {
+			ds := doorDots(k, act, 1)
+			amber, foot := false, 0.0
+			for _, d := range ds {
+				if d.x-d.r < 0 || d.x+d.r > doorSceneW || d.y-d.r < 0 || d.y+d.r > doorSceneH {
+					t.Fatalf("%s at %v: a dot out of its scene: %+v", k, act, d)
+				}
+				amber = amber || d.amber
+				foot = max(foot, d.y)
+			}
+			if len(ds) < 200 || !amber {
+				t.Errorf("%s at %v: %d dots, amber %v", k, act, len(ds), amber)
+			}
+			if act != 0.5 && math.Abs(foot-doorFoot) > 1.5 {
+				t.Errorf("%s at %v stands at %.1f, not on the row's line at %.1f", k, act, foot, doorFoot)
+			}
 		}
-		if _, ok := doorPoses[k]; !ok {
-			t.Errorf("%s's drawing has no pose", k)
-		}
+	}
+	if r := doorArtBox(150, 150*6/7); r.Y+(doorFoot-doorFitH)*r.H/doorSceneH < doorMargin-0.01 {
+		t.Errorf("in a narrow door the drawing comes within %v of its top", r.Y+(doorFoot-doorFitH)*r.H/doorSceneH)
 	}
 	a, _ := newExploreApp(t, nil)
 	tt := exploreTester(a)
@@ -494,69 +544,114 @@ func TestDoorDrawing(t *testing.T) {
 		}
 		tt.Move(r.X+r.W/2, r.Y+r.H/2)
 	}
-	landing, mot := a.wall("landing"), a.wall("motion")
-	if landing.look != 0 || landing.lit != 0 {
-		t.Fatalf("a door at rest: %v %v", landing.look, landing.lit)
+	landing, mot, typ := a.wall("landing"), a.wall("motion"), a.wall("type")
+	if landing.seen.act != 0 || landing.seen.light != 0 {
+		t.Fatalf("a door at rest: %+v", landing.seen)
+	}
+	// A state: from rest, and left half way, on from where it is.
+	point("落地页")
+	tt.Advance(150 * time.Millisecond)
+	was := landing.seen.act
+	if was <= 0 || was > 0.5 {
+		t.Fatalf("pointed at, the sections start closing from rest: %v", was)
+	}
+	tt.Move(10, 10)
+	tt.Advance(16 * time.Millisecond)
+	if landing.seen.act < was {
+		t.Fatalf("left half way, the sections jump back: %v from %v", landing.seen.act, was)
+	}
+	settle(tt)
+	if landing.seen.act != 0 {
+		t.Fatalf("left, the sections part again: %v", landing.seen.act)
 	}
 	point("落地页")
-	tt.Advance(motion.DoorAct + 100*time.Millisecond)
-	if landing.look < 0.999 || landing.lit < 0.999 {
-		t.Fatalf("pointed at, the door lights and its sun rises: %v %v", landing.look, landing.lit)
+	tt.Advance(1200 * time.Millisecond)
+	if landing.seen.act < 0.99 || landing.seen.light < 0.999 {
+		t.Fatalf("pointed at, the door lights and its sections close up: %+v", landing.seen)
 	}
+	// A pass: once, at an even pace, as the door left goes back.
 	point("动效")
-	tt.Advance(motion.DoorSwingFor / 5)
-	if mot.acting.beat == 0 {
-		t.Fatal("pointed at, the pendulum swings")
+	tt.Advance(600 * time.Millisecond)
+	if v := float64(mot.seen.act); math.Abs(v-0.5) > 0.06 || mot.seen.fade < 0.999 {
+		t.Fatalf("half way through its time, the light is half way through the frames: %+v", mot.seen)
 	}
-	tt.Advance(motion.DoorSwingFor)
-	if mot.acting.beat != 0 || mot.acting.runs != 1 {
-		t.Fatalf("it swings once and comes to rest: %v, %d", mot.acting.beat, mot.acting.runs)
+	tt.Advance(time.Second)
+	if mot.seen.act != 1 || landing.seen.act > 0.01 {
+		t.Fatalf("the pass has run; the door left has gone back: %+v %+v", mot.seen, landing.seen)
 	}
-	if landing.look > 0.001 {
-		t.Fatalf("the pointer gone, the sun sets behind the hills again: %v", landing.look)
+	tt.Advance(time.Second)
+	if mot.seen.act != 1 {
+		t.Fatalf("the pass runs once: %+v", mot.seen)
 	}
-	brand := a.wall("brand")
-	point("品牌")
-	tt.Advance(50 * time.Millisecond)
-	if brand.acting.beat == 0 || brand.amber > 0.2 {
-		t.Fatalf("pointed at, the stamp comes down before the mark lights: %v %v", brand.acting.beat, brand.amber)
-	}
-	tt.Advance(motion.DoorStampFor)
-	if brand.acting.beat != 0 || brand.amber < 0.999 {
-		t.Fatalf("the stamp lifted, the mark it pressed is lit: %v %v", brand.acting.beat, brand.amber)
-	}
-	must(t, tt.Click("动效"))
-	rest(tt)
-	runs := mot.acting.runs
-	tt.Key(0, ui.KeyEscape)
-	for range 30 {
-		tt.Advance(30 * time.Millisecond)
-		if brand.acting.beat != 0 {
-			t.Fatalf("back from the wall, the stamp presses again: %v", brand.acting.beat)
-		}
-	}
-	if brand.acting.runs != 1 || mot.acting.runs != runs {
-		t.Fatalf("back from the wall, nothing plays again: %d, %d after %d", brand.acting.runs, mot.acting.runs, runs)
-	}
-	a.kbd = false
-	// From the keys.
+	// Come back to, it runs again; left half way, it runs on as it settles.
 	tt.Move(10, 10)
+	settle(tt)
+	point("动效")
+	tt.Advance(400 * time.Millisecond)
+	was = mot.seen.act
+	if was <= 0.2 || was >= 0.5 {
+		t.Fatalf("come back to, the pass runs again: %+v", mot.seen)
+	}
+	tt.Move(10, 10)
+	tt.Advance(100 * time.Millisecond)
+	if mot.seen.act <= was || mot.seen.fade >= 1 {
+		t.Fatalf("left half way, the pass goes back rather than running on as it settles: %+v from %v", mot.seen, was)
+	}
+	tt.Advance(500 * time.Millisecond)
+	if mot.seen.fade > 0.01 {
+		t.Fatalf("left, the pass has settled: %+v", mot.seen)
+	}
+	// From the keys: a pass at its end, which is its rest; a state at its end.
 	settle(tt)
 	tt.SetWindowActive(true)
 	a.ex.focus = "kind:portfolio"
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(50 * time.Millisecond)
-	if !tt.Focused("动效") || mot.look < 0.999 || mot.acting.runs != runs {
-		t.Fatalf("in focus from the keys, the door is lit at once and its pendulum still: %v, %d", mot.look, mot.acting.runs)
+	if !tt.Focused("动效") || mot.seen.light < 0.999 || mot.seen.act != 0 && mot.seen.fade != 0 {
+		t.Fatalf("in focus from the keys, the door is lit and its pass at its end at once: %+v", mot.seen)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.Focused("字体") || typ.seen.act != 1 || typ.seen.light < 0.999 {
+		t.Fatalf("in focus from the keys, the door is lit and acted at once: %+v", typ.seen)
 	}
 	// Under less motion.
 	a.kbd = false
 	a.Reduce = true
 	tt.Move(10, 10)
 	settle(tt)
-	if landing.look != 1 || landing.lit != 0 {
-		t.Fatalf("under less motion the drawing stands as drawn, unlit: %v %v", landing.look, landing.lit)
+	point("落地页")
+	settle(tt)
+	if landing.seen.act != 0 || landing.seen.light < 0.999 {
+		t.Fatalf("under less motion the drawing keeps its rest and only lights: %+v", landing.seen)
+	}
+}
+
+// The doors are the design room's front page's foot: in a row as wide as
+// its picks, just under them, the two filling the window but its foot, the
+// doors whole in view without a scroll, however short or wide the window.
+func TestDoorsFirstScreen(t *testing.T) {
+	a, _ := newExploreApp(t, nil)
+	tt := exploreTester(a)
+	toExplore(t, a, tt)
+	for _, size := range [][2]int{{1280, 850}, {1100, 700}, {1800, 700}, {1440, 900}, {1600, 1400}} {
+		tt.SetSize(size[0], size[1])
+		rest(tt)
+		s := [2]float32{float32(size[0]), float32(size[1])}
+		g := a.geometryAt(s[1])
+		first, last := a.wall(kindOrder[0]).doorAt, a.wall(kindOrder[len(kindOrder)-1]).doorAt
+		top := a.area.Y + exTop + g.picks + exUnder
+		switch {
+		case g.picks < 480 || g.doors < 130 || g.doors > 180:
+			t.Errorf("%v: picks %v, doors %v", s, g.picks, g.doors)
+		case math.Abs(float64(first.Y-top)) > 0.5 || last.X+last.W-first.X < g.w-0.5:
+			t.Errorf("%v: the doors at %v to %v, not just under the picks across %v", s, first, last, g.w)
+		case first.Y+first.H > s[1]-exSill+0.5:
+			t.Errorf("%v: the doors reach %v, past the first screen's foot", s, first.Y+first.H)
+		case g.picks < 920 && first.Y+first.H < s[1]-exSill-0.5:
+			t.Errorf("%v: the first screen ends at %v, short of the window's foot", s, first.Y+first.H)
+		}
 	}
 }
 

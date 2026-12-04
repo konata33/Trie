@@ -2,6 +2,7 @@ package feed
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -69,7 +70,8 @@ func TestListingRecentAnd60fps(t *testing.T) {
 	equal(t, a.PublishedAt == nil, true, "undated")
 }
 
-// Codrops' front page lists its posts, each dated by its address, its picture the largest size up to 1600 wide.
+// Codrops' front page lists its posts, each dated by its address, its picture the largest size up to 1600 wide; a
+// section's page lists them too, its titles bare.
 func TestListingCodrops(t *testing.T) {
 	post := func(day, slug, title string) string {
 		return `<article class="post"><div class="ct-latest-thumb"><a href="https://tympanus.net/codrops/` + day + `/` + slug + `/"><img src="https://tympanus.net/codrops/wp-content/uploads/` + slug + `-400x300.jpg?x1" ` +
@@ -85,6 +87,12 @@ func TestListingCodrops(t *testing.T) {
 	a := f.Articles[0]
 	equal(t, []string{f.Title, a.URL, a.Title, *a.Image.Value, *a.PublishedAt}, []string{"Codrops", "https://tympanus.net/codrops/2026/11/20/propagande/", "Further Together",
 		"https://tympanus.net/codrops/wp-content/uploads/propagande-1536x1152.jpg", "2026-11-20"}, "a post")
+	section := `<html><body><article class="ct-box ct-box--archive post category-tutorials"><div class="ct-latest-thumb-archive"><a href="https://tympanus.net/codrops/2026/11/10/kinetic/"><img src="https://tympanus.net/codrops/wp-content/uploads/kinetic.png"></a></div>` +
+		`<div class="ct-latest-description"><h2><a href="https://tympanus.net/codrops/2026/11/10/kinetic/">Kinetic Typography</a></h2></div></article></body></html>`
+	f, ok = Listing(section, "https://tympanus.net/codrops/category/tutorials/")
+	if !ok || len(f.Articles) != 1 || f.Articles[0].Title != "Kinetic Typography" || *f.Articles[0].PublishedAt != "2026-11-10" {
+		t.Fatalf("Codrops' section: %v %+v", ok, f)
+	}
 }
 
 // Rebrand Gallery's list is the data its page streams: each rebrand once, by its own entry, not the one named inside
@@ -229,5 +237,54 @@ func TestListingCategoryCards(t *testing.T) {
 		a := f.Articles[0]
 		equal(t, []string{a.URL, a.Title, *a.Image.Value}, []string{c.want, c.title, c.picture}, c.url)
 		equal(t, a.PublishedAt == nil, true, c.url+" undated")
+	}
+}
+
+// Type Today's data names a post twice (the journal's list and a post's related reading): it is one entry, with the
+// picture either gives, whatever order the data is walked in.
+func TestTypeTodayPostNamedTwice(t *testing.T) {
+	page := `<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{
+	  "data":[{"type":"posts","attributes":{"slug":"letterforms","title":"Letterforms in use","date":"2026-11-02","preview_image":{"url":"https://type.today/main.jpg"}}}],
+	  "related":[{"type":"posts","attributes":{"slug":"letterforms","title":"Letterforms in use","date":"2026-11-02"}}]}}}</script>`
+	for range 100 { // the data is a map, walked in a new order each time: often enough to meet the order that fails
+		f, ok := Listing(page, "https://type.today/en/journal")
+		if !ok || len(f.Articles) != 1 || f.Articles[0].Image.Value == nil || *f.Articles[0].Image.Value != "https://type.today/main.jpg" {
+			t.Fatalf("one post with its picture: %+v", f.Articles)
+		}
+	}
+}
+
+// A 60fps post links its shot twice, round its film and by its name: it is read by the name.
+func TestSixtyFPSShotNamedOnItsSecondLink(t *testing.T) {
+	page := `<div data-framer-name="Post">
+	  <a href="./shots/swipe" aria-hidden="true"><video poster="https://60fps.design/cover.jpg"></video></a>
+	  <a href="./shots/swipe">Swipe between pages</a>
+	</div>`
+	f, ok := Listing(page, "https://60fps.design/")
+	if !ok || len(f.Articles) != 1 || f.Articles[0].Title != "Swipe between pages" {
+		t.Fatalf("the shot by its name: %+v", f.Articles)
+	}
+}
+
+// Type Today's journal names posts its related reading names too, each with a title and a picture: the journal's own
+// record stands, and takes from the related one only what it lacks, whatever order the data is walked in.
+func TestTypeTodayJournalRecordStands(t *testing.T) {
+	page := `<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{
+	  "data":[{"type":"posts","attributes":{"slug":"a","title":"Journal A","date":"2026-11-02","preview_image":{"url":"https://type.today/a.jpg"}}},
+	    {"type":"posts","attributes":{"slug":"b","title":"Journal B","date":"2026-11-02"}}],
+	  "related":[{"type":"posts","attributes":{"slug":"a","title":"Related A","date":"2026-11-02","preview_image":{"url":"https://type.today/related-a.jpg"}}},
+	    {"type":"posts","attributes":{"slug":"b","title":"Related B","date":"2026-11-02","preview_image":{"url":"https://type.today/related-b.jpg"}}}]}}}</script>`
+	for range 100 { // the data is a map, walked in a new order each time; the related list comes first now and then
+		f, ok := Listing(page, "https://type.today/en/journal")
+		var got []string
+		for _, a := range f.Articles {
+			got = append(got, a.Title)
+			if a.Image.Value != nil {
+				got = append(got, *a.Image.Value)
+			}
+		}
+		if want := []string{"Journal A", "https://type.today/a.jpg", "Journal B", "https://type.today/related-b.jpg"}; !ok || !slices.Equal(got, want) {
+			t.Fatalf("the journal's own records: %v, want %v", got, want)
+		}
 	}
 }

@@ -273,8 +273,9 @@ func TestContentSurvivesReopen(t *testing.T) {
 }
 
 // A post its site moved to another address is one article: the old one's
-// favourite, place and clips go to the address the feed gives now, which keeps
-// the old one as an alias. Two posts of one title published apart stay two.
+// favourite, place and the clips an earlier version kept go to the address the
+// feed gives now, which keeps the old one as an alias. Two posts of one title
+// published apart stay two.
 func TestMovedPostMerged(t *testing.T) {
 	s := mustOpen(t, ":memory:", empty)
 	at, earlier := daysAgo(3), daysAgo(40)
@@ -291,7 +292,10 @@ func TestMovedPostMerged(t *testing.T) {
 	if err := s.SaveReadingPosition(ReadingPositionInput{ArticleID: old, ContentVersion: "v1", Progress: 0.4}); err != nil {
 		t.Fatal(err)
 	}
-	mutate(t, s, AddClip{Clip: clipInput(old)})
+	// A clip an earlier version kept of it.
+	if err := s.exec(`INSERT INTO clips VALUES ('clip', ?, json_object('id', 'clip', 'articleID', ?, 'citation', json_object('url', ?)))`, old, old, old); err != nil {
+		t.Fatal(err)
+	}
 
 	got := must[SubscriptionResult](t)(s.ImportFeed("writer", feed(post{"aesthetic-thinking", at, "words"}, post{"talk-two", daysAgo(10), ""}), false, nil, ""))
 	if got.ImportedCount != 1 {
@@ -311,7 +315,23 @@ func TestMovedPostMerged(t *testing.T) {
 	if n := strings.Count(strings.Join(titles, ","), "talk"); n != 2 {
 		t.Errorf("two talks of one title published apart were merged: %v", titles)
 	}
-	if clips := lib(t, s).Clips; len(clips) != 1 || clips[0].ArticleID != moved {
-		t.Errorf("the clip did not move: %+v", clips)
+	var column, named, cited string
+	if err := s.conn.QueryRowContext(bg, `SELECT articleID, json_extract(data, '$.articleID'), json_extract(data, '$.citation.url') FROM clips`).Scan(&column, &named, &cited); err != nil {
+		t.Fatal(err)
 	}
+	if column != moved || named != moved || cited != moved {
+		t.Errorf("the clip did not move: %s, %s, citing %s", column, named, cited)
+	}
+}
+
+// A stored body keeps the byline its page declares.
+func TestContentKeepsByline(t *testing.T) {
+	seed := previewSnapshot()
+	s := mustOpen(t, ":memory:", seed)
+	c := pageContent("<p>Words.</p>")
+	c.Byline = "Albert Zhang"
+	if err := s.SaveContent(c); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, must[*ArticleContent](t)(s.Content(previewBase)).Byline, "Albert Zhang", "byline")
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"trie/internal/library"
 	"trie/internal/motion"
 	"trie/internal/theme"
 )
@@ -284,5 +285,19 @@ func TestKeepNewest(t *testing.T) {
 	want := []string{filepath.Join(dir, "2.ttf"), filepath.Join(dir, "3.ttf"), filepath.Join(dir, "4.ttf")}
 	if !slices.Equal(left, want) {
 		t.Errorf("left %v", left)
+	}
+}
+
+// The work page takes the leading six of the colours a gallery gives as values, a colour's name after its value or
+// not; colour words are left.
+func TestGivenColours(t *testing.T) {
+	w := &library.GalleryWork{}
+	w.Facts = append(w.Facts, struct {
+		Label  string   `json:"label"`
+		Values []string `json:"values"`
+	}{"配色", []string{"#7da4df (Chetwode Blue)", "#1A1A1A", "White", "#abc", "#111111", "#222222", "#333333", "#444444"}})
+	got := givenColours(w)
+	if want := []string{"#7DA4DF", "#1A1A1A", "#AABBCC", "#111111", "#222222", "#333333"}; !slices.Equal(got, want) {
+		t.Errorf("given colours %v, want %v", got, want)
 	}
 }

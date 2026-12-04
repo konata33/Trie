@@ -347,10 +347,10 @@ func TestUpstreamPicks(t *testing.T) {
 	target, err := explore.ReadTarget(context.Background(), "pick:other.example", "https://other.example/theirs/")
 	check(t, err == nil && target.URL == "https://other.example/theirs/" && target.HomeURL == "https://other.example/" && target.FeedBody != nil, "the post's target", target, err)
 	check(t, slices.Contains(explore.Links(), "https://other.example/theirs/"), "links")
-	site, _ := explore.site("pick:other.example")
+	site, _ := explore.site("pick:other.example", "")
 	check(t, site != nil && site.HomeURL == "https://other.example/" && site.Host == "other.example" && site.Writer && slices.Equal(site.Pictures, []string{"https://other.example/cover.jpg"}),
 		"a recommended writer stands on their latest post's pictures", site)
-	third, _ := explore.site("pick:third.example")
+	third, _ := explore.site("pick:third.example", "")
 	check(t, third != nil && third.Pictures != nil && len(third.Pictures) == 0, "no pictures", third)
 	check(t, len(explore.designSites()) == 0, "writers are never captured; only the design room's sites are")
 	// A writer is never shown by their site, even when a capture of it is on disk.
@@ -523,7 +523,7 @@ func TestFeaturedSites(t *testing.T) {
 	t0, _ := web.JSDateParse(*featured[0].FeaturedAt.Value)
 	t1, _ := web.JSDateParse(*featured[1].FeaturedAt.Value)
 	check(t, t0 > t1, "newest first", t0, t1)
-	site, _ := explore.site("featured:studio.example")
+	site, _ := explore.site("featured:studio.example", "")
 	check(t, site != nil && site.HomeURL == "https://studio.example/" && site.Host == "studio.example" && !site.Writer && len(site.Pictures) == 0, "a featured site stands on its first screen", site)
 	var hosts []string
 	for _, s := range explore.designSites() {

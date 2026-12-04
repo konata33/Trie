@@ -23,7 +23,7 @@ import (
 	"trie/internal/theme"
 )
 
-var pictogramNames = []string{"loading", "unreachable", "broken", "picture", "clips", "favorites", "mailbox"}
+var pictogramNames = []string{"loading", "unreachable", "broken", "picture", "favorites", "mailbox", "agents", "directions"}
 
 // pictogramView is a window showing pictograms names in a row on the
 // window's colour.
@@ -80,6 +80,41 @@ func TestPictogramsMove(t *testing.T) {
 	tt.Advance(time.Second)
 	if !tt.FramePending() {
 		t.Error("a pictogram back in view does not move")
+	}
+}
+
+// A pictogram's clock stops with the window hidden: shown again, it goes on
+// from the frame it was at.
+func TestPictogramsPauseHidden(t *testing.T) {
+	for _, n := range pictogramNames {
+		tt := ui.NewTester(pictogramView(n), 200, 170)
+		tt.Frame()
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		before := slices.Clone(tt.Image().Pix)
+		tt.SetWindowHidden(true)
+		tt.Advance(7 * time.Second)
+		tt.SetWindowHidden(false)
+		tt.Frame()
+		if !bytes.Equal(before, tt.Image().Pix) {
+			t.Errorf("%s skipped on over the seconds it was hidden", n)
+		}
+	}
+}
+
+// A scene's dots neither come from nothing nor vanish, and held still it is
+// one picture.
+func TestPictogramScenesKeepDots(t *testing.T) {
+	for n, draw := range pictogramScenes {
+		want := len(draw(0, false, nil))
+		for _, s := range []float64{0.4, 1.9, 2.3, 7.1, 13.6, 61, 333, 1234.5} {
+			if got := len(draw(s, false, nil)); got != want {
+				t.Errorf("%s has %d dots at %g s, %d at first", n, got, s, want)
+			}
+		}
+		if !slices.Equal(draw(0, true, nil), draw(9.3, true, nil)) {
+			t.Errorf("%s moves held still", n)
+		}
 	}
 }
 
@@ -175,7 +210,7 @@ func pictogramPages(t *testing.T, dir string, scale float32) {
 		}
 		return r
 	}
-	// 收藏 and 摘录 with nothing kept or clipped.
+	// 收藏 with nothing kept.
 	a, store := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 850)
 	tt.SetScale(scale)
@@ -190,10 +225,6 @@ func pictogramPages(t *testing.T, dir string, scale float32) {
 	}
 	_, err = store.Mutate(off)
 	must(t, err)
-	for _, cl := range lib.Clips {
-		_, err = store.Mutate(library.DeleteClip{ID: cl.ID})
-		must(t, err)
-	}
 	lib, err = store.Library()
 	must(t, err)
 	a.accept(lib)
@@ -201,9 +232,6 @@ func pictogramPages(t *testing.T, dir string, scale float32) {
 	settle(tt)
 	shot(tt, "favorites", find(tt, locales.FavoritesEmptyTitle()))
 	t.Logf("the window on 收藏 with nothing kept, at %gx: %s", scale, frameTimes(tt))
-	tt.Key(ui.Cmd, ui.Key4)
-	settle(tt)
-	shot(tt, "clips", find(tt, locales.ClipsEmptyTitle()))
 	// An author with nothing yet.
 	lib.Articles = slices.DeleteFunc(lib.Articles, func(art library.Article) bool { return slices.Contains(art.SourceIDs, "innei") })
 	a.accept(lib)

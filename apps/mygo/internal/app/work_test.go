@@ -22,6 +22,7 @@ import (
 
 	"trie/internal/fetch"
 	"trie/internal/library"
+	"trie/internal/locales"
 	"trie/internal/motion"
 	"trie/internal/reading"
 )
@@ -419,16 +420,18 @@ func stageTester(t *testing.T) (*App, *ui.Tester, *readerPage) {
 	return a, tt, rp
 }
 
-// A first screen that is a whole page and comes after the read shows as its
-// top screen, and the page's further screens join the strip at once, after
-// the shots.
-func TestWorkLatePageScreens(t *testing.T) {
+// A first screen that is a whole page and comes after the read shows whole,
+// the strip adding nothing. A work read anew (mended) shows its own
+// pictures, not the ones decoded for its places before.
+func TestWorkLatePage(t *testing.T) {
 	const src = "https://gallery.example/page.png"
-	_, tt, rp := workTesterWith(t, ui.TesterOptions{}, func(a *App, store *library.Store) map[string]any {
+	var store *library.Store
+	a, tt, rp := workTesterWith(t, ui.TesterOptions{}, func(a *App, s *library.Store) map[string]any {
+		store = s
 		m := image.NewRGBA(image.Rect(0, 0, 160, 1010))
 		var b bytes.Buffer
 		must(t, png.Encode(&b, m))
-		a.opt.Reading = reading.New(store, func() fetch.Fetch {
+		a.opt.Reading = reading.New(s, func() fetch.Fetch {
 			return func(ctx context.Context, u string, scope func(string) bool, n int) (*fetch.Response, error) {
 				if u != src {
 					return offline()(ctx, u, scope, n)
@@ -438,11 +441,196 @@ func TestWorkLatePageScreens(t *testing.T) {
 		}, reading.Worker)
 		return map[string]any{"poster": nil, "posterSource": src, "video": nil, "fromPage": true}
 	})
-	until(t, tt, "the page's screens do not join the strip", func() bool { return rp.work.Poster != nil && len(rp.work.Sections) == 9 })
-	for _, name := range []string{"首屏", "第 2 张", "第 10 张"} {
-		if _, ok := tt.AccessByRole(ui.RoleRadio, name); !ok {
-			t.Errorf("no %q in the strip", name)
+	size := func() (int, int) {
+		img, _ := a.stageImage(rp, 0)
+		if img == nil {
+			return 0, 0
 		}
+		return img.Size()
+	}
+	until(t, tt, "the page does not come", func() bool { return rp.work.Poster != nil })
+	tt.Frame()
+	if w, h := size(); w != 160 || h != 1010 || len(rp.work.Sections) != 0 {
+		t.Fatalf("the page is not whole and alone: %d×%d, %d shots", w, h, len(rp.work.Sections))
+	}
+	m := image.NewRGBA(image.Rect(0, 0, 64, 40))
+	var b bytes.Buffer
+	must(t, png.Encode(&b, m))
+	kept, err := store.Content(lobehub)
+	must(t, err)
+	var w map[string]any
+	must(t, json.Unmarshal(kept.Work, &w))
+	w["poster"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+	kept.Work, err = json.Marshal(w)
+	must(t, err)
+	must(t, store.SaveContent(*kept))
+	a.mended(lobehub)
+	until(t, tt, "the work read anew shows the picture decoded before", func() bool { w, h := size(); return w == 64 && h == 40 })
+}
+
+// pageNameAt is where the name of page name shows in the strip of a work read page by page: under its picture at rest,
+// in the middle of its pill held at the top, its picture gone up under the bar.
+func pageNameAt(t *testing.T, tt *ui.Tester, name string) (float32, float32) {
+	t.Helper()
+	r, ok := tt.AccessByRole(ui.RoleRadio, name)
+	if !ok {
+		t.Fatalf("no %q in the strip of pages: %q", name, tt.Texts())
+	}
+	return r.Bounds.X + 16, r.Bounds.Y + r.Bounds.H - 8
+}
+
+// A work giving its site's pages whole is read page by page: the strip of its pages, no strip of shots under a first
+// screen, the page picked whole down the column; picked by the pointer, a page comes into focus in its place as the one
+// left lets go over it. Read into, the strip is held at the top: its pictures go up under the bar, and its names stand
+// 8 under the bar's foot, the page shown's on the selected ground, on a ground that hides the page going on under it.
+// Clicked, a page shows large from where it was clicked, at its own width up to the window's, as tall
+// as the window holds, and scrolls: from the keys a line with ↓, a screen less a line with Page Down, back with Page
+// Up, at once under less motion. The next page starts at its top; stepped to by the pointer, the page left lets go
+// where it was scrolled to; Esc closes it, the reader staying. Under the strip held at the top, a page stepped to in
+// the viewer, as one picked from the strip, starts at its top under it the first time, and the page left comes back
+// where it was left.
+func TestWorkPages(t *testing.T) {
+	page := func(c uint8) string {
+		m := image.NewRGBA(image.Rect(0, 0, 160, 1010))
+		for p := 0; p < len(m.Pix); p += 4 {
+			m.Pix[p], m.Pix[p+1], m.Pix[p+2], m.Pix[p+3] = c, c, c, 255
+		}
+		var b bytes.Buffer
+		must(t, png.Encode(&b, m))
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+	}
+	a, tt, rp := workTesterWith(t, ui.TesterOptions{}, func(*App, *library.Store) map[string]any {
+		return map[string]any{"poster": page(90), "sections": []any{map[string]any{"name": "Showcase", "image": page(200)}}, "video": nil}
+	})
+	settle(tt)
+	if _, ok := tt.AccessByRole(ui.RoleRadio, "首页"); !ok {
+		t.Fatalf("no strip of the pages: %q", tt.Texts())
+	}
+	if _, ok := tt.Find(locales.WorkPagesOf("Test Work")); !ok {
+		t.Error("the strip of the pages is not named")
+	}
+	if _, ok := tt.Find("Test Work 的截图"); ok {
+		t.Error("a work read page by page has no strip of shots under a first screen")
+	}
+	tw := (a.column() - 32) / 5
+	th := tw * 10 / 16
+	if idx, pic := rp.pageIndex, rp.pageBox; abs32(pic.Y-(idx.Y+idx.H)-16) > 1 || idx.H < th {
+		t.Fatalf("at rest the strip's pictures are not 16 over the page: %+v over %+v", idx, pic)
+	}
+	// Scrolled into the page, the strip held at the top, it is clicked in its middle.
+	rp.r.Scroll.Y += 1500
+	tt.Frame()
+	settle(tt)
+	idx, pic := rp.pageIndex, rp.pageBox
+	if pic.Y >= idx.Y+idx.H || idx.Y > 1 {
+		t.Fatalf("the strip is not held at the top over the page: %+v over %+v", idx, pic)
+	}
+	if want := 52 + rp.barY + 8; abs32(idx.Y+th+6-want) > 1 {
+		t.Errorf("held, the names' pills stand at %v, want 8 under the bar's foot, %v", idx.Y+th+6, want)
+	}
+	px := func(x, y float32) uint8 { return tt.Image().RGBAAt(int(x), int(y)).R }
+	hx, hy := pageNameAt(t, tt, "首页")
+	sx, sy := pageNameAt(t, tt, "Showcase")
+	if g := px(hx-12, hy); g < 30 || g > 38 {
+		t.Errorf("the page shown's name is not on the selected ground: %d", g)
+	}
+	if g := px(sx-12, sy); g > 24 {
+		t.Errorf("another page's name stands on a ground: %d", g)
+	}
+	if g := px(idx.X+idx.W-20, hy); g > 24 {
+		t.Errorf("the page shows through the ground the names stand on: %d", g)
+	}
+	read := func() float32 { return rp.pageIndex.Y + rp.pageIndex.H - rp.pageBox.Y }
+	homeRead := read()
+	_, wh := float32(1280), float32(850)
+	x, y := pic.X+pic.W/2, wh/2
+	tt.Move(x, y)
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
+	tt.Advance(time.Second)
+	v := &a.viewer
+	big, ok := tt.AccessByRole(ui.RoleImage, "首页")
+	if !ok || big.Bounds.W != 160 || v.page.MaxY < 200 {
+		t.Fatalf("the whole page at its width, scrolling: %v %+v, %v", ok, big.Bounds, v.page.MaxY)
+	}
+	// The page large is big.Bounds.H tall, of which it shows all but MaxY.
+	if want, mid := (y-pic.Y)/pic.H*big.Bounds.H, v.page.Y+(big.Bounds.H-v.page.MaxY)/2; abs32(mid-want) > 2 {
+		t.Errorf("it opens where it was clicked: %v in the middle, want %v", mid, want)
+	}
+	key := func(k ui.Key, want float32) {
+		t.Helper()
+		tt.Key(0, k)
+		tt.Advance(time.Second)
+		if abs32(v.page.Y-want) > 1 {
+			t.Fatalf("%v: scrolled to %v, want %v", k, v.page.Y, want)
+		}
+	}
+	key(ui.KeyPageUp, 0) // the page is less than two screens
+	key(ui.KeyDown, 40)
+	key(ui.KeyPageDown, v.page.MaxY)
+	key(ui.KeyPageUp, 0)
+	key(ui.KeyDown, 40)
+	next, _ := tt.Access("下一张")
+	tt.Move(center(next.Bounds))
+	tt.Advance(time.Second)
+	tt.ClickAt(center(next.Bounds))
+	tt.Advance(20 * time.Millisecond)
+	if _, ok := tt.Find("Showcase"); !ok || v.page.Y != 0 || len(v.gone) != 1 || v.gone[0].shot != 1 || abs32(v.gone[0].page.Y-40) > 1 {
+		t.Errorf("the next page starts at its top, the one left stays where it was: %v, %v, %+v", ok, v.page.Y, v.gone)
+	}
+	// Under less motion a key scrolls at once.
+	a.Reduce = true
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if abs32(v.page.Y-40) > 1 {
+		t.Errorf("under less motion ↓ scrolls at once: %v of %v", v.page.Y, v.page.MaxY)
+	}
+	a.Reduce = false
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if v.open || a.page.kind != "reader" {
+		t.Fatalf("Esc closes the viewer alone: open %v, on %q", v.open, a.page.kind)
+	}
+	// The viewer stepped to Showcase as a pick from the index under it does: Showcase starts at its top, and 首页 keeps
+	// how far down it was read. Read on into Showcase, 首页 picked comes back where it was left, and so does Showcase.
+	if got := read(); abs32(got) > 1 {
+		t.Errorf("a page stepped to under the index starts at its top: %v read", got)
+	}
+	rp.r.Scroll.Y += 600
+	tt.Frame()
+	settle(tt)
+	left := read()
+	hx, hy = pageNameAt(t, tt, "首页")
+	tt.Move(hx, hy)
+	tt.Advance(time.Second)
+	tt.ClickAt(hx, hy)
+	// By the pointer the page left lets go where it showed while the one picked comes into focus in its place: some
+	// three frames in, on the follow spring, it is about half gone.
+	grey := func() uint8 { return tt.Image().RGBAAt(int(rp.pageBox.X+rp.pageBox.W/2), 600).R }
+	for range 3 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if g := grey(); g < 110 || g > 185 {
+		t.Errorf("the two pages do not cross: %d", g)
+	}
+	for range 15 {
+		tt.Advance(16 * time.Millisecond)
+		if g := grey(); g < 88 {
+			t.Fatalf("a darker moment between the two pages: %d", g)
+		}
+	}
+	tt.Advance(time.Second)
+	if g := grey(); g > 92 {
+		t.Errorf("crossed, 首页 alone: %d", g)
+	}
+	if got := read(); abs32(got-homeRead) > 1 {
+		t.Errorf("the page left in the viewer comes back where it was left: %v, want %v", got, homeRead)
+	}
+	tt.ClickAt(pageNameAt(t, tt, "Showcase"))
+	tt.Advance(time.Second)
+	if got := read(); left < 100 || abs32(got-left) > 1 {
+		t.Errorf("the page left comes back where it was left: %v, want %v", got, left)
 	}
 }
 
@@ -712,7 +900,7 @@ func TestWorkShotsViewer(t *testing.T) {
 	}
 	step(ui.KeyLeft, "4 / 8")
 	tt.ClickAt(640, 830)
-	if v.open || v.until.Sub(tt.Now()) != motion.TravelOut {
+	if v.open || v.until.Sub(tt.Now()) != motion.CarryFor {
 		t.Errorf("closed by the pointer, it flies back to the first screen: open %v, for %v", v.open, v.until.Sub(tt.Now()))
 	}
 	tt.Advance(time.Second)
@@ -863,7 +1051,7 @@ func TestWorkShotLateIn(t *testing.T) {
 
 // How a work's pictures show in its 16:10 frame: a website's screenshots as wide as its first fill it from the top; its
 // sections' strips and a phone's screen show whole, not blown up and cut; another gallery's square mark or poster
-// shows whole; a picture of about the frame's shape fills it.
+// shows whole; a picture of about the frame's shape fills it; a whole page of any gallery fills it from the top.
 func TestWorkFit(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -878,11 +1066,18 @@ func TestWorkFit(t *testing.T) {
 		{"a recording a little wider", 1920, 1080, false, ui.Cover},
 		{"a square mark", 1200, 1200, false, ui.Contain},
 		{"an upright poster", 1000, 1400, false, ui.Contain},
-		{"a long page of another gallery", 1400, 9000, false, ui.Contain},
+		{"a whole page of another gallery", 1400, 9000, false, ui.Cover},
 	} {
 		if got, _ := workFit(c.pw, c.ph, 1400, 1.6, c.pages); got != c.want {
 			t.Errorf("%s (%d×%d): %v, want %v", c.name, c.pw, c.ph, got, c.want)
 		}
+	}
+	// A whole page's colours and card take its top screen; a picture short of a whole page stays as it is.
+	if b := pageTop(image.NewRGBA(image.Rect(0, 0, 160, 1010))).Bounds(); b != image.Rect(0, 0, 160, 100) {
+		t.Errorf("a whole page's top screen: %v", b)
+	}
+	if b := pageTop(image.NewRGBA(image.Rect(0, 0, 160, 400))).Bounds(); b != image.Rect(0, 0, 160, 400) {
+		t.Errorf("a tall picture short of a page: %v", b)
 	}
 }
 

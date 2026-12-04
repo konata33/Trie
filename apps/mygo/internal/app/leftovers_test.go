@@ -76,13 +76,13 @@ func TestPictureViewer(t *testing.T) {
 	if !(mid.W > box.W+50 && mid.W < end.W-20) || end.W > 1120.5 || end.X < 79.5 || end.Y < 63.5-5 {
 		t.Errorf("it flies into the middle, within 80 a side and 64 above: %v, then %v", mid, end)
 	}
-	// Beside the picture: it flies back, its place empty until it lands.
+	// Beside the picture: it flies back on the standard spring, as it came, its place empty until it lands.
 	tt.ClickAt(40, 425)
 	tt.Advance(100 * time.Millisecond)
 	if v.open || rp.r.Hide == 0 {
 		t.Errorf("flying back: open %v, its place empty %v", v.open, rp.r.Hide != 0)
 	}
-	tt.Advance(250 * time.Millisecond)
+	tt.Advance(motion.CarryFor)
 	if rp.r.Hide != 0 || !tt.Focused(lobePic) {
 		t.Errorf("landed: its place shows it %v, the focus on it %v", rp.r.Hide == 0, tt.Focused(lobePic))
 	}
@@ -111,9 +111,18 @@ func TestPictureViewer(t *testing.T) {
 	if p := shown(); abs32(p.W-end.W) > 1 {
 		t.Errorf("less motion: it shows in the middle, fading in: %v", p)
 	}
+	// Nothing having left its place, the place keeps its picture under the shade, and as the large one fades out.
+	tt.Advance(50 * time.Millisecond)
+	if rp.r.Hide != 0 {
+		t.Errorf("less motion: its place shows its picture while the large one shows")
+	}
 	tt.ClickAt(40, 425)
-	if v.until.Sub(tt.Now()) != motion.DialogOut {
-		t.Errorf("less motion: it fades out on the dialog's timing, %v", v.until.Sub(tt.Now()))
+	if v.until.Sub(tt.Now()) != motion.FollowFor {
+		t.Errorf("less motion: it fades out on the follow spring's timing, %v", v.until.Sub(tt.Now()))
+	}
+	tt.Advance(50 * time.Millisecond)
+	if rp.r.Hide != 0 {
+		t.Errorf("less motion: its place shows its picture as the large one fades out")
 	}
 }
 
@@ -307,7 +316,7 @@ func TestMoonWanes(t *testing.T) {
 			if wanes := m != nil && m.started && m.from == 1; wanes == k.kbd {
 				t.Fatalf("the row's moon wanes %v", wanes)
 			}
-			tt.Advance(motion.MoonWane)
+			tt.Advance(motion.FollowFor)
 			tt.Advance(16 * time.Millisecond)
 			if a.moonBack != nil {
 				t.Error("the moon rests where the reader left it")

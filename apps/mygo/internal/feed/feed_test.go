@@ -1,8 +1,10 @@
 package feed
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"trie/internal/library"
@@ -171,4 +173,82 @@ func TestSectionLink(t *testing.T) {
 	f := parse(t, atom, "https://writer.example/atom.xml")
 	logo, post := f.Articles[0], f.Articles[1]
 	equal(t, []any{logo.URL, str(logo.FeedBody.BaseURL), str(post.FeedBody.BaseURL)}, []any{"https://writer.example/design/", "https://writer.example/design/#2026-07-squawkbox", "https://writer.example/blog/post/"}, "bases")
+}
+
+// Media RSS's content, description and title attach a picture or a film; the entry's own say what it is.
+func TestMediaRSSLeavesTheEntryItsOwn(t *testing.T) {
+	raw := `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><title>Writer</title><entry>
+	  <media:title>A film</media:title><title>Post</title><media:content url="/pic.jpg" medium="image"/>
+	  <content type="html">&lt;p&gt;Actual text&lt;/p&gt;</content><link href="/post"/></entry></feed>`
+	a := parse(t, raw, "https://writer.example/feed").Articles[0]
+	if a.Title != "Post" || a.FeedBody == nil || !strings.Contains(a.FeedBody.HTML, "Actual text") || a.Image.Value == nil {
+		t.Fatalf("the entry's own title and body, the media its picture: %+v %+v", a, a.FeedBody)
+	}
+}
+
+// An entry's page link stands before a PDF it offers first; an Atom title in text keeps its angle brackets.
+func TestAtomPageLinkAndTextTitle(t *testing.T) {
+	raw := `<feed xmlns="http://www.w3.org/2005/Atom"><title>Writer</title><entry><title type="text">How to use &lt;details&gt; in HTML</title>
+	  <link rel="alternate" href="/post.pdf" type="application/pdf"/><link rel="alternate" href="/post" type="text/html"/></entry></feed>`
+	a := parse(t, raw, "https://writer.example/feed").Articles[0]
+	if a.URL != "https://writer.example/post" || a.Title != "How to use <details> in HTML" {
+		t.Fatalf("%s %q", a.URL, a.Title)
+	}
+}
+
+// A document past the depth limit is refused before it costs much: namespaces declared at every level copy no more
+// than the limit's worth.
+func TestDeepFeedRefusedEarly(t *testing.T) {
+	var open, close strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&open, `<d xmlns:p%d="urn:x:%d">`, i, i)
+		close.WriteString("</d>")
+	}
+	raw := rss(open.String() + close.String())
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Parse(raw, "https://writer.example/feed")
+	runtime.ReadMemStats(&after)
+	if err == nil || err.Error() != errDeep().Error() {
+		t.Fatalf("refused as too deep: %v", err)
+	}
+	if spent := after.TotalAlloc - before.TotalAlloc; spent > 8<<20 {
+		t.Errorf("%d MB spent before refusing", spent>>20)
+	}
+}
+
+// A film's media:content gives way to its media:thumbnail as the entry's picture.
+func TestFilmAttachmentLeavesItsThumbnail(t *testing.T) {
+	xml := `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+	<title>Writer</title><link>https://writer.example/</link>
+	<item><title>Film</title><link>https://writer.example/film</link>
+	<media:content url="https://cdn.example/film.mp4" medium="video" type="video/mp4"/>
+	<media:thumbnail url="https://cdn.example/cover.jpg"/>
+	</item></channel></rss>`
+	f, err := Parse(xml, "https://writer.example/feed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Articles[0].Image.Value; got == nil || *got != "https://cdn.example/cover.jpg" {
+		t.Fatalf("attached: %v", got)
+	}
+}
+
+// A film and its thumbnail in a media:group: the thumbnail is the entry's picture.
+func TestGroupedFilmLeavesItsThumbnail(t *testing.T) {
+	xml := `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+	<title>Writer</title><link>https://writer.example/</link>
+	<item><title>Film</title><link>https://writer.example/film</link>
+	<media:group>
+	  <media:content url="https://cdn.example/film.mp4" medium="video" type="video/mp4"/>
+	  <media:thumbnail url="https://cdn.example/cover.jpg"/>
+	</media:group>
+	</item></channel></rss>`
+	f, err := Parse(xml, "https://writer.example/feed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Articles[0].Image.Value; got == nil || *got != "https://cdn.example/cover.jpg" {
+		t.Fatalf("attached: %v", got)
+	}
 }

@@ -1,8 +1,9 @@
 package extract
 
-// shikiLanguages are the keys of shiki 4.5.0's bundledLanguages (names and aliases): the reader format keeps a code
-// block's requested language when it is one of them and calls it "text" otherwise.
-var shikiLanguages = set(`abap actionscript-3 ada ahk ahk2 angular-html angular-ts apache apex apl applescript ara asciidoc asm astro awk
+// shikiLanguages are the keys of shiki 4.5.0's bundledLanguages (names and aliases), and ansi, the terminal output Shiki
+// reads with no grammar: the reader format keeps a code block's requested language when it is one of them and calls it
+// "text" otherwise.
+var shikiLanguages = set(`ansi abap actionscript-3 ada ahk ahk2 angular-html angular-ts apache apex apl applescript ara asciidoc asm astro awk
 ballerina bat beancount berry bibtex bicep bird2 blade bsl c c3 cadence cairo chapel clarity clojure cmake cobol
 codeowners codeql coffee common-lisp coq cpp crystal csharp css csv cue cypher d dart dax desktop diff docker dotenv
 dream-maker edge elixir elm emacs-lisp erb erlang fennel fish fluent fortran-fixed-form fortran-free-form fsharp

@@ -3,10 +3,15 @@
 package video
 
 import (
+	"context"
+	"fmt"
+	"image"
 	"image/color"
+	"image/jpeg"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -115,4 +120,101 @@ func TestBroken(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// The stills crowd where a film changes: a short flurry in a long hold gets most of them, the hold still shows, and
+// the first and last frames are always kept; a film that never changes keeps those two; one with few frames keeps all.
+func TestPickStills(t *testing.T) {
+	var times []time.Duration
+	var change []float64
+	for i := range 600 { // 10 s at 60 fps, still but for a flurry from 4 s to 4.5 s
+		times = append(times, time.Duration(i)*time.Second/60)
+		c := 0.0
+		if i >= 240 && i < 270 {
+			c = 0.05
+		}
+		change = append(change, c)
+	}
+	keep := pickStills(times, change, 10*time.Second, 16)
+	if len(keep) > 16 || keep[0] != 0 || keep[len(keep)-1] != 599 {
+		t.Fatalf("kept %v", keep)
+	}
+	flurry, after := 0, 0
+	for _, i := range keep {
+		switch {
+		case i >= 240 && i <= 270:
+			flurry++
+		case i > 300:
+			after++
+		}
+	}
+	if flurry < 8 || after == 0 {
+		t.Errorf("the flurry has %d stills, the hold after it %d: %v", flurry, after, keep)
+	}
+	if k := pickStills(times, make([]float64, 600), 10*time.Second, 16); len(k) != 2 {
+		t.Errorf("a still film keeps %v", k)
+	}
+	if k := pickStills(times[:5], change[:5], 100*time.Millisecond, 16); len(k) != 5 {
+		t.Errorf("a short film keeps %v", k)
+	} // A cut at 5 s in a film that barely moves: the frame before it and the one after, not a run after it.
+	cut := make([]float64, 600)
+	for i := range cut {
+		cut[i] = 0.001
+	}
+	cut[300] = 0.9
+	k := pickStills(times, cut, 10*time.Second, 16)
+	if !slices.Contains(k, 299) || !slices.Contains(k, 300) || slices.Contains(k, 301) || slices.Contains(k, 302) {
+		t.Errorf("a cut keeps %v", k)
+	}
+}
+
+// Every change of the test clip is a still, at the time it shows, and the sheet lays them out in rows of four.
+func TestStills(t *testing.T) {
+	for _, name := range []string{"h264.mp4", "hevc.mp4"} {
+		dir := filepath.Join(t.TempDir(), "frames")
+		film, err := Frames(context.Background(), filepath.Join("testdata", name), dir, StillsMost)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if film.W != 64 || film.H != 48 || film.Length != 700*time.Millisecond || len(film.Stills) != len(clip) {
+			t.Fatalf("%s: %+v", name, film)
+		}
+		var at time.Duration
+		for i, w := range clip {
+			st := film.Stills[i]
+			if st.At != at || st.File != fmt.Sprintf("%02d-%.2fs.jpg", i+1, at.Seconds()) {
+				t.Errorf("%s: still %d is %+v", name, i, st)
+			}
+			img := decodeJPEG(t, filepath.Join(dir, st.File))
+			r, g, b, _ := img.At(32, 24).RGBA()
+			if px := (color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}); !near(px, w.c) {
+				t.Errorf("%s: %s is %v, want %v", name, st.File, px, w.c)
+			}
+			at += w.d
+		}
+		if sheet := decodeJPEG(t, filepath.Join(dir, "sheet.jpg")).Bounds(); sheet.Dx() != 4*480+3*4 || sheet.Dy() != 2*360+4 {
+			t.Errorf("%s: the sheet is %v", name, sheet)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "frames")
+	if _, err := Frames(context.Background(), "frames.go", dir, StillsMost); err == nil {
+		t.Error("a Go file gives stills")
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("a file that gives no stills left a folder")
+	}
+}
+
+func decodeJPEG(t *testing.T, path string) image.Image {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := jpeg.Decode(f)
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return img
 }

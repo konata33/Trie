@@ -53,6 +53,9 @@ type ArticleSnapshot struct {
 	VerificationLabel string   `json:"verificationLabel"`
 	// What a design work kept from Explore is shelved under there (landing, portfolio, motion, type, brand).
 	Kinds []string `json:"kinds,omitempty"`
+	// A picture the feed attaches to the post outside its body (Media RSS, an image enclosure), which stands for a post
+	// whose body has none (refreshPreview).
+	Image *string `json:"image,omitempty"`
 }
 
 type ReviewItem struct {
@@ -128,53 +131,13 @@ type ReadingPositionInput struct {
 	Offset         float64 `json:"offset"`
 	ScrollTop      float64 `json:"scrollTop"`
 	Progress       float64 `json:"progress"`
+	// Page is the page of a work read page by page the place is on, 0 for its first one and for an article.
+	Page int `json:"page,omitempty"`
 }
 
 type ReadingPosition struct {
 	ReadingPositionInput
 	UpdatedAt string `json:"updatedAt"`
-}
-
-// ClipInput is a passage to keep; CreatedAt is empty for now, or the time of a clip being restored.
-type ClipInput struct {
-	ID              string        `json:"id"`
-	ArticleID       string        `json:"articleID"`
-	Text            string        `json:"text"`
-	Note            string        `json:"note"`
-	UnitID          *string       `json:"unitID"`
-	ContentRevision *string       `json:"contentRevision"`
-	CreatedAt       string        `json:"createdAt,omitempty"`
-	Pictures        []ClipPicture `json:"pictures,omitempty"`
-}
-
-// ClipPicture is a picture of the body inside a clip's passage: the reader
-// unit of its img, and where it stands in the clip's text.
-type ClipPicture struct {
-	Unit string `json:"unit"`
-	At   int    `json:"at"` // in runes of Text: the picture stands before the words from here on
-}
-
-// Clip is a passage the reader kept. The citation is captured when the clip
-// is made, so exports stay stable even if the feed later renames the article.
-type Clip struct {
-	ID              string        `json:"id"`
-	ArticleID       string        `json:"articleID"`
-	Text            string        `json:"text"`
-	Note            string        `json:"note"`
-	UnitID          *string       `json:"unitID"`
-	ContentRevision *string       `json:"contentRevision"`
-	CreatedAt       string        `json:"createdAt"`
-	UpdatedAt       string        `json:"updatedAt"`
-	Citation        Citation      `json:"citation"`
-	Pictures        []ClipPicture `json:"pictures,omitempty"`
-}
-
-type Citation struct {
-	Title       string   `json:"title"`
-	URL         string   `json:"url"`
-	SourceName  string   `json:"sourceName"`
-	Authors     []string `json:"authors"`
-	PublishedAt *string  `json:"publishedAt"`
 }
 
 // LibraryState is the whole library as the interface shows it.
@@ -185,7 +148,6 @@ type LibraryState struct {
 	Sources     []Source     `json:"sources"`
 	Articles    []Article    `json:"articles"`
 	ReviewItems []ReviewItem `json:"reviewItems"`
-	Clips       []Clip       `json:"clips"`
 	Summary     Summary      `json:"summary"`
 }
 
@@ -228,19 +190,6 @@ type SetSubscription struct {
 	Subscribed bool   `json:"subscribed"`
 }
 
-type AddClip struct {
-	Clip ClipInput `json:"clip"`
-}
-
-type UpdateClipNote struct {
-	ID   string `json:"id"`
-	Note string `json:"note"`
-}
-
-type DeleteClip struct {
-	ID string `json:"id"`
-}
-
 // Keep keeps an article met outside the subscriptions (a post read from
 // Explore) under its author's source, which is added unsubscribed when the
 // library has none. An article the library already has at the address
@@ -259,9 +208,6 @@ func (SetReadBatch) action() string    { return "set-read-batch" }
 func (RenameSource) action() string    { return "rename-source" }
 func (SetSubscription) action() string { return "set-subscription" }
 func (Keep) action() string            { return "keep" }
-func (AddClip) action() string         { return "add-clip" }
-func (UpdateClipNote) action() string  { return "update-clip-note" }
-func (DeleteClip) action() string      { return "delete-clip" }
 
 func (a ToggleFavorite) MarshalJSON() ([]byte, error)  { type t ToggleFavorite; return typed(a, t(a)) }
 func (a SetFavorites) MarshalJSON() ([]byte, error)    { type t SetFavorites; return typed(a, t(a)) }
@@ -269,9 +215,6 @@ func (a MarkRead) MarshalJSON() ([]byte, error)        { type t MarkRead; return
 func (a SetReadBatch) MarshalJSON() ([]byte, error)    { type t SetReadBatch; return typed(a, t(a)) }
 func (a RenameSource) MarshalJSON() ([]byte, error)    { type t RenameSource; return typed(a, t(a)) }
 func (a SetSubscription) MarshalJSON() ([]byte, error) { type t SetSubscription; return typed(a, t(a)) }
-func (a AddClip) MarshalJSON() ([]byte, error)         { type t AddClip; return typed(a, t(a)) }
-func (a UpdateClipNote) MarshalJSON() ([]byte, error)  { type t UpdateClipNote; return typed(a, t(a)) }
-func (a DeleteClip) MarshalJSON() ([]byte, error)      { type t DeleteClip; return typed(a, t(a)) }
 
 // typed writes fields with the action's type first.
 func typed(a LibraryAction, fields any) ([]byte, error) {
@@ -347,14 +290,25 @@ type GalleryWork struct {
 		Name   string      `json:"name"`
 		Image  *string     `json:"image"`
 		Source MaybeString `json:"source,omitzero"`
+		// Film is the clip the shot is the still of, by its address (Awwwards' elements); the reader shows the still.
+		Film *string `json:"film,omitempty"`
 	} `json:"sections"`
-	Poster       *string     `json:"poster"`
+	Poster *string `json:"poster"`
+	// PosterSecond tells the gallery shows its first section (its recording) above its poster.
+	PosterSecond bool `json:"posterSecond,omitempty"`
+	// PosterName is what the gallery calls its poster; "" when it gives it no name.
+	PosterName   string      `json:"posterName,omitempty"`
 	Video        *string     `json:"video"`
 	PosterSource MaybeString `json:"posterSource,omitzero"`
 	VideoSource  MaybeString `json:"videoSource,omitzero"`
+	// VideoURL is the recording's own address, kept also when the recording itself is: a capture links it rather
+	// than copying the film.
+	VideoURL *string `json:"videoURL,omitempty"`
 	// FromPage is a work read from the gallery's own entry page, not stood from its feed's card; a card is read again
 	// when it is opened.
 	FromPage bool `json:"fromPage,omitempty"`
+	// Whole is a work whose whole pages are kept whole, each one picture, not cut into screens as before.
+	Whole bool `json:"whole,omitempty"`
 }
 
 type Heading struct {
@@ -399,6 +353,14 @@ type ArticleContent struct {
 	FromCache         bool                  `json:"fromCache"`
 	RefreshError      *string               `json:"refreshError,omitempty"`
 	FeedVersion       *string               `json:"feedVersion,omitempty"`
+	// TriedFeedVersion is the version of the feed's body a read last tried and did not keep, the kept body being
+	// better; FeedVersion stays the version the kept body was read from. Opening the article does not read it again.
+	TriedFeedVersion *string `json:"triedFeedVersion,omitempty"`
+	// Byline is the article's author as its page declares it, "" when the page names none or was not read.
+	Byline string `json:"byline,omitempty"`
+	// StandsIn is a read's, never stored: its body stands in for a page that could not be read, a feed's body or a
+	// work built from its feed's card.
+	StandsIn bool `json:"-"`
 }
 
 // Site is where a source lives, for its first screen.

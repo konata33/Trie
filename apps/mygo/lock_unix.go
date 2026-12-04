@@ -11,9 +11,10 @@ import (
 
 // lockLibrary takes the library in dir for this app alone: one window of
 // the app opens a library at a time. It holds trie.lock with flock for as
-// long as the returned file stays open.
+// long as the returned file stays open, beside the library's database where
+// its links lead: two folders whose library.sqlite is one file are one library.
 func lockLibrary(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, "trie.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(resolve(database(dir))), "trie.lock"), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}

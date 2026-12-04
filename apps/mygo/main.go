@@ -9,6 +9,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -24,12 +25,14 @@ import (
 	"trie/internal/app"
 	"trie/internal/explore"
 	"trie/internal/library"
+	"trie/internal/linkicons"
 	// The interface in English and Chinese: English, the app's own, for any
 	// reader whose system is not in Chinese (DESIGN.md, Copy).
 	"trie/internal/locales"
 	"trie/internal/reader"
 	"trie/internal/reading"
 	"trie/internal/subscription"
+	"trie/internal/triemcp"
 )
 
 // icon is the app icon. A plain executable (go run) has no bundle to take
@@ -55,10 +58,32 @@ func dataDir(env string, home string, release bool) (string, error) {
 		return "", fmt.Errorf("TRIE_DATA_DIR must be absolute: %q", env)
 	}
 	dir := filepath.Clean(env)
-	if within(dir, real) {
+	// The folder, or its database linked to the real one's, wherever that lies.
+	if within(dir, real) || within(database(dir), real) || sameFile(database(dir), database(real)) {
 		return "", fmt.Errorf("TRIE_DATA_DIR is the real library (%s): run from source, the app opens only a copy of it", real)
 	}
 	return dir, nil
+}
+
+// database is the library file in dir.
+func database(dir string) string { return filepath.Join(dir, "library.sqlite") }
+
+// sameFile tells whether paths a and b are one file, through their links; false when either is missing.
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	y, err2 := os.Stat(b)
+	return err == nil && err2 == nil && os.SameFile(x, y)
+}
+
+// release tells a build made for release (mygo build), which opens the real library by default: by the mark mygo build
+// links in alone. MyGo also takes MYGO_ENV=production as one; set, it makes no run from source one, nor keeps a release
+// build from being one. Asked as the app starts, before anything else reads the environment.
+func release() bool {
+	if v, set := os.LookupEnv("MYGO_ENV"); set {
+		os.Unsetenv("MYGO_ENV")
+		defer os.Setenv("MYGO_ENV", v)
+	}
+	return !mygo.IsDev()
 }
 
 // errHeld is why a library stays closed: another window of this app has it
@@ -101,9 +126,50 @@ func resolve(p string) string {
 	return p
 }
 
-func main() {
+// serveMCP is `Trie mcp`: the agent interface over stdin and stdout, on the
+// library mcpDir names. It takes no lock and opens no database.
+func serveMCP(args []string) error {
 	home, _ := os.UserHomeDir()
-	dir, err := dataDir(os.Getenv("TRIE_DATA_DIR"), home, !mygo.IsDev())
+	dir, err := mcpDir(args, home, release())
+	if err != nil {
+		return err
+	}
+	return triemcp.Run(context.Background(), dir, os.Stdin, os.Stdout)
+}
+
+// mcpDir is the library `Trie mcp` reads: --data-dir, as an absolute path. Without
+// it a release build reads the real library; a development build needs it, and
+// reads only a copy of the real one.
+func mcpDir(args []string, home string, release bool) (string, error) {
+	real := filepath.Join(home, "Library", "Application Support", "Trie")
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	lib := fs.String("data-dir", "", "the library to read, as an absolute path")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	switch {
+	case *lib == "" && release:
+		return real, nil
+	case *lib == "":
+		return "", errors.New("--data-dir is not set: point it at a copy of the library, as an absolute path")
+	case !filepath.IsAbs(*lib):
+		return "", fmt.Errorf("--data-dir must be absolute: %q", *lib)
+	case !release && within(*lib, real):
+		return "", fmt.Errorf("--data-dir is the real library (%s): a development build reads only a copy of it", real)
+	}
+	return filepath.Clean(*lib), nil
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := serveMCP(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "trie mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	home, _ := os.UserHomeDir()
+	dir, err := dataDir(os.Getenv("TRIE_DATA_DIR"), home, release())
 	if err != nil {
 		log.Fatal("trie: ", err)
 	}
@@ -117,7 +183,7 @@ func main() {
 	}
 	defer held.Close()
 	seed := library.Snapshot{Version: 1, AsOf: time.Now().Format("2006-01-02")}
-	store, err := library.Open(filepath.Join(dir, "library.sqlite"), seed)
+	store, err := library.Open(database(dir), seed)
 	if err != nil {
 		refuse(err)
 		return
@@ -147,7 +213,17 @@ func main() {
 	if err != nil {
 		log.Fatal("trie: ", err)
 	}
-	ex = explore.Open(filepath.Join(resources, "explore"), dir, store, subs, reader, func() {
+	// What Explore downloads is kept apart from the library, in the system's caches folder; a publishing run keeps it
+	// in its library, which the snapshot's job keeps from run to run.
+	exDir := dir
+	if os.Getenv("TRIE_PUBLISH_EXPLORE") == "" {
+		if cache, err := explore.CacheDir(dir); err != nil {
+			log.Print("trie: ", err)
+		} else {
+			exDir = cache
+		}
+	}
+	ex = explore.Open(filepath.Join(resources, "explore"), exDir, store, subs, reader, func() {
 		post(func() {
 			// Publishing, there is no app to tell.
 			if a != nil {
@@ -165,24 +241,52 @@ func main() {
 		}
 		return
 	}
+	// The figures an article's page draws with its own elements are taken from the page in hidden windows, as Explore
+	// takes sites' first screens.
+	reader.Figures = ex.Figures
+	// The icons of the sites articles' links go to are kept beside what Explore downloads, in the system's caches
+	// folder, never in the library: without that folder there are none. One that comes in redraws.
+	var linkIcons *linkicons.Service
+	if exDir != dir {
+		linkIcons = linkicons.New(filepath.Join(exDir, "link-icons"), nil, func() { post(func() {}) })
+	}
 	// Sources subscribed before subscriptions took the catalog's name take it now.
 	if err := store.AdoptNames(ex.NameFor); err != nil {
 		log.Print("trie: ", err)
 	}
+	// What Explore keeps is trimmed as the app opens, before Explore reads or writes a picture.
+	ex.Trim(explore.CacheLimit)
+	steps := os.Getenv("TRIE_PLAY")
 	a, err = app.New(app.Options{
 		DataDir:       dir,
 		Store:         store,
 		Reading:       reader,
 		Subscriptions: subs,
 		Explore:       ex,
+		LinkIcons:     linkIcons,
 		Post:          post,
 		Refresh:       os.Getenv("TRIE_NO_REFRESH") == "",
 		SetLocale:     mygo.App.SetLocale,
+		Play:          steps != "",
+		NewWebView: func(o mygo.WebViewOptions) (*mygo.WebView, error) {
+			if w := win.Load(); w != nil {
+				return w.NewWebView(o)
+			}
+			return nil, errors.New("Trie's window is closed")
+		},
+		Raise: func() {
+			if w := win.Load(); w != nil {
+				if w.IsMinimized() {
+					w.Restore()
+				}
+				w.Show()
+				w.Focus()
+			}
+		},
 	})
 	if err != nil {
 		log.Fatal("trie: ", err)
 	}
-	steps := os.Getenv("TRIE_PLAY")
 	mygo.App.SetName("Trie")
 	mygo.App.WhenReady(func() {
 		if !mygo.App.IsPackaged() {
@@ -202,7 +306,8 @@ func main() {
 				Hidden: steps != "",
 			})
 			win.Store(w)
-			w.OnClosed(func() { win.CompareAndSwap(w, nil) })
+			// Closed, the app stays in the Dock: what plays lets go (App.WindowClosed).
+			w.OnClosed(func() { win.CompareAndSwap(w, nil); a.WindowClosed() })
 		}
 		open()
 		keepOpen(func() {
@@ -211,7 +316,7 @@ func main() {
 			} else if w.IsMinimized() {
 				w.Restore()
 			}
-		}, func() { ex.Stop(); a.StopPacks() })
+		}, func() { a.Quitting(); ex.Stop(); linkIcons.Stop(); a.StopPacks(); a.StopDirections() })
 		if steps != "" {
 			// On the display that draws finest, so that runs time the same pixels wherever the pointer is.
 			d := mygo.Display{ScaleFactor: 0}

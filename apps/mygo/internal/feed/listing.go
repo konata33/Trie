@@ -202,10 +202,13 @@ func sixtyFPSShots(doc *html.Node) []listed {
 			continue
 		}
 		var it listed
+		// The shot's name is on its own link; a link round its film says nothing.
 		for _, a := range elements(post, "a") {
 			if href := value(a, "href"); strings.HasPrefix(href, "./shots/") && !strings.HasPrefix(href, "./shots/filter") {
-				it.url, it.title = href, plain(text(a))
-				break
+				if title := plain(text(a)); title != "" {
+					it.url, it.title = href, title
+					break
+				}
 			}
 		}
 		if videos := elements(post, "video"); len(videos) > 0 {
@@ -218,14 +221,16 @@ func sixtyFPSShots(doc *html.Node) []listed {
 	return out
 }
 
-// codropsPosts are the posts Codrops lists on its front page: each one's page and name from its title, its featured
-// picture (the largest size up to 1600 wide) and its day, which its address carries.
+// codropsPosts are the posts Codrops lists on its front page or on a section's page (a category's or a tag's): each
+// one's page and name from its title, its featured picture (the largest size up to 1600 wide) and its day, which its
+// address carries.
 func codropsPosts(doc *html.Node) []listed {
 	var out []listed
 	for _, post := range elements(doc, "article") {
 		var it listed
+		archive := words(value(post, "class"), "ct-box--archive") // a section's page, its titles bare
 		for _, h := range elements(post, "h2") {
-			if links := elements(h, "a"); words(value(h, "class"), "ct-latest-title") && len(links) > 0 {
+			if links := elements(h, "a"); (archive || words(value(h, "class"), "ct-latest-title")) && len(links) > 0 && it.url == "" {
 				it.url, it.title = value(links[0], "href"), plain(text(links[0]))
 			}
 		}
@@ -404,9 +409,12 @@ func typeTodayPosts(doc *html.Node) []listed {
 		}
 	}
 	var out []listed
-	seen := map[string]bool{}
-	var walk func(any)
-	walk = func(v any) {
+	// A post the data names twice (the journal's list, and a post's related reading) is one: the journal's own record
+	// (pageProps.data) stands for it, else the record nearest the top of the data, and fills in what it lacks from the
+	// others, whatever order the map is walked in.
+	at, depth := map[string]int{}, map[string]int{}
+	var walk func(any, int)
+	walk = func(v any, d int) {
 		switch v := v.(type) {
 		case map[string]any:
 			if a, ok := v["attributes"].(map[string]any); ok && v["type"] == "posts" {
@@ -417,21 +425,41 @@ func typeTodayPosts(doc *html.Node) []listed {
 				if img, ok := a["preview_image"].(map[string]any); ok {
 					picture, _ = img["url"].(string)
 				}
-				if slug != "" && plain(title) != "" && !seen[slug] {
-					seen[slug] = true
-					out = append(out, listed{url: "/en/journal/" + slug, title: plain(title), picture: picture, at: day})
+				if slug != "" && plain(title) != "" {
+					it := listed{url: "/en/journal/" + slug, title: plain(title), picture: picture, at: day}
+					i, known := at[slug]
+					switch {
+					case !known:
+						at[slug], depth[slug] = len(out), d
+						out = append(out, it)
+					case d < depth[slug]:
+						depth[slug] = d
+						it.picture, it.at = cmp.Or(it.picture, out[i].picture), cmp.Or(it.at, out[i].at)
+						out[i] = it
+					default:
+						out[i].picture, out[i].at = cmp.Or(out[i].picture, it.picture), cmp.Or(out[i].at, it.at)
+					}
 				}
 			}
 			for _, x := range v {
-				walk(x)
+				walk(x, d+1)
 			}
 		case []any:
 			for _, x := range v {
-				walk(x)
+				walk(x, d+1)
 			}
 		}
 	}
-	walk(data)
+	journal := data
+	for _, key := range []string{"props", "pageProps", "data"} {
+		m, _ := journal.(map[string]any)
+		journal = m[key]
+	}
+	walk(journal, 0)
+	for slug := range depth {
+		depth[slug] = -1 // nearer the top than any record walked next
+	}
+	walk(data, 0)
 	// The data is a map: the day orders them, and the address those of one day.
 	slices.SortFunc(out, func(x, y listed) int { return cmp.Or(strings.Compare(y.at, x.at), strings.Compare(x.url, y.url)) })
 	return out

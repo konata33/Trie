@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	xdraw "golang.org/x/image/draw"
 
 	"trie/internal/library"
 	"trie/internal/locales"
@@ -33,30 +34,157 @@ import (
 // screen on the screenshot ground, its parts as a contact sheet, who made it
 // with the way to the real site, and the labelled facts after the words.
 
-// workImage decodes a data: picture of a work, once.
-func (a *App) workImage(key string, data *string) *ui.Bitmap {
+// A work's pictures as its page shows them (thumb): the index of its pages and the frames go by their sizes, read from
+// their headers; the strip shows small copies; the first screen, the page read and the viewer show a picture whole,
+// decoded as it is wanted and let go once it no longer shows, of the open work within keepWork (keepWorkPictures).
+const (
+	// smallW is the widest a picture's copy for the strip is: a shot of the strip in the wide column at 2x, 2 × 162, with
+	// room for one a little wider than its frame that fills it (workFit's 12%).
+	smallW = 400
+	// keepWork is how many pixels of the open work's pictures stay decoded whole once they no longer show, those shown
+	// last first: 128 MiB at 4 bytes a pixel.
+	keepWork = 32 << 20
+)
+
+// workThumb is picture key of rp's work, whose data is data, with its size read from its header, once; nil for none.
+func (a *App) workThumb(rp *readerPage, key string, data *string) *thumb {
 	if data == nil || !strings.HasPrefix(*data, "data:image/") {
 		return nil
 	}
 	if t, ok := a.thumbs["work:"+key]; ok {
+		return t
+	}
+	t := &thumb{of: rp.id}
+	a.thumbs["work:"+key] = t
+	_, b64, ok := strings.Cut(*data, ";base64,")
+	// The header is in a picture's first bytes, but for a JPEG's long metadata: then the whole tells.
+	head, _ := base64.StdEncoding.DecodeString(b64[:min(len(b64), 1<<16)&^3])
+	c, _, err := image.DecodeConfig(bytes.NewReader(head))
+	if err != nil && len(b64) > 1<<16 {
+		all, _ := base64.StdEncoding.DecodeString(b64)
+		c, _, err = image.DecodeConfig(bytes.NewReader(all))
+	}
+	t.size, t.failed = [2]int{c.Width, c.Height}, !ok || err != nil
+	return t
+}
+
+// workImage is picture t, of data, whole: decoded at once, or, for a whole page (longPage), which takes a while, off the
+// window's thread, nil until it lands, when arrived is called; stageComing tells it on its way meanwhile. Wanted while
+// it is decoded for its small copy alone, that decode brings it whole too. A page laid out unseen (warming) lays it out
+// by its size, and asks for nothing.
+func (a *App) workImage(t *thumb, data string, arrived func()) *ui.Bitmap {
+	if a.warming {
 		return t.img
 	}
-	t := &thumb{done: true}
-	if _, b64, ok := strings.Cut(*data, ";base64,"); ok {
-		if b, err := base64.StdEncoding.DecodeString(b64); err == nil {
-			img := reader.WebP(b)
-			if img == nil {
-				img, _, _ = image.Decode(bytes.NewReader(b))
-			}
-			if img != nil {
-				t.img, t.edges = ui.NewBitmap(img), edgesOf(img)
-			} else {
-				t.img, _ = ui.DecodeBitmap(b)
-			}
+	t.used = a.frameAt
+	switch {
+	case t.img != nil || !t.ok():
+	case t.busy:
+		t.whole.Store(true)
+	default:
+		a.decodeWork(t, data, true, arrived)
+	}
+	return t.img
+}
+
+// workSmall is picture t's copy for the strip, decoded as workImage decodes it.
+func (a *App) workSmall(t *thumb, data string, arrived func()) *ui.Bitmap {
+	if t.small == nil && !t.busy && t.ok() && !a.warming {
+		a.decodeWork(t, data, false, arrived)
+	}
+	return t.small
+}
+
+// decodeWork decodes picture t from data, a data URL: its small copy and its edges' colours, unless it has them, and,
+// whole, or wanted whole meanwhile (t.whole), the picture whole too; at once, or a whole page off the window's thread,
+// arrived called as it lands.
+func (a *App) decodeWork(t *thumb, data string, whole bool, arrived func()) {
+	keep := t.small != nil // the small copy made before stays, and its edges
+	if whole {
+		t.whole.Store(true)
+	}
+	// m is the picture decoded, nil when it does not decode.
+	decode := func() (m image.Image, img, small *ui.Bitmap, edges [4]ui.Color) {
+		_, b64, _ := strings.Cut(data, ";base64,")
+		b, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return
+		}
+		if m = reader.WebP(b); m == nil {
+			m, _, _ = image.Decode(bytes.NewReader(b))
+		}
+		if m == nil {
+			return
+		}
+		if !keep {
+			small, edges = ui.NewBitmap(shrink(pageTop(m), smallW, xdraw.BiLinear)), edgesOf(m)
+		}
+		if t.whole.Load() {
+			img = ui.NewBitmap(m)
+		}
+		return m, img, small, edges
+	}
+	land := func(m image.Image, img, small *ui.Bitmap, edges [4]ui.Color) {
+		t.busy, t.failed = false, m == nil
+		t.whole.Store(false)
+		if !keep {
+			t.small, t.edges = small, edges
+		}
+		if img != nil {
+			t.img = img
 		}
 	}
-	a.thumbs["work:"+key] = t
-	return t.img
+	if t.size[1] < longPage*t.size[0] {
+		land(decode())
+		return
+	}
+	t.busy = true
+	a.do(func() func() {
+		m, img, small, edges := decode()
+		return func() {
+			if m != nil && img == nil && t.whole.Load() {
+				// Wanted whole after the decode looked: whole from the pixels it decoded, still off the window's thread.
+				a.do(func() func() {
+					img := ui.NewBitmap(m)
+					return func() { land(m, img, small, edges); arrived() }
+				})
+				return
+			}
+			land(m, img, small, edges)
+			arrived()
+		}
+	})
+}
+
+// keepWorkPictures lets go of the work pictures decoded whole that this frame did not show: a work's not open, and, past
+// keepWork, the open work's, those shown longest ago first; their sizes and small copies stay. The pictures of a reader
+// let go (letReaderGo) go with it.
+func (a *App) keepWorkPictures() {
+	open := ""
+	if a.page.kind == "reader" {
+		open = a.page.id
+	}
+	var kept []*thumb
+	n := 0
+	for k, t := range a.thumbs {
+		switch {
+		case a.readers[t.of] == nil:
+			delete(a.thumbs, k)
+		case t.img == nil:
+		case t.used.Equal(a.frameAt):
+			n += t.size[0] * t.size[1]
+		case t.of == open:
+			kept = append(kept, t)
+		default:
+			t.img = nil
+		}
+	}
+	slices.SortFunc(kept, func(x, y *thumb) int { return y.used.Compare(x.used) })
+	for _, t := range kept {
+		if n += t.size[0] * t.size[1]; n > keepWork {
+			t.img = nil
+		}
+	}
 }
 
 // edgesOf are the colours of img's top, right, bottom and left edges, each where most of it is one colour (within 12
@@ -102,15 +230,45 @@ func edgesOf(img image.Image) (sides [4]ui.Color) {
 	return sides
 }
 
-// workFit is how a picture pw × ph shows in a frame ratio wide to its height, whose first picture is fw wide. Of about
-// the frame's shape (within 12%) it fills it. A gallery of websites (pages) shows screenshots of them: one as wide as
+// longPage is how many times its width a work's picture is tall to be a whole page: its frame, its place in the strip,
+// its colours and its card take the page's top screen, 16:10; the viewer shows the whole of it.
+const longPage = 3
+
+// pageTop is img's top screen, 16:10, when it is a whole page (longPage); else img.
+func pageTop(img image.Image) image.Image {
+	if img == nil || img.Bounds().Dy() < longPage*img.Bounds().Dx() {
+		return img
+	}
+	if s, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		return s.SubImage(topWindow(img.Bounds()))
+	}
+	return img
+}
+
+// topWindow is the 16:10 window onto the top of a picture of bounds b: its
+// whole width, or the middle of a wide one; a pixel at least each way of a
+// picture so small that the window's sides round to none.
+func topWindow(b image.Rectangle) image.Rectangle {
+	w, h := b.Dx(), b.Dy()
+	cw, ch := w, max(1, w*10/16)
+	if ch > h {
+		cw, ch = max(1, h*16/10), h
+	}
+	x := b.Min.X + (w-cw)/2
+	return image.Rect(x, b.Min.Y, x+cw, b.Min.Y+ch)
+}
+
+// workFit is how a picture pw × ph shows in a frame ratio wide to its height, whose first picture is fw wide. A whole
+// page (longPage) fills the frame from the top. Of about the frame's shape (within 12%) it fills it. A gallery of websites (pages) shows screenshots of them: one as wide as
 // the first and as tall as the frame or taller fills the frame from the top, as a page's top shows; a strip wider than
 // the frame (a section) or a narrower screen (a phone's) shows whole in the middle, rather than blown up and cut. Any
 // other gallery's pictures are works in themselves, a square mark, an upright poster: they show whole.
 func workFit(pw, ph, fw int, ratio float32, pages bool) (fit ui.Fit, py float32) {
 	r := float32(pw) / float32(max(1, ph))
 	switch {
-	case pages && r <= ratio*1.12 && float32(pw) >= 0.7*float32(fw):
+	case ph >= longPage*pw, pages && r <= ratio*1.12 && float32(pw) >= 0.7*float32(fw):
 		return ui.Cover, 0
 	case math.Abs(float64(r/ratio-1)) < 0.12:
 		return ui.Cover, map[bool]float32{true: 0, false: 0.5}[pages]
@@ -120,11 +278,10 @@ func workFit(pw, ph, fw int, ratio float32, pages bool) (fit ui.Fit, py float32)
 
 // stageGround fills e, which shows picture s of rp's work whole in a frame ratio wide to its height, where the picture
 // leaves room: above and below one wider than the frame, beside one narrower, each side in the colour of the picture's
-// edge there, so that its page goes on past it; the frame's own where that edge is not one colour.
+// edge there, so that its page goes on past it; the frame's own where that edge is not one colour, or not known yet.
 func (a *App) stageGround(e ui.Element, rp *readerPage, s int, ratio float32) {
-	img, _ := a.stageImage(rp, s)
-	t := a.thumbs["work:"+stageKey(rp, s)]
-	if img == nil || t == nil {
+	t, _, _ := a.stagePart(rp, s)
+	if t == nil || t.small == nil { // its edges are known once it is decoded
 		e.Background(theme.Surface)
 		return
 	}
@@ -134,7 +291,7 @@ func (a *App) stageGround(e ui.Element, rp *readerPage, s int, ratio float32) {
 		}
 		return c
 	}
-	pw, ph := img.Size()
+	pw, ph := t.size[0], t.size[1]
 	angle, from, to := float32(180), side(t.edges[0]), side(t.edges[2])
 	if float32(pw)/float32(max(1, ph)) < ratio {
 		angle, from, to = 90, side(t.edges[3]), side(t.edges[1])
@@ -157,24 +314,94 @@ func recorded(rp *readerPage) bool {
 }
 
 // stageSet is the pictures of rp's work from first to n: from 0 when the work has a first screen of its own (its picture,
-// that picture on its way, or its recording), else from 1; n is how many shots it has.
+// that picture on its way, or its recording, unless the work is read page by page: its pages are pictures alone), else
+// from 1; n is how many shots it has.
 func (a *App) stageSet(rp *readerPage) (first, n int) {
-	w := rp.work
-	if a.workImage(rp.id+":poster", w.Poster) == nil && !rp.lateWait[reading.Poster] && !recorded(rp) {
+	first, n = a.pictureSet(rp)
+	if first > 0 && recorded(rp) && !a.pageWork(rp) {
+		first = 0
+	}
+	return first, n
+}
+
+// pictureSet is stageSet with the recording aside: from 0 when the work has a picture of its own first screen, or one on
+// its way.
+func (a *App) pictureSet(rp *readerPage) (first, n int) {
+	if t, _, _ := a.stagePart(rp, 0); !t.ok() && !a.stageComing(rp, 0, reading.Poster) {
 		first = 1
 	}
-	return first, len(w.Sections)
+	return first, len(rp.work.Sections)
 }
 
-// stageImage is picture s, nil until it comes, and the part that fetches it late.
-func (a *App) stageImage(rp *readerPage, s int) (*ui.Bitmap, reading.Part) {
-	if s == 0 {
-		return a.workImage(stageKey(rp, s), rp.work.Poster), reading.Poster
+// stageList is the pictures of rp's work as its strip lists them and the viewer walks through them, stagePic's s each:
+// stageSet's, but for a work read page by page a shot that is a recording, which is none of its pages and plays only on
+// the gallery's own site; its poster alone would stand for a page.
+func (a *App) stageList(rp *readerPage) []int {
+	first, n := a.stageSet(rp)
+	paged := a.pageWork(rp)
+	list := make([]int, 0, max(0, n-first+1))
+	for s := first; s <= n; s++ {
+		if paged && s > 0 {
+			if f := rp.work.Sections[s-1].Film; f != nil && *f != "" {
+				continue
+			}
+		}
+		list = append(list, s)
 	}
-	return a.workImage(stageKey(rp, s), rp.work.Sections[s-1].Image), reading.Part(s - 1)
+	return list
 }
 
-// stageKey is the key picture s of rp's work is decoded under (workImage).
+// stagePart is picture s of rp's work as workThumb has it, nil for none; the part that fetches it late; its data.
+func (a *App) stagePart(rp *readerPage, s int) (*thumb, reading.Part, *string) {
+	part, data := reading.Poster, rp.work.Poster
+	if s > 0 {
+		part, data = reading.Part(s-1), rp.work.Sections[s-1].Image
+	}
+	return a.workThumb(rp, stageKey(rp, s), data), part, data
+}
+
+// stageImage is picture s whole, nil until it comes, and the part that fetches it late.
+func (a *App) stageImage(rp *readerPage, s int) (*ui.Bitmap, reading.Part) {
+	t, part, data := a.stagePart(rp, s)
+	if t == nil {
+		return nil, part
+	}
+	return a.workImage(t, *data, a.stageArrived(rp, s, part)), part
+}
+
+// stageSmall is picture s's copy for the strip, nil until it comes; the picture as workThumb has it; its part.
+func (a *App) stageSmall(rp *readerPage, s int) (*ui.Bitmap, *thumb, reading.Part) {
+	t, part, data := a.stagePart(rp, s)
+	if t == nil {
+		return nil, nil, part
+	}
+	return a.workSmall(t, *data, a.stageArrived(rp, s, part)), t, part
+}
+
+// stageArrived is what a picture s decoded after the page showed does as it lands: it comes in as a picture fetched late
+// does (lateIn), where it shows; of a work read page by page, only the page shown, another simply there when it is
+// picked. Landing for a reader let go, or a work read anew since (mended), it does nothing.
+func (a *App) stageArrived(rp *readerPage, s int, part reading.Part) func() {
+	w := rp.work
+	return func() {
+		if a.readers[rp.id] != rp || rp.work != w || rp.pageShown != s && a.pageWork(rp) {
+			return
+		}
+		if rp.lateAt == nil {
+			rp.lateAt = map[reading.Part]time.Time{}
+		}
+		rp.lateAt[part] = time.Time{}
+	}
+}
+
+// stageComing says whether picture s of rp's work, its part, is on its way: fetched late (workLate), or a whole page
+// being decoded (decodeWork).
+func (a *App) stageComing(rp *readerPage, s int, part reading.Part) bool {
+	t, ok := a.thumbs["work:"+stageKey(rp, s)]
+	return rp.lateWait[part] || ok && t.busy
+}
+
+// stageKey is the key picture s of rp's work is kept under (workThumb).
 func stageKey(rp *readerPage, s int) string {
 	if s == 0 {
 		return rp.id + ":poster"
@@ -193,28 +420,36 @@ func stageName(rp *readerPage, s int) string {
 	return locales.WorkHomepageShot()
 }
 
-// stagePic is picture s as the viewer shows it; without a picture if it did not load.
+// stagePic is picture s as the viewer shows it; on its way, its size alone, without a picture; without either if it did
+// not load.
 func (a *App) stagePic(rp *readerPage, s int) reader.Pic {
-	name, alt := stageName(rp, s), stageName(rp, s)
+	name := stageName(rp, s)
+	if a.pageWork(rp) {
+		name = pageName(rp, s) // a site's pages, its own first among them its home page
+	}
+	alt := name
 	if alt == "" {
-		first, _ := a.stageSet(rp)
-		alt = locales.WorkShotNumber(s - first + 1)
+		alt = locales.WorkShotNumber(slices.Index(a.stageList(rp), s) + 1)
 	}
 	if img, _ := a.stageImage(rp, s); img != nil {
 		return reader.NewPic(s+1, img, alt, name)
 	}
-	return reader.Pic{ID: s + 1, Alt: alt, Caption: name}
+	p := reader.Pic{ID: s + 1, Alt: alt, Caption: name}
+	if t, part, _ := a.stagePart(rp, s); t.ok() && a.stageComing(rp, s, part) {
+		p.W, p.H = float32(t.size[0]), float32(t.size[1])
+	}
+	return p
 }
 
 // staged is the picture the first screen shows: the one picked in the strip, or else the work's own, or else the first
 // shot that came or is on its way; -1 for none.
 func (a *App) staged(rp *readerPage) int {
-	first, n := a.stageSet(rp)
-	if rp.picked && rp.show >= first && rp.show <= n {
+	list := a.stageList(rp)
+	if rp.picked && slices.Contains(list, rp.show) {
 		return rp.show
 	}
-	for s := first; s <= n; s++ {
-		if img, part := a.stageImage(rp, s); img != nil || rp.lateWait[part] || s == 0 {
+	for _, s := range list {
+		if t, part, _ := a.stagePart(rp, s); t.ok() || a.stageComing(rp, s, part) || s == 0 {
 			return s
 		}
 	}
@@ -245,39 +480,36 @@ func (a *App) workLate(rp *readerPage) {
 	if len(parts) == 0 || svc == nil {
 		return
 	}
-	rp.lateWait, rp.lateAt = map[reading.Part]bool{}, map[reading.Part]time.Time{}
-	shots := len(w.Sections)
+	wait := map[reading.Part]bool{}
+	rp.lateWait, rp.lateAt = wait, map[reading.Part]time.Time{}
 	two := make(chan struct{}, 2)
 	for _, part := range parts {
-		rp.lateWait[part] = true
+		wait[part] = true
 		a.do(func() func() {
 			if !a.opt.Sync {
 				two <- struct{}{}
 				defer func() { <-two }()
 			}
 			data, _ := svc.WorkMedia(bg, id, part)
-			// A first screen that is a whole page came as its top screen; its further screens follow the shots.
-			var kept *library.GalleryWork
-			if part == reading.Poster && data != "" {
-				if k := svc.KeptWork(id); k != nil && len(k.Sections) > shots {
-					kept = k
-				}
-			}
 			return func() {
-				delete(rp.lateWait, part)
+				delete(wait, part) // this asking's: one asked anew after the page is read again waits on its own
 				if data == "" || rp.work != w {
 					return
 				}
 				if part == reading.Video {
+					// Read by its pages, a work's recording comes in its frame above them: late while they are read down
+					// past the head, it waits as a page read again does (mended), kept in the library, and comes in once
+					// the reader is left, rather than push the page being read down.
+					if a.pageWork(rp) && !rp.left && rp.r != nil && rp.r.Scroll.Y > mendedTop {
+						rp.mended = true
+						return
+					}
 					w.Video = &data // played as the page next builds
 					return
 				}
 				if part == reading.Poster {
 					w.Poster = &data
 					delete(a.thumbs, "work:"+id+":poster")
-					if kept != nil && len(w.Sections) == shots {
-						w.Sections = append(w.Sections, kept.Sections[shots:]...)
-					}
 				} else {
 					w.Sections[part].Image = &data
 					delete(a.thumbs, "work:"+id+":"+strconv.Itoa(int(part)))
@@ -320,7 +552,7 @@ func (a *App) waitingGround(c *ui.Context, e ui.Element) {
 		e.Background(theme.Surface)
 		return
 	}
-	t := e.Loop("wait", 3200*time.Millisecond, ui.Linear)
+	t := e.Loop("wait", 2*motion.Breathe, ui.Linear)
 	e.Background(theme.Surface.Mix(theme.Elevated, breathe(t)))
 }
 
@@ -331,33 +563,55 @@ func (a *App) waitingGround(c *ui.Context, e ui.Element) {
 func (a *App) workHero(c *ui.Context, rp *readerPage, art *library.Article, afterNotice bool) float32 {
 	w := rp.work
 	a.workLate(rp)
+	rp.rec.follow(w.Video)
 	gap, above := float32(36), map[bool]float32{false: 36, true: 24}[afterNotice]
 	top := func(margin, under float32) float32 {
 		margin, above, gap = max(0, margin-above), 0, under
 		return margin
 	}
 	ui.Column(c.Key("work")).Children(func() {
-		first, n := a.stageSet(rp)
+		list := a.stageList(rp)
+		first := 1 // the frame's picture: the first listed
+		if len(list) > 0 {
+			first = list[0]
+		}
 		pages := a.collectsSites(art) // its pictures are screenshots of a website's pages
+		paged := a.pageWork(rp)
 		v := &a.viewer
 		if v.rp == rp && v.shot > 0 {
-			v.land(c.Now(), n-first+1)
-			if v.open {
-				rp.show, rp.picked, rp.pickAt = v.shot-1+first, true, time.Time{} // the first screen follows the viewer
+			v.land(c.Now(), list)
+			if s := v.shot - 1; v.open {
+				// The first screen follows the viewer; a page read page by page changes as a pick from its index changes
+				// it, where it was left.
+				if paged && s != rp.pageShown {
+					turnPlace(rp, rp.pageShown, s)
+					rp.turn = pageTurn{}
+				}
+				rp.show, rp.picked, rp.pickAt = s, true, time.Time{}
 			}
 		}
 		s := a.staged(rp)
 		// The recording plays over the work's own first screen alone: another picked, it lets go, and starts over once
-		// the work's own is back.
-		playing := s == 0 && recorded(rp)
+		// the work's own is back. A work read page by page (workPages) shows here only its recording.
+		playing := (s == 0 || paged) && recorded(rp)
 		if !playing && (rp.rec.player != nil || rp.rec.still != nil || rp.rec.opening) {
 			rp.rec.close()
 		}
-		if s >= 0 {
+		switch {
+		case paged:
+			// The page shown is asked for whole as the head builds too: the reader holds back its body, where the page
+			// shows (workPages), while the title flies in, and the page is decoded meanwhile.
+			a.stageImage(rp, max(first, s))
+			if playing {
+				a.workStage(c, rp, 0, first, true, pages, top(32, 24))
+			}
+		case s >= 0:
 			a.workStage(c, rp, s, first, playing, pages, top(32, 24))
-		}
-		if n > first {
-			a.workStrip(c, rp, s, first, n, pages, top(24, 0))
+			fallthrough
+		default:
+			if len(list) > 1 {
+				a.workStrip(c, rp, s, list, pages, false, top(24, 0))
+			}
 		}
 		var by []string
 		if w.Designer != nil && *w.Designer != "" {
@@ -402,8 +656,8 @@ func (a *App) hostLink(c *ui.Context, key, host, href, tip string) {
 	if b.Clicked() {
 		a.openExternal(c, href)
 	}
-	b.TextColor(b.AnimateColor("fg", color, a.ease(motion.LinkHover))).Children(func() {
-		ui.Text(c, host).Underline().UnderlineOffset(3).DecorationColor(b.AnimateColor("line", line, a.ease(motion.LinkHover)))
+	b.TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn))).Children(func() {
+		ui.Text(c, host).Underline().UnderlineOffset(3).DecorationColor(b.AnimateColor("line", line, a.ease(motion.FadeIn)))
 		a.icon(c, "openArrow", 16, false)
 	})
 	a.tip(c, b, tip, false)
@@ -420,15 +674,19 @@ func (a *App) hostLink(c *ui.Context, key, host, href, tip string) {
 func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing, pages bool, margin float32) {
 	w, v, now := rp.work, &a.viewer, c.Now()
 	img, part := a.stageImage(rp, s)
-	waiting := img == nil && rp.lateWait[part]
-	frame, _ := a.stageImage(rp, first)
-	if frame == nil {
-		frame = img
+	waiting := img == nil && a.stageComing(rp, s, part)
+	var pw, ph int
+	if frame, _, _ := a.stagePart(rp, first); frame.ok() {
+		pw, ph = frame.size[0], frame.size[1]
+	} else if img != nil {
+		pw, ph = img.Size()
 	}
 	ratio, fit, py, fw := float32(16.0/10), ui.Cover, float32(0), 0
-	if frame != nil {
-		pw, ph := frame.Size()
-		ratio, fw = max(1, float32(pw)/float32(max(1, ph))), pw // no taller than it is wide: a long page shows its top
+	if pw > 0 && ph > 0 {
+		ratio, fw = max(1, float32(pw)/float32(ph)), pw // no taller than it is wide: a long page shows its top
+		if ph >= longPage*pw {
+			ratio = 16.0 / 10 // a whole page: its top screen
+		}
 	}
 	if img != nil {
 		pw, ph := img.Size()
@@ -459,7 +717,7 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing, pa
 				a.stageGround(pic, rp, s, ratio) // the room it leaves, in its own edges' colours
 			}
 			picked := s == rp.show && rp.picked && now.Sub(rp.pickAt) < time.Second
-			k := float32(now.Sub(rp.pickAt)) / float32(motion.TravelIn)
+			k := float32(now.Sub(rp.pickAt)) / float32(motion.CarryFor)
 			switch {
 			case a.still(c):
 				pic.Fill().Radius(10).Transition(a.tr(c, motion.StageStill(picked)))
@@ -474,23 +732,27 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing, pa
 			default:
 				pic.Fill().Radius(10).Transition(a.tr(c, motion.Stage()))
 			}
-			a.lateIn(c, rp, part, pic, 1, 420*time.Millisecond)
-			if v.rp == rp && v.shot > 0 && (v.open || now.Before(v.until)) {
-				pic.Opacity(0)
+			a.lateIn(c, rp, part, pic, 1, motion.PictureIn)
+			if v.rp == rp && v.shot-1 == s && (v.open || now.Before(v.until)) {
 				v.place = pic.LayoutBounds()
+				if v.hides(now, a.still(c)) {
+					pic.Opacity(0)
+				}
 			}
 		}
+		// The control the whole picture is, the recording's or the one that shows it large, goes by one key: the viewer
+		// closed, the focus goes back to it whichever shows.
 		if playing {
 			a.workRecording(c, rp, hero, ratio, fit)
 			return
 		}
-		b := ui.ButtonBase(c.Key("zoom")).Label(locales.ReaderViewLargerAlt(name)).Absolute().Fill().Radius(10).Center().TextColor(theme.Faint).
+		b := ui.ButtonBase(c.Key("stage")).Label(locales.ReaderViewLargerAlt(name)).Absolute().Fill().Radius(10).Center().TextColor(theme.Faint).
 			Cursor(ui.CursorZoomIn).FocusRing(false)
 		if b.FocusVisible() {
 			b.FocusRing(true).FocusRingOffset(-2)
 		}
 		if b.Clicked() {
-			*v = viewer{open: true, rp: rp, shot: s - first + 1, label: locales.ViewerScreenshots(), run: v.run + 1, since: now, instant: a.kbd}
+			*v = viewer{open: true, rp: rp, shot: s + 1, label: locales.ViewerScreenshots(), run: v.run + 1, since: now, instant: a.kbd}
 		}
 		if img == nil && !waiting {
 			b.Children(func() { a.icon(c, "brokenImage", 20, false) })
@@ -498,102 +760,283 @@ func (a *App) workStage(c *ui.Context, rp *readerPage, s, first int, playing, pa
 	})
 }
 
-// workStrip is the strip of the work's pictures, first to n, under its first screen: a contact sheet, with an amber
-// line under s, the one the first screen shows, that slides along to the one picked. It rests with a picture at its
-// start. A picture that came is picked by a click,
+// workStrip is the strip of the work's pictures, list (stageList), under its first screen, or, read page by page
+// (paged), the strip of its pages over the one shown: a contact sheet of their small copies, with an amber line under s,
+// the one shown, that slides along to the one picked. It rests with a picture at its start. Holding more than its
+// width, it fades out over 40 at a side more lies past, less as that side nears its end (as a table does), and, the
+// pointer on the strip, an arrow beside such a side goes on by four pictures. A picture that came is picked by a click,
 // Enter or Space; one on its way breathes in its place, and one that did not load cannot be picked.
-func (a *App) workStrip(c *ui.Context, rp *readerPage, s, first, n int, pages bool, margin float32) {
-	tw, fw := (a.column()-32)/5, 0
-	if frame, _ := a.stageImage(rp, first); frame != nil {
-		fw, _ = frame.Size()
+//
+// Read page by page, its pages' small copies wait for the page shown to come whole, and it is held at the top as the
+// page is read down (fold): its pictures go on up under the bar while their names stay, on the window's ground over the
+// fog the page goes on into, a pill each, the page shown's on the selected ground, the pointer's on the hover ground
+// gliding from name to name. Everything follows the scroll: scrolled back, it all goes back the same way.
+func (a *App) workStrip(c *ui.Context, rp *readerPage, s int, list []int, pages, paged bool, margin float32) {
+	col := a.column()
+	tw, th, fw := (col-32)/5, (col-32)/5*10/16, 0 // a picture's width and height
+	if frame, _, _ := a.stagePart(rp, list[0]); frame.ok() {
+		fw = frame.size[0]
 	}
-	rp.r.Aside(c, "shots").ScrollSnap(ui.SnapProximity).Margin(margin, 0, 0, 0).Scrollbars(false).Label(locales.WorkScreenshotsOf(rp.work.Name)).Children(func() {
-		ui.Row(c).Gap(8).Padding(0, 0, 4, 0).Children(func() {
-			for i := first; i <= n; i++ {
-				img, part := a.stageImage(rp, i)
-				name := stageName(rp, i)
-				waiting := img == nil && rp.lateWait[part]
-				ok := img != nil || i == 0 && recorded(rp)
-				label := name
-				// A picture the gallery gives no name (a screen of a whole page, an FWA shot) is told by its place; the
-				// strip shows no name under it.
-				if label == "" {
-					label = locales.WorkShotNumber(i - first + 1)
-				}
-				switch {
-				case waiting:
-					label = locales.WorkShotLoading(name)
-				case !ok:
-					label = locales.WorkShotFailed(name)
-				}
-				cur := i == s
-				b := ui.ButtonBase(c.Key(i)).Label(label).Role(ui.RoleRadio).Checked(cur).Column().AlignItems(ui.Stretch).
-					Justify(ui.Start).Gap(8).Width(tw).SnapAlign(ui.Start).FocusRing(false).Disabled(!ok)
-				if b.Clicked() && !cur {
-					rp.show, rp.picked, rp.pickAt, rp.flies = i, true, c.Now(), !a.kbd
-					// Where its picture shows in the strip, from the first screen's corner.
-					at, hero := b.LayoutBounds(), rp.stageBox
-					rp.pickFrom = ui.Rect{X: at.X - hero.X, Y: at.Y - hero.Y, W: tw, H: tw * 10 / 16}
-				}
-				lit := b.Hovered() || cur
-				b.Children(func() {
-					f := ui.Box(c).FillWidth().AspectRatio(16.0 / 10).Radius(6).ClipX().ClipY().Background(theme.Surface).
-						Center().TextColor(theme.Faint)
-					if b.FocusVisible() {
-						f.Shadow(0, 0, 0, 2, theme.Focus)
-					} else {
-						f.InsetShadow(0, 0, 0, 1, theme.LineSoft)
+	// A name's pill: its words and 10 either side, no wider than a picture.
+	pill := func(name string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: theme.Label})
+		return min(tw, w+20)
+	}
+	wrap := ui.Column(c.Key("strip")).Margin(margin, 0, 0, 0).Font(theme.Sans) // the interface's, in the body too
+	// fold is 0 at rest and 1 held at the top, coming on over the 24 before its hold, as the frame before laid it out.
+	// Held, the names' pills stand 8 under the bar's foot.
+	var fold float32
+	ready := true // the others' small copies may come: the page shown has come whole, or it will not
+	if paged {
+		// The bar's foot: 52 while it shows, going up with it as it is pushed away, as it goes from 1 to none, or, under
+		// less motion, as it fades where it is (tuck).
+		hold := 53*rp.barOp - 1 + 2 - th
+		if box := wrap.LayoutBounds(); box.H > 0 {
+			fold = max(0, min(1, 1-(box.Y-rp.held)/24))
+			rp.pageIndex = box
+		}
+		rp.held = a.area.Y + hold
+		wrap.Sticky().Top(hold).ZIndex(3).Role(ui.RoleRadioGroup).Label(locales.WorkPagesOf(rp.work.Name))
+		a.control(wrap) // held at the page's top, under the window's drag strip
+		if t, part, _ := a.stagePart(rp, s); t.ok() && t.img == nil || a.stageComing(rp, s, part) {
+			ready = false
+		}
+	}
+	// It keeps its place in pictures as the column changes width, and the picture shown comes into view from the side it
+	// is past: picked in the viewer, or shown as the page opens.
+	st, pitch := &rp.shots, tw+8
+	if was := ui.Local(wrap, "pitch", func() float32 { return pitch }); *was != pitch {
+		st.X, *was = st.X / *was * pitch, pitch
+	}
+	if at := slices.Index(list, s); at >= 0 {
+		seen := ui.Local(wrap, "seen", func() int { return -1 })
+		if x, to := float32(at)*pitch, st.X; *seen != s {
+			switch {
+			case x < st.X:
+				to = x
+			case x+tw > st.X+col:
+				to = x + tw - col
+			}
+			switch {
+			case to == st.X:
+			case *seen < 0 || a.kbd || a.still(c):
+				st.X = to
+			default:
+				st.ScrollTo(to, 0, motion.Scroll)
+			}
+			*seen = s
+		}
+	}
+	// Read page by page, the pages' small copies are decoded two at a time, each a whole page as it decodes, those of a
+	// work left a moment before counted in.
+	asking := 0
+	for _, t := range a.thumbs {
+		if paged && t.busy {
+			asking++
+		}
+	}
+	wrap.Children(func() {
+		if fold > 0 {
+			// The ground the names stand on, held at the top, and the fog under it that the page goes on into.
+			ui.Box(c.Key("ground")).Absolute().ZIndex(-1).Left(-40).Width(col + 80).Top(th - 2).Height(40).Background(theme.Window).
+				Opacity(fold).IgnoreInput(true).AccessHidden(true)
+			ui.Box(c.Key("fog")).Absolute().ZIndex(-1).Left(-40).Width(col + 80).Top(th + 38).Height(fogFade).Opacity(fold).
+				IgnoreInput(true).AccessHidden(true).LinearGradient(ui.LinearGradient{Angle: 180, From: theme.Window, To: theme.Window.Alpha(0)})
+		}
+		strip := ui.ScrollHorizontal(c.Key("shots")).TrackScroll(&rp.shots).ScrollSnap(ui.SnapProximity).Scrollbars(false)
+		if !paged {
+			strip.Label(locales.WorkScreenshotsOf(rp.work.Name))
+		}
+		strip.Children(func() {
+			row := ui.Row(c.Key("row")).Gap(8).Padding(0, 0, 4, 0)
+			var hover ui.Rect // the name pointed at, held at the top, and its pill's width
+			var hoverW float32
+			row.Children(func() {
+				for k, i := range list {
+					var img *ui.Bitmap
+					t, part, _ := a.stagePart(rp, i)
+					// A small copy in hand shows while the page shown comes whole, so that a page left keeps its picture
+					// and the way it dims.
+					if !paged || i == s || t != nil && t.small != nil || ready && (t == nil || t.busy || asking < 2) {
+						asked := t != nil && t.busy
+						if img, t, part = a.stageSmall(rp, i); paged && i != s && t != nil && t.busy && !asked {
+							asking++
+						}
 					}
-					press := ui.Pose{}
-					if b.Pressed() && !a.kbd && !cur {
-						press.Scale = motion.Pressed
+					name := stageName(rp, i)
+					if paged {
+						// A page has a name to stand under it, its place where the gallery gives none.
+						if name = pageName(rp, i); name == "" {
+							name = locales.WorkShotNumber(k + 1)
+						}
 					}
-					f.AnimatePose(press, ui.Animation{Duration: motion.WorkShot, Ease: motion.Ease})
-					if waiting {
-						a.waitingGround(c, f)
+					coming := a.stageComing(rp, i, part)
+					// Read page by page, a page whose small copy waits its turn breathes as one on its way does; it is decoded
+					// whole as it is picked, its header telling it is there.
+					waiting := img == nil && (coming || paged && t.ok())
+					ok := img != nil || i == 0 && recorded(rp)
+					if paged {
+						ok = t.ok() || coming
 					}
-					f.Children(func() {
-						switch {
-						case img != nil:
-							pw, ph := img.Size()
-							fit, py := workFit(pw, ph, fw, 16.0/10, pages)
-							pic := ui.Image(c, img).Fit(fit).ObjectPosition(0.5, py).Fill()
-							if fit == ui.Contain {
-								a.stageGround(pic, rp, i, 16.0/10)
+					label := name
+					// A picture the gallery gives no name (a screen of a whole page, an FWA shot) is told by its place; the
+					// strip shows no name under it.
+					if label == "" {
+						label = locales.WorkShotNumber(k + 1)
+					}
+					switch {
+					case waiting && !paged:
+						label = locales.WorkShotLoading(name)
+					case !ok:
+						label = locales.WorkShotFailed(name)
+					}
+					cur := i == s
+					b := ui.ButtonBase(c.Key(i)).Label(label).Role(ui.RoleRadio).Checked(cur).Column().AlignItems(ui.Stretch).
+						Justify(ui.Start).Gap(8).Width(tw).SnapAlign(ui.Start).FocusRing(false).Disabled(!ok)
+					if fold >= 0.5 {
+						// Held at the top, its name's pill alone takes the pointer: its picture is up under the bar.
+						pw := pill(name)
+						b.HitTest(func(x, y float32, r ui.Rect) bool { return x < r.X+pw && y >= r.Y+th+6 && y < r.Y+th+30 })
+					}
+					if b.Clicked() && !cur {
+						if paged {
+							a.turnPage(c, rp, s, i)
+						} else {
+							rp.show, rp.picked, rp.pickAt, rp.flies = i, true, c.Now(), !a.kbd
+							// Where its picture shows in the strip, from the first screen's corner.
+							from, hero := b.LayoutBounds(), rp.stageBox
+							rp.pickFrom = ui.Rect{X: from.X - hero.X, Y: from.Y - hero.Y, W: tw, H: th}
+						}
+					}
+					lit := b.Hovered() || cur
+					if fold > 0 && b.Hovered() && !cur && ok {
+						hover, hoverW = b.LayoutBounds(), pill(name)
+					}
+					b.Children(func() {
+						f := ui.Box(c).FillWidth().AspectRatio(16.0 / 10).Radius(6).ClipX().ClipY().Background(theme.Surface).
+							Center().TextColor(theme.Faint)
+						if b.FocusVisible() && fold < 0.5 {
+							f.Shadow(0, 0, 0, 2, theme.Focus)
+						} else {
+							f.InsetShadow(0, 0, 0, 1, theme.LineSoft)
+						}
+						if fold > 0 {
+							f.Opacity(1 - fold) // going on up under the bar
+						}
+						press := ui.Pose{}
+						if b.Pressed() && !a.kbd && !cur {
+							press.Scale = motion.Pressed
+						}
+						f.AnimatePose(press, ui.Animation{Duration: motion.FadeIn, Ease: motion.Ease})
+						if waiting {
+							a.waitingGround(c, f)
+						}
+						f.Children(func() {
+							switch {
+							case img != nil:
+								fit, py := workFit(t.size[0], t.size[1], fw, 16.0/10, pages) // as it shows whole, of which it is a copy
+								pic := ui.Image(c, img).Fit(fit).ObjectPosition(0.5, py).Fill()
+								if fit == ui.Contain {
+									a.stageGround(pic, rp, i, 16.0/10)
+								}
+								o := pic.AnimateTo("lit", map[bool]float32{true: 1, false: 0.88}[lit], a.ease(motion.FadeIn))
+								pic.Opacity(o)
+								a.lateIn(c, rp, part, pic, o, motion.PictureIn)
+							case ok && !paged:
+								a.icon(c, "play", 16, false) // a recording without its first screen's picture
+							case !waiting:
+								a.icon(c, "brokenImage", 16, false)
 							}
-							o := pic.AnimateTo("lit", map[bool]float32{true: 1, false: 0.88}[lit], a.ease(motion.WorkShot))
-							pic.Opacity(o)
-							a.lateIn(c, rp, part, pic, o, 360*time.Millisecond)
-						case ok:
-							a.icon(c, "play", 16, false) // a recording without its first screen's picture
-						case !waiting:
-							a.icon(c, "brokenImage", 16, false)
+						})
+						// The name: under the picture at rest, muted, brighter pointed at; held at the top, a pill's words, a
+						// step brighter on the window's ground and 10 in from its edge. The one shown's is the text's.
+						rest := map[bool]ui.Color{true: theme.Text2, false: theme.Muted}[lit]
+						held := map[bool]ui.Color{true: theme.Text, false: theme.Text2}[b.Hovered()]
+						if cur {
+							rest, held = theme.Text, theme.Text
+						}
+						words := ui.Text(c, name).FontSize(theme.Label).LineHeight(16.0/12).SingleLine().Ellipsis("…").Margin(2, 0, 0, 10*fold)
+						ink := words.AnimateColor("ink", rest, a.ease(motion.FadeIn))
+						words.TextColor(ink.Mix(words.AnimateColor("held", held, a.ease(motion.FadeIn)), fold))
+						if b.FocusVisible() && fold >= 0.5 {
+							ui.Box(c.Key("ring")).Absolute().Left(0).Top(th+6).Width(pill(name)).Height(24).Radius(12).
+								Shadow(0, 0, 0, 2, theme.Focus).IgnoreInput(true).AccessHidden(true)
 						}
 					})
-					ink := map[bool]ui.Color{true: theme.Text2, false: theme.Muted}[lit]
-					if cur {
-						ink = theme.Text
-					}
-					t := ui.Text(c, name).FontSize(theme.Label).LineHeight(16.0/12).SingleLine().Ellipsis("…").Margin(2, 0, 0, 0)
-					t.TextColor(t.AnimateColor("ink", ink, a.ease(motion.WorkShot)))
-				})
-			}
-			// The amber line under the picture shown, on the window's ground, where any picture's colours leave it clear: one
-			// line, as wide as a shot, that slides along the strip to the picture picked on Carry, in the strip's own terms,
-			// so that it scrolls with it (DESIGN.md 选中的光是一份).
-			if s >= first {
-				line := ui.Box(c.Key("mark")).Absolute().Top(tw*10/16 + 4).Height(2).Radius(1).Background(theme.Accent).
+				}
+				// The amber line under the picture shown, on the window's ground, where any picture's colours leave it clear,
+				// and, held at the top, the selected ground under its name: a line, as wide as a shot, and a pill, as wide as the
+				// name, that slide along the strip to the picture picked on Carry, in the strip's own terms, so that they
+				// scroll with it.
+				at := slices.Index(list, s)
+				if at < 0 {
+					return
+				}
+				line := ui.Box(c.Key("mark")).Absolute().Top(th + 4).Height(2).Radius(1).Background(theme.Accent).
 					IgnoreInput(true).AccessHidden(true)
-				x := float32(s-first) * (tw + 8)
+				x := float32(at) * (tw + 8)
 				var l float32
 				if a.kbd || a.still(c) {
 					l = line.Jump("l", x)
 				} else {
-					l = line.AnimateTo("l", x, motion.Carry)
+					l = line.AnimateTo("l", x, motion.Follow)
 				}
 				line.Left(l).Width(tw)
-			}
+				if fold <= 0 {
+					return
+				}
+				line.Opacity(1 - fold)
+				g := ui.Box(c.Key("held")).Absolute().ZIndex(-1).Top(th + 6).Height(24).Radius(12).Background(theme.Selected).
+					Opacity(fold).IgnoreInput(true).AccessHidden(true)
+				name := pageName(rp, s)
+				if name == "" {
+					name = locales.WorkShotNumber(at + 1)
+				}
+				w := pill(name)
+				if a.kbd || a.still(c) {
+					w = g.Jump("w", w)
+				} else {
+					w = g.AnimateTo("w", w, motion.Follow)
+				}
+				g.Left(l).Width(w)
+				a.heldGround(c, rp, row, hover, hoverW, th+6, fold)
+			})
 		})
+		if st.MaxX <= 1 {
+			return
+		}
+		// Its sides that more lies past fade out over 40 into the window's ground, less as they near their end; held at
+		// the top, over the names' ground alone.
+		top, bottom := (th-2)*fold, th+30+8*fold
+		fade := func(key string, k, angle float32) ui.Element {
+			return ui.Box(c.Key(key)).Absolute().Top(top).Height(bottom - top).Width(40).Opacity(k).IgnoreInput(true).AccessHidden(true).
+				LinearGradient(ui.LinearGradient{Angle: angle, From: theme.Window.Alpha(0), To: theme.Window})
+		}
+		if k := min(1, st.X/40); k > 0 {
+			fade("fade-start", k, 270).Left(0)
+		}
+		if k := min(1, (st.MaxX-st.X)/40); k > 0 {
+			fade("fade-end", k, 90).Right(0)
+		}
+		// The pointer on the strip, an arrow beside a side more lies past, in the margin, level with the pictures, or with
+		// the names held at the top, goes on by four pictures; the keys go through the pictures themselves.
+		over := wrap.Hovered()
+		arrow := func(key, icon, label string, shown bool, by float32) ui.Element {
+			b := a.iconBtn(c, key, iconOpt{icon: icon, label: label, small: true})
+			o := b.AnimateTo("shown", map[bool]float32{true: 1, false: 0}[shown], a.ease(motion.FadeIn))
+			b.Absolute().Top(th/2 - 12 + (th/2+18)*fold).Opacity(o).TabStop(false).AccessHidden(true)
+			if o < 0.5 {
+				b.IgnoreInput(true)
+			} else {
+				a.control(b) // held at the page's top, under the window's drag strip
+			}
+			if b.Clicked() {
+				st.ScrollTo(max(0, min(st.MaxX, st.X+by)), 0, motion.Scroll)
+			}
+			return b
+		}
+		arrow("back", "back", locales.ViewerPrevious(), over && st.X > 1, -4*(tw+8)).Left(-32)
+		arrow("forward", "forward", locales.ViewerNext(), over && st.MaxX-st.X > 1, 4*(tw+8)).Right(-32)
 	})
 }
 
@@ -603,10 +1046,13 @@ type recording struct {
 	player  *ui.VideoPlayer
 	still   *stillPlay // the player while the desktop asks for less motion
 	dec     *video.Decoder
+	src     string  // the recording, as the work gives it (follow)
 	run     int     // counts openings and lettings go: an opening let go meanwhile is dropped
 	opening bool    // its file and its first frame are on their way
 	failed  bool    // it does not decode: the first screen stands alone
 	asked   bool    // the picture was clicked: under less motion it plays only once asked
+	reduce  bool    // the desktop asked for less motion as it opened: it plays as stillPlay
+	away    bool    // paused as the first screen left the reader's view, to play on as it comes back
 	scale   float32 // the display's pixels to a DIP, as the picture last painted
 }
 
@@ -619,16 +1065,39 @@ func (r *recording) close() {
 	if r.still != nil {
 		close(r.still.quit)
 	}
-	r.player, r.still, r.dec, r.opening = nil, nil, nil, false
+	r.player, r.still, r.dec, r.opening, r.away = nil, nil, nil, false, false
+}
+
+// follow takes the work's recording, video: another than the one it had, read anew, its player and an opening on its
+// way let go, and whether it played forgotten, for it to open as it shows.
+func (r *recording) follow(video *string) {
+	src := ""
+	if video != nil {
+		src = *video
+	}
+	if src != r.src {
+		r.close()
+		r.failed, r.asked = false, false
+	}
+	r.src = src // the one the work holds, compared at once from now on
 }
 
 // workRecording plays the recording over the first screen, muted and looping, on its own unless the desktop asks for less
-// motion, when it waits to be asked. The whole picture is the control: it pauses the recording, which dims, and plays it on;
+// motion, when it waits to be asked; it plays while the first screen shows in the reader, and holds where it was
+// otherwise. The whole picture is the control: it pauses the recording, which dims, and plays it on;
 // the play mark shows before the first frame and on a paused picture pointed at or tabbed to. A trail of light just under the
 // picture shows how far through the loop it is, brightest at its head.
 func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, ratio float32, fit ui.Fit) {
 	rec, w := &rp.rec, rp.work
-	still := a.still(c)
+	still, reduce := a.still(c), c.Preferences().ReduceMotion
+	// The desktop asks for less motion, or no longer does: the recording plays the way it asks for now, under less
+	// motion once the picture is clicked again.
+	if (rec.player != nil || rec.still != nil || rec.opening) && rec.reduce != reduce {
+		rec.close()
+		rec.asked = false
+	}
+	box, area := rp.stageBox, a.area
+	in := box.H <= 0 || area.H <= 0 || box.Y < area.Y+area.H && box.Y+box.H > area.Y
 	hero.Draw(func(p *ui.Painter, _ ui.Rect) { rec.scale = p.Scale() })
 	fade := func(d time.Duration) ui.Animation {
 		if still {
@@ -637,28 +1106,54 @@ func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, rati
 		return a.ease(d)
 	}
 	p, sp := rec.player, rec.still
+	var frame *ui.Bitmap
+	var err error
+	if sp != nil {
+		if frame = sp.show(c, in); sp.ended {
+			err = sp.err
+		}
+	}
+	if p != nil {
+		err = p.Err()
+	}
+	if err != nil {
+		// It stopped decoding: the first screen stands alone, as for a recording that does not open.
+		log.Printf("trie: the recording of %s does not play: %v", rp.id, err)
+		rec.close()
+		rec.failed = true
+		p, sp = nil, nil
+	}
+	switch {
+	case p == nil:
+	case !in && p.Playing():
+		p.Pause()
+		rec.away = true
+	case in && rec.away:
+		p.Play()
+		rec.away = false
+	}
 	started := p != nil || sp != nil
-	paused := p != nil && !p.Playing() || sp != nil && sp.paused
+	paused := p != nil && !p.Playing() && !rec.away || sp != nil && sp.paused
 	if started {
 		var v ui.Element
 		if sp != nil {
-			v = ui.Image(c, sp.show(c))
+			v = ui.Image(c, frame)
 		} else {
 			v = ui.Video(c, p)
 			if !still && !a.kbd {
-				v.Opacity(v.Keyframes("in", rise(0, motion.WorkIn, motion.Ease), ui.KeyframeOptions{NonMotion: true}))
+				v.Opacity(v.Keyframes("in", rise(0, motion.PictureIn, motion.Ease), ui.KeyframeOptions{NonMotion: true}))
 			}
 		}
 		v.Absolute().Fill().Fit(fit).Radius(10).AccessHidden(true)
 		// Paused, it dims: brightness(0.7), black at 0.3 over it (ShadowFloat is black at 0.5).
 		dim := ui.Box(c).Absolute().Fill().Radius(10).Background(theme.ShadowFloat.Alpha(0.6)).IgnoreInput(true).AccessHidden(true)
-		dim.Opacity(dim.AnimateTo("dim", map[bool]float32{true: 1, false: 0}[paused], fade(motion.WorkDim)))
+		dim.Opacity(dim.AnimateTo("dim", map[bool]float32{true: 1, false: 0}[paused], fade(motion.FadeIn)))
 	}
 	label := locales.WorkPlayRecording(w.Name)
 	if started && !paused {
 		label = locales.WorkPauseRecording(w.Name)
 	}
-	b := ui.ButtonBase(c.Key("recording")).Label(label).Role(ui.RoleToggleButton).Checked(started && !paused).Absolute().Fill().
+	b := ui.ButtonBase(c.Key("stage")).Label(label).Role(ui.RoleToggleButton).Checked(started && !paused).Absolute().Fill().
 		Radius(10).Center().FocusRing(false)
 	if b.FocusVisible() {
 		b.FocusRing(true).FocusRingOffset(-2)
@@ -669,28 +1164,30 @@ func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, rati
 			sp.paused = !sp.paused
 		case p == nil:
 			rec.asked = true
-		case p.Playing():
+		case p.Playing() || rec.away:
 			p.Pause()
+			rec.away = false
 		default:
 			p.Play()
 		}
 	}
-	// Only the page showing opens its recording: the page left, built on for its exit, does not take it back.
-	if !started && !rec.opening && (rec.asked || !still) && !a.warming && a.page == (page{"reader", rp.id}) {
+	// Only the page showing opens its recording, as its first screen shows: the page left, built on for its exit, does
+	// not take it back.
+	if !started && !rec.opening && !rec.failed && (rec.asked || !still) && in && !a.warming && a.page == (page{"reader", rp.id}) {
 		if rec.scale == 0 {
 			c.AnimationFrame() // its size in pixels is known once the picture has painted
 		} else {
 			px := a.column() * rec.scale
-			a.openRecording(rp, *w.Video, int(px), int(px/ratio), c.Preferences().ReduceMotion)
+			a.openRecording(rp, *w.Video, int(px), int(px/ratio), reduce)
 		}
 	}
 	mark := !started || paused && (b.Hovered() || b.FocusVisible())
-	shown := b.AnimateTo("mark", map[bool]float32{true: 1, false: 0}[mark], fade(motion.WorkMark))
+	shown := b.AnimateTo("mark", map[bool]float32{true: 1, false: 0}[mark], fade(motion.FadeIn))
 	size := map[bool]float32{true: 1, false: 0.92}[mark]
 	if b.Pressed() && !a.kbd {
 		size = motion.Pressed
 	}
-	size = b.AnimateTo("markSize", size, fade(motion.WorkMarkGrow))
+	size = b.AnimateTo("markSize", size, fade(motion.FadeIn))
 	b.Children(func() {
 		if shown < 0.001 {
 			return
@@ -707,20 +1204,23 @@ func (a *App) workRecording(c *ui.Context, rp *readerPage, hero ui.Element, rati
 		lit = 0.45
 	}
 	thick := map[bool]float32{true: 3, false: 2}[started && !paused && b.Hovered()]
-	h := b.AnimateTo("trailHeight", thick, fade(motion.WorkTrailGrow))
+	h := b.Jump("trailHeight", thick)
+	if !still && !a.kbd {
+		h = b.AnimateTo("trailHeight", thick, motion.Follow)
+	}
 	trail := ui.Box(c).Absolute().Left(0).Bottom(-8).WidthPercent(100 * progress).Height(h).IgnoreInput(true).AccessHidden(true).
-		Opacity(b.AnimateTo("trail", lit, fade(motion.WorkTrail))).LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+		Opacity(b.AnimateTo("trail", lit, fade(motion.FadeIn))).LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 		{Color: theme.Text.Alpha(0), At: 0}, {Color: theme.Text.Alpha(0.16), At: 0.45}, {Color: theme.Text.Alpha(0.7), At: 1}}})
 	trail.Children(func() {
 		head := map[bool]float32{true: 0.4, false: 1}[paused]
 		ui.Box(c).Absolute().Right(-2).Top(h/2-2).Size(4, 4).Radius(2).Background(theme.Text).Shadow(0, 0, 4, 1, theme.Text.Alpha(0.4)).
-			Opacity(b.AnimateTo("trailHead", head, fade(motion.WorkTrail)))
+			Opacity(b.AnimateTo("trailHead", head, fade(motion.FadeIn)))
 	})
 }
 
 // openRecording opens the recording off the window's thread: the file it is kept in, a decoder of frames covering w×h
-// pixels and its player, which decodes the first frame at once; still plays it as stillPlay does. One page's recording
-// stays open: another's lets go.
+// pixels, upright as the recording shows, and its player, which decodes the first frame at once; still plays it as
+// stillPlay does. One page's recording stays open: another's lets go.
 func (a *App) openRecording(rp *readerPage, data string, w, h int, still bool) {
 	for _, other := range a.readers {
 		if other != rp {
@@ -728,7 +1228,7 @@ func (a *App) openRecording(rp *readerPage, data string, w, h int, still bool) {
 		}
 	}
 	rec, dir := &rp.rec, a.opt.DataDir
-	rec.opening = true
+	rec.opening, rec.reduce = true, still
 	run := rec.run
 	a.do(func() func() {
 		var p *ui.VideoPlayer
@@ -736,7 +1236,7 @@ func (a *App) openRecording(rp *readerPage, data string, w, h int, still bool) {
 		path, err := recordingFile(dir, data)
 		var d *video.Decoder
 		if err == nil {
-			d, err = video.Open(path, w, h)
+			d, err = video.OpenUpright(path, w, h)
 		}
 		switch {
 		case err != nil:
@@ -774,13 +1274,16 @@ func (a *App) openRecording(rp *readerPage, data string, w, h int, still bool) {
 
 // stillPlay plays a recording asked for, its picture clicked, while the desktop asks for less motion, where ui.Video
 // holds a video at its first frame: a goroutine decodes it a frame ahead, and the view shows each
-// frame as it comes due, on time while it shows, and stops as it goes from view or out of sight.
+// frame as it comes due, on time while it shows, and stops as it goes from view or out of sight. A frame that does not
+// decode ends it (ended), the goroutine closing next with err.
 type stillPlay struct {
 	bmp    *ui.Bitmap
 	next   chan ui.VideoFrame
 	quit   chan struct{}
 	due    time.Time
 	paused bool
+	ended  bool
+	err    error
 }
 
 func playStill(d *video.Decoder) *stillPlay {
@@ -796,7 +1299,9 @@ func playStill(d *video.Decoder) *stillPlay {
 				}
 			}
 			if err != nil {
-				return // it shows the frame it was at, as a player does
+				sp.err = err
+				close(sp.next)
+				return
 			}
 			img := f.Image.(*image.RGBA)
 			if bufs[i] == nil || bufs[i].Rect != img.Rect {
@@ -813,15 +1318,21 @@ func playStill(d *video.Decoder) *stillPlay {
 	return sp
 }
 
-// show takes the frame due, once decoded, and asks for the frame the next one is due in; it returns the bitmap to show.
-func (sp *stillPlay) show(c *ui.Context) *ui.Bitmap {
-	now, hidden := c.Now(), c.WindowHidden()
-	if sp.bmp == nil || !sp.paused && !hidden && !now.Before(sp.due) {
+// show takes the frame due, once decoded, and asks for the frame the next one is due in while it plays where it shows
+// (in); it returns the bitmap to show, nil before the first frame. Ended, it asks for none.
+func (sp *stillPlay) show(c *ui.Context, in bool) *ui.Bitmap {
+	now := c.Now()
+	run := in && !sp.paused && !c.WindowHidden()
+	if sp.bmp == nil || run && !now.Before(sp.due) {
 		select {
-		case f := <-sp.next:
-			if sp.bmp == nil {
+		case f, ok := <-sp.next:
+			switch {
+			case !ok:
+				sp.ended = true
+				return sp.bmp
+			case sp.bmp == nil:
 				sp.bmp = ui.NewBitmap(f.Image)
-			} else {
+			default:
 				sp.bmp.Update(f.Image)
 			}
 			sp.due = now.Add(f.Duration)
@@ -829,7 +1340,7 @@ func (sp *stillPlay) show(c *ui.Context) *ui.Bitmap {
 			sp.due = now.Add(time.Second / 60) // still decoding: looked for again a frame on
 		}
 	}
-	if !sp.paused && !hidden {
+	if run {
 		c.After(max(0, sp.due.Sub(now)))
 	}
 	return sp.bmp

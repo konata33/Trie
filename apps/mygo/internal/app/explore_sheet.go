@@ -2,7 +2,9 @@ package app
 
 import (
 	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -23,19 +25,71 @@ import (
 // quiet once pressed (Follow). Their face is what flies to the sidebar.
 
 // subscribedSource is the library source subscribed to an entry, if any:
-// the library wins over the list Explore loaded with.
+// the library wins over the list Explore loaded with. The source the entry
+// names comes first; then, for an entry with a feed, the one of the same
+// feed (web.URLKey), or the one its pill here subscribed, kept at the address
+// the feed moved to (tookAs); only for one without, one of its site, under
+// its address there: two feeds of one site (a gallery's section and the
+// whole) never stand for each other, nor do two writers of one host. A
+// writer without a feed of their own writes on a platform, whose site is
+// not theirs.
 func (a *App) subscribedSource(e *explore.Entry) string {
-	for i := range a.lib.Sources {
-		s := &a.lib.Sources[i]
-		if !s.Subscribed {
-			continue
+	ex, srcs := a.ex, a.lib.Sources
+	if id := e.SubscribedSourceID; id != nil {
+		for i := range srcs {
+			if s := &srcs[i]; s.Subscribed && s.ID == *id {
+				return s.ID
+			}
 		}
-		if e.SubscribedSourceID != nil && s.ID == *e.SubscribedSourceID || e.FeedURL != nil && *e.FeedURL != "" && s.FeedURL != nil && *s.FeedURL == *e.FeedURL ||
-			exHost(s.HomeURL) == exHost(e.HomeURL) {
+	}
+	match := func(s *library.Source) bool {
+		h, at := ex.siteOf(e.HomeURL), ex.siteOf(s.HomeURL)
+		return e.Kind != "blog" && h != "" && (at == h || strings.HasPrefix(at, h+"/"))
+	}
+	if e.FeedURL != nil && *e.FeedURL != "" {
+		k := ex.keyOf(*e.FeedURL)
+		took := ex.tookAs[k]
+		match = func(s *library.Source) bool {
+			return k != "" && (s.ID == took || s.FeedURL != nil && ex.keyOf(*s.FeedURL) == k)
+		}
+	}
+	for i := range srcs {
+		if s := &srcs[i]; s.Subscribed && match(s) {
 			return s.ID
 		}
 	}
 	return ""
+}
+
+// keyOf is web.URLKey(u), "" for an address it cannot read, and siteOf is
+// its host (exHost) and path, without the path's last slash: each worked out
+// once for an address, as every pill asks for them of every source in every
+// frame.
+func (ex *exploreState) keyOf(u string) string {
+	k, ok := ex.keys[u]
+	if !ok {
+		k, _ = web.URLKey(u)
+		if ex.keys == nil {
+			ex.keys = map[string]string{}
+		}
+		ex.keys[u] = k
+	}
+	return k
+}
+
+func (ex *exploreState) siteOf(u string) string {
+	s, ok := ex.sitesOf[u]
+	if !ok {
+		if h := exHost(u); h != "" {
+			p, _ := web.ParseURL(u, nil)
+			s = h + strings.TrimRight(p.Pathname(), "/")
+		}
+		if ex.sitesOf == nil {
+			ex.sitesOf = map[string]string{}
+		}
+		ex.sitesOf[u] = s
+	}
+	return s
 }
 
 func exHost(u string) string {
@@ -99,8 +153,8 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 	}
 	// One pill changing shape: its width runs from the old words to the new
 	// while the colours cross and the words come into focus.
-	t := ui.ElementTransition{Duration: motion.State, Ease: motion.Ease, Width: true}
-	if a.kbd || a.still(c) || now.Sub(st.changedAt) > motion.State+50*time.Millisecond || st.changedAt.IsZero() {
+	t := ui.ElementTransition{Animation: &motion.Follow, Width: true}
+	if a.kbd || a.still(c) || now.Sub(st.changedAt) > motion.FollowFor+50*time.Millisecond || st.changedAt.IsZero() {
 		t = motion.Instant(t)
 	}
 	b.Transition(t)
@@ -124,10 +178,10 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 	if a.kbd || a.still(c) {
 		pad = b.Jump("padL", padL)
 	} else {
-		pad = b.AnimateTo("padL", padL, ui.Animation{Duration: motion.State, Ease: motion.Ease})
+		pad = b.AnimateTo("padL", padL, motion.Follow)
 	}
-	b.Padding(0, 16, 0, pad).Background(b.AnimateColor("bg", ground, a.ease(motion.Hover))).
-		TextColor(b.AnimateColor("fg", fg, a.ease(motion.Hover))).FontSize(theme.Body).FontWeight(500)
+	b.Padding(0, 16, 0, pad).Background(b.AnimateColor("bg", ground, a.ease(motion.FadeIn))).
+		TextColor(b.AnimateColor("fg", fg, a.ease(motion.FadeIn))).FontSize(theme.Body).FontWeight(500)
 	if b.FocusVisible() {
 		b.FocusRing(true)
 	}
@@ -141,7 +195,7 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 	b.Children(func() {
 		words := ui.Row(c.Key(look)).Gap(8).AlignItems(ui.Center).Shrink(0)
 		if !a.kbd {
-			k := words.Keyframes("in", []ui.Keyframe{{Value: 0}, {At: 200 * time.Millisecond, Value: 1, Ease: motion.Ease}}, ui.KeyframeOptions{NonMotion: true})
+			k := words.Keyframes("in", []ui.Keyframe{{Value: 0}, {At: motion.FadeIn, Value: 1, Ease: motion.Ease}}, ui.KeyframeOptions{NonMotion: true})
 			if k < 1 {
 				words.Opacity(k)
 				if bl := 2 * (1 - k); bl > 0.05 {
@@ -161,7 +215,7 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 					k = float32(since) / float32(motion.Flow)
 					c.AnimationFrame()
 				}
-				dots := flowed(leftDots(), k)
+				dots := flowed(leftDots(), k, theme.Accent)
 				ui.Box(c.Key("tick")).Size(14, 24).Shrink(0).AccessHidden(true).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						paintDots(p, ui.Rect{X: r.X, Y: r.Y + 5, W: 14, H: 14}, dots, dotLight{}, 0)
@@ -180,7 +234,10 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 			}
 		})
 	})
-	if b.Clicked() && !busy {
+	// Subscribed, a press acts only where the pill offers 取消订阅, pointed at or with the keys on it: just
+	// subscribed, it says 已订阅 till the pointer leaves, and a second press there does nothing. Assistive
+	// technology, which neither points at it nor sees the offer, presses it as it is named.
+	if b.Clicked() && !busy && !(on && pointed && !alt) {
 		ex.fresh2[key] = true
 		a.toggleFollow(c, e, key)
 	}
@@ -192,7 +249,7 @@ func (a *App) follow(c *ui.Context, e *explore.Entry, where string) ui.Element {
 func (a *App) pillWords(c *ui.Context, text string, working bool) {
 	ui.Box(c.Key("words")).Shrink(0).Children(func() {
 		t := ui.Text(c, text).NoWrap()
-		o := t.AnimateTo("o", map[bool]float32{false: 1}[working], a.ease(motion.SwapOut))
+		o := t.AnimateTo("o", map[bool]float32{false: 1}[working], a.ease(motion.FadeOut))
 		if o < 1 {
 			t.Opacity(o)
 		}
@@ -262,7 +319,7 @@ func (a *App) toggleFollow(c *ui.Context, e *explore.Entry, pill string) {
 		return
 	}
 	from := ex.faces[pill]
-	feed := *e.FeedURL
+	feed, svc := *e.FeedURL, a.opt.Explore
 	if subs == nil {
 		delete(ex.busy, e.ID)
 		return
@@ -273,12 +330,27 @@ func (a *App) toggleFollow(c *ui.Context, e *explore.Entry, pill string) {
 		if err == nil {
 			res, err = subs.Add(p.Token, true)
 		}
+		// A feed that moved is kept at the address its read ended at: Explore lists the entry as subscribed by it from
+		// now on, after a restart too.
+		if err == nil && svc != nil {
+			srcs := res.Library.Sources
+			if i := slices.IndexFunc(srcs, func(s library.Source) bool { return s.ID == res.SourceID }); i >= 0 && srcs[i].FeedURL != nil {
+				svc.Subscribed(feed, *srcs[i].FeedURL)
+			}
+		}
 		return func() {
 			delete(ex.busy, e.ID)
 			if err != nil {
 				// The service's own sentence says why and what to do; the notice says of whom.
 				a.fail(locales.ExploreFollowFailed(name, said(err, locales.SubscribeCantRead())))
 				return
+			}
+			// The entry stands for the source it subscribed, whatever address that keeps (subscribedSource).
+			if k := ex.keyOf(feed); k != "" {
+				if ex.tookAs == nil {
+					ex.tookAs = map[string]string{}
+				}
+				ex.tookAs[k] = res.SourceID
 			}
 			a.accept(res.Library)
 			ex.live = locales.NoticeFollowing(name)
@@ -403,8 +475,9 @@ type trialFrom struct {
 
 // reach starts reading a post once the pointer rests on it, or the focus
 // does, for 250 ms, so the reader usually opens with the text ready; a
-// pointer sweeping across the page starts nothing.
-func (a *App) reach(c *ui.Context, b ui.Element, entryID, url string) {
+// pointer sweeping across the page starts nothing. b is the post's link in
+// place, a kind of place on the page ("lead", "story", "cover"...) of entryID.
+func (a *App) reach(c *ui.Context, b ui.Element, place, entryID, url string) {
 	ex := a.ex
 	pf := &ex.prefetch
 	if b.Hovered() {
@@ -412,8 +485,12 @@ func (a *App) reach(c *ui.Context, b ui.Element, entryID, url string) {
 	} else if ex.hoverPost == url {
 		ex.hoverPost = ""
 	}
-	// Back from the reader by the keys, the focus goes back to the post.
-	if ex.focus == "post:"+url {
+	if b.Clicked() {
+		ex.openedBy.place, ex.openedBy.entry, ex.openedBy.url = place, entryID, url
+	}
+	// Back from the reader by the keys, the focus goes back to the post: to its link in the place it was opened from,
+	// where the page shows the post more than once, also once a list read since moved that place (openerGone).
+	if o := ex.openedBy; ex.focus == "post:"+url && (o.url != url || o.place == place && o.entry == entryID) {
 		ex.focus = ""
 		b.Focus()
 	}
@@ -423,6 +500,15 @@ func (a *App) reach(c *ui.Context, b ui.Element, entryID, url string) {
 		}
 	} else if pf.url == url {
 		pf.url = ""
+	}
+}
+
+// openerGone gives the focus coming back to a post (reach) to the first link of
+// it on the page, once the place it was opened from has it no more.
+func (a *App) openerGone(c *ui.Context) {
+	if o := &a.ex.openedBy; o.url != "" && a.ex.focus == "post:"+o.url {
+		o.url = ""
+		c.Invalidate()
 	}
 }
 

@@ -71,12 +71,12 @@ func TestElasticFrames(t *testing.T) {
 		write("press-"+target, frames)
 	}
 
-	// The tabs' ground sliding from 首页 to 摘录.
+	// The tabs' ground sliding from 首页 to 方向.
 	{
 		_, tt := newTT()
 		home, _ := tt.Find("首页")
 		area := ui.Rect{X: home.X - 12, Y: home.Y - 10, W: 220, H: home.H + 20}
-		if err := tt.Click("摘录"); err != nil {
+		if err := tt.Click("方向"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Move(640, 800)
@@ -124,7 +124,7 @@ func TestElasticQuiet(t *testing.T) {
 		if mode == "reduce" {
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tt.Advance(time.Second)
-			if err := tt.Click("摘录"); err != nil {
+			if err := tt.Click("方向"); err != nil {
 				t.Fatal(err)
 			}
 			tt.Move(640, 800)
@@ -140,9 +140,9 @@ func TestElasticQuiet(t *testing.T) {
 		tt.Advance(2 * time.Second)
 		late := tt.Image().SubImage(area).(*image.RGBA)
 		// The label opens over its own 220 ms; the ground's left edge is
-		// already where it ends: compare the column just left of 摘录's icon.
-		clips, _ := tt.Find("摘录")
-		x := int(clips.X) - 30
+		// already where it ends: compare the column just left of 方向's icon.
+		last, _ := tt.Find("方向")
+		x := int(last.X) - 30
 		for y := area.Min.Y; y < area.Max.Y; y++ {
 			if early.RGBAAt(x, y) != late.RGBAAt(x, y) {
 				t.Errorf("%s: the ground moved after the first frame at (%d, %d)", mode, x, y)

@@ -141,9 +141,9 @@ func titleFace(title string) Face {
 // reader sets its headline (titleFace): New York for an English title.
 func TitleFont(title string) string { return titleFace(title).Family }
 
-// PassageFace is the family a passage of an article is set in out of the
-// reader (摘录), told from its own text as an article's body is, and how
-// much larger than Chinese it is set: 20/17 in New York.
+// PassageFace is the family words set outside the reader are set in (what
+// a direction was first asked), told from their own text as an article's
+// body is, and how much larger than Chinese they are set: 20/17 in New York.
 func PassageFace(text string) (family string, scale float32) {
 	var l letters
 	l.add(text)

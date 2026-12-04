@@ -28,11 +28,10 @@ import (
 type homeState struct {
 	scroll   ui.ScrollState
 	query    string
+	queried  string // the search as the page last built it
 	search   bool
 	cursor   string               // the article J and K are on
 	focus    string               // what takes the focus in the next build: an article, a post's reader
-	seen     map[string]bool      // the authors followed as the page came, by source ID
-	came     *move                // the move that brought the page, which seen is for
 	faces    map[string]*siteIcon // the catalog's icons, toned as the sidebar's
 	follows  float32              // how tall the people followed were, the frame before
 	shows    map[string]titleLook // how the page draws the titles it shows (rowLook)
@@ -41,8 +40,7 @@ type homeState struct {
 	resuming map[string]bool      // 接着读's articles, true for those whose title is its own (not also a column below)
 	stopped  map[string]string    // the words articles were left at, by article and unit (stopped)
 	shown    string               // and from the first screen, when it shows a followed article
-	onRow    bool                 // the focus was on a column or a line, the build before
-	onOther  bool                 // and on another of the page's controls (the first screen, 接着读, 流行): S keeps nothing
+	onRow    bool                 // the focus was on a column or a line, the build before: S keeps only then
 
 	// What the page draws from, kept until the library or the catalog changes.
 	lib    [3]any             // the library they were read from: its revision, articles and sources
@@ -90,7 +88,7 @@ func (a *App) homeItems(query string) []*library.Article {
 			}
 		}
 		slices.SortStableFunc(hs.all, byDate)
-		hs.newest = followsOf(hs.all)
+		hs.newest = a.followsOf(hs.all)
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -103,7 +101,7 @@ func (a *App) homeItems(query string) []*library.Article {
 				hs.found = append(hs.found, art)
 			}
 		}
-		hs.foundBy = followsOf(hs.found)
+		hs.foundBy = a.followsOf(hs.found)
 	}
 	return hs.found
 }
@@ -132,13 +130,20 @@ func (a *App) catalog(entries []explore.Entry, now time.Time) {
 	}
 }
 
-// followsOf is each followed author's newest piece, newest first.
-func followsOf(items []*library.Article) []*library.Article {
+// followsOf is each followed author's newest piece, newest first: a piece several feeds list goes to the first of them
+// followed, whose name it shows (sourceOf), so that one author never stands twice.
+func (a *App) followsOf(items []*library.Article) []*library.Article {
 	seen := map[string]bool{}
 	var out []*library.Article
 	for _, art := range items {
-		if !seen[art.SourceID] {
-			seen[art.SourceID] = true
+		by := art.SourceID
+		if ids := memberships(art); len(ids) > 0 {
+			if i := slices.IndexFunc(ids, func(id string) bool { return a.writer(id) != nil }); i >= 0 {
+				by = ids[i]
+			}
+		}
+		if !seen[by] {
+			seen[by] = true
 			out = append(out, art)
 		}
 	}
@@ -170,24 +175,39 @@ func ptrStr(v *string) string {
 }
 
 // trendingOf is what the aggregators rank highest: their first picks,
-// taken in turn, five in all.
+// taken in turn, five in all, each writer once. A writer two of them
+// recommend is one entry, and so is a post: each of them ranks it where it
+// does (rankIn). In each one's list a writer stands on their best-ranked
+// post there.
 func trendingOf(entries []explore.Entry) []homeItem {
 	queues := make([][]homeItem, len(trendingFrom))
 	for k, name := range trendingFrom {
 		for i := range entries {
-			if e := &entries[i]; e.Section == name && len(e.Posts) > 0 {
-				queues[k] = append(queues[k], homeItem{entry: e, post: e.Posts[0]})
+			e := &entries[i]
+			best, at := -1, 0
+			for j, p := range e.Posts {
+				if r, ok := rankIn(e, p, name); ok && (best < 0 || r < at) {
+					best, at = j, r
+				}
+			}
+			if best >= 0 {
+				post := e.Posts[best]
+				post.From, post.Rank = name, at
+				queues[k] = append(queues[k], homeItem{entry: e, post: post})
 			}
 		}
+		slices.SortStableFunc(queues[k], func(x, y homeItem) int { return x.post.Rank - y.post.Rank })
 	}
 	var out []homeItem
+	taken := map[string]bool{}
 	for i := 0; len(out) < 5; i++ {
 		more := false
 		for _, q := range queues {
 			if i < len(q) {
 				more = true
-				if len(out) < 5 {
-					out = append(out, q[i])
+				if it := q[i]; len(out) < 5 && !taken[it.entry.ID] {
+					taken[it.entry.ID] = true
+					out = append(out, it)
 				}
 			}
 		}
@@ -196,6 +216,20 @@ func trendingOf(entries []explore.Entry) []homeItem {
 		}
 	}
 	return out
+}
+
+// rankIn is where the upstream name ranks post p of e: its best place there, as
+// the post says it (From, Rank) or as the entry keeps each upstream's (Ranks).
+func rankIn(e *explore.Entry, p explore.Post, name string) (rank int, ok bool) {
+	if p.From == name {
+		rank, ok = p.Rank, true
+	}
+	for _, r := range e.Ranks {
+		if r.URL == p.URL && r.From == name && (!ok || r.Rank < rank) {
+			rank, ok = r.Rank, true
+		}
+	}
+	return rank, ok
 }
 
 // mark is a catalog site's icon, toned as the sidebar's faces, or, without
@@ -225,26 +259,29 @@ func (a *App) homePage(c *ui.Context, live bool) {
 	if live && !ex.loaded && !ex.loading && ex.failed == "" && a.opt.Explore != nil {
 		a.loadExplore()
 	}
+	if live {
+		a.relistExplore()
+	}
 	now := c.Now()
 	searching := strings.TrimSpace(hs.query) != ""
+	// Typed (whether or not the app saw a key: an input method), or cleared from the keys, the page changes at once
+	// (DESIGN.md 键盘), what goes too, which leaves as the frame before set it to; only 清除搜索, pressed, fades.
+	if live && hs.query != hs.queried {
+		if a.kbd || hs.search || hs.query != "" {
+			c.DisableAnimations()
+		}
+		hs.queried = hs.query
+	}
 	if live {
 		clear(hs.shows)
 		clear(hs.columns)
-		hs.onRow, hs.onOther = false, false
+		hs.onRow = false
 		if searching {
 			clear(hs.resuming) // a search lists every match as a line, whose title is its own
 		}
 	}
 	items := a.homeItems(hs.query)
 	follows := a.homeFollows(hs.query)
-	if live && (hs.seen == nil || hs.came != a.came) {
-		// Whoever is followed as the page comes is not new; who joins while it shows comes into focus. All of them,
-		// whatever a search shows now: cleared, the rest are not new either.
-		hs.seen, hs.came = map[string]bool{}, a.came
-		for _, art := range a.homeFollows("") {
-			hs.seen[art.SourceID] = true
-		}
-	}
 	sc := ui.Scroll(c.Key("scroll")).TrackScroll(&hs.scroll).Grow(1).FillWidth().Scrollbars(false)
 	view := sc.LayoutBounds()
 	if live {
@@ -266,105 +303,130 @@ func (a *App) homePage(c *ui.Context, live bool) {
 				if a.refresh.busy && !searching {
 					a.loading(c, 12)
 				}
-				ui.Text(c, status).NoWrap()
+				// A new status fades in over the old, which fades where the band takes it.
+				ui.Text(c.Key("status:"+status), status).NoWrap().Transition(a.fades(c))
 			})
 		}, func() {
 			a.searchField(c, &hs.query, &hs.search, locales.HomeSearchLabel(), locales.HomeSearchPlaceholder())
 		})
 	}
 	sc.Children(func() {
-		if searching {
-			ui.Column(c).FillWidth().MaxWidth(720).MinHeight(view.H).AlignSelf(ui.Center).Padding(0, 40, 140, 40).Children(func() {
-				ui.Text(c, locales.TabHome()).Role(ui.RoleHeading).Level(1).Absolute().Size(1, 1).ClipX().ClipY().Opacity(0)
-				band()
-				if len(items) == 0 {
-					// The band's 32 below it and the state's 20% above collapse into one, as the column's block margins do.
-					ui.Column(c).Margin(-32, 0, 0, 0).Children(func() {
-						a.emptyState(c, "", "", locales.CommonNoMatchingArticles(), func() {
-							if a.linkButton(c, "clear", locales.CommonClearSearch(), false, false).Clicked() {
-								hs.query, hs.search = "", false
-							}
-						})
-					})
-					return
-				}
-				ui.Column(c.Key("lines")).Role(ui.RoleList).Children(func() {
-					cursor := hs.cursor
-					if !slices.ContainsFunc(items, func(x *library.Article) bool { return x.ID == cursor }) {
-						cursor = items[0].ID
-					}
-					for _, art := range items {
-						a.homeLine(c, art, art.ID == cursor, live)
-					}
-				})
-			})
-			return
-		}
-		var entries []explore.Entry
-		if ex.loaded {
-			entries = ex.entries
-		}
-		a.catalog(entries, now)
-		example, trending := hs.example, hs.trending
-		resume := a.resumable(now)
-		// An article both half-read and its author's newest: its title travels from 接着读 once opened from there.
-		clear(hs.resuming)
-		for _, art := range resume {
-			hs.resuming[art.ID] = !slices.Contains(follows, art)
-		}
-		ui.Column(c).FillWidth().MinHeight(view.H).Children(func() {
+		ui.Column(c.Key("home")).FillWidth().MinHeight(view.H).Children(func() {
 			ui.Text(c, locales.TabHome()).Role(ui.RoleHeading).Level(1).Absolute().Size(1, 1).ClipX().ClipY().Opacity(0)
-			ui.Column(c.Key("band-float")).Absolute().Top(0).Left(0).Right(0).ZIndex(3).AlignItems(ui.Center).PassThrough().Children(func() {
-				frame(c).PassThrough().Children(band)
-			})
-			// Without the catalog (offline, or not read yet) the page stands on what is followed, and says nothing of what is missing.
-			shown := true
-			switch {
-			case example != nil:
-				a.showcase(c, example, live)
-			case ex.loaded || ex.failed != "" || a.opt.Explore == nil:
-				shown = a.ownShow(c, follows, live)
-			default:
-				// The catalog on its way (read from disk, a moment): its place is kept, so the example does not push the page down.
-				_, vh := c.Size()
-				ph := ui.Box(c.Key("show")).FillWidth().Height(clampf(vh-150, 480, 860)).Background(theme.Surface).AccessHidden(true)
-				if !a.still(c) {
-					ph.Opacity(1 - 0.45*breathe(ph.Loop("breathe", 2*motion.Breathe, ui.Linear)))
-				}
+			// One band over the today page and over a search's matches, the column it heads gliding between theirs, so
+			// that its search stays one field as the page changes under it (a search cleared fades the matches out and
+			// the page in). Under less motion nothing moves: each has a band of its own, fading where it stands.
+			pad, wide, key := float32(32), float32(1200-64), "band-frame"
+			if searching {
+				pad, wide = 40, 720-80
 			}
-			g := frame(c).Padding(0, 32, 140, 32)
-			if !shown {
-				g.Padding(64, 32, 140, 32)
+			glide := a.tr(c, ui.ElementTransition{Animation: &motion.Follow, Position: true, Size: true})
+			if a.still(c) {
+				glide, key = a.fades(c), key+":"+strconv.FormatBool(searching)
 			}
-			g.Children(func() {
-				if len(resume) > 0 {
-					a.resumeView(c, resume, live)
-				}
-				if len(trending) > 0 {
-					a.trending(c, trending, live)
-				}
-				if len(follows) > 0 {
-					a.followsView(c, follows, view, live)
-				}
+			ui.Column(c.Key("band-float")).Absolute().Top(0).Left(0).Right(0).Padding(0, pad).ZIndex(3).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Column(c.Key(key)).FillWidth().MaxWidth(wide).PassThrough().Transition(glide).Children(band)
 			})
+			if searching {
+				ui.Column(c.Key("found")).FillWidth().MaxWidth(720).AlignSelf(ui.Center).Padding(bandFoot, 40, 140, 40).Transition(a.fades(c)).Children(func() {
+					if len(items) == 0 {
+						// The band's 32 below it and the state's 20% above collapse into one, as the column's block margins do.
+						ui.Column(c).Margin(-32, 0, 0, 0).Children(func() {
+							a.emptyState(c, "", "", locales.CommonNoMatchingArticles(), func() {
+								if a.linkButton(c, "clear", locales.CommonClearSearch(), false, false).Clicked() {
+									hs.query, hs.search = "", false
+								}
+							})
+						})
+						return
+					}
+					ui.Column(c.Key("lines")).Role(ui.RoleList).Children(func() {
+						cursor := hs.cursor
+						if !slices.ContainsFunc(items, func(x *library.Article) bool { return x.ID == cursor }) {
+							cursor = items[0].ID
+						}
+						for _, art := range items {
+							a.homeLine(c, art, art.ID == cursor, live)
+						}
+					})
+				})
+				return
+			}
+			a.today(c, follows, view, now, live)
 		})
 	})
 }
 
-// homeTitle is an article's title as the page shows it, for the title to
-// travel from and back to (openAs, rowLook). Opened from 接着读 ("resume")
-// or the first screen ("show"), the title is that control's; otherwise its
-// row's ("").
-func (a *App) homeTitle(t ui.Element, id string, look titleLook, from string) {
-	hs := a.homeSt()
-	owner := ""
+// today is 首页 when nothing is searched: the first screen, under the band, and what follows it.
+func (a *App) today(c *ui.Context, follows []*library.Article, view ui.Rect, now time.Time, live bool) {
+	hs, ex := a.homeSt(), a.ex
+	var entries []explore.Entry
+	if ex.loaded {
+		entries = ex.entries
+	}
+	a.catalog(entries, now)
+	example, trending := hs.example, hs.trending
+	resume := a.resumable(now)
+	// An article both half-read and its author's newest: its title travels from 接着读 once opened from there.
+	clear(hs.resuming)
+	for _, art := range resume {
+		hs.resuming[art.ID] = !slices.Contains(follows, art)
+	}
+	ui.Column(c.Key("today")).FillWidth().Transition(a.fades(c)).Children(func() {
+		// Without the catalog (offline, or not read yet) the page stands on what is followed, and says nothing of what is missing.
+		shown := true
+		switch {
+		case example != nil:
+			a.showcase(c, example, live)
+		case ex.loaded || ex.failed != "" || a.opt.Explore == nil:
+			shown = a.ownShow(c, follows, live)
+		default:
+			// The catalog on its way (read from disk, a moment): its place is kept, so the example does not push the page down.
+			_, vh := c.Size()
+			ph := ui.Box(c.Key("show")).FillWidth().Height(clampf(vh-150, 480, 860)).Background(theme.Surface).AccessHidden(true)
+			if !a.still(c) {
+				ph.Opacity(1 - 0.45*breathe(ph.Loop("breathe", 2*motion.Breathe, ui.Linear)))
+			}
+		}
+		g := frame(c).Padding(0, 32, 140, 32)
+		if !shown {
+			g.Padding(64, 32, 140, 32)
+		}
+		g.Children(func() {
+			if len(resume) > 0 {
+				a.resumeView(c, resume, live)
+			}
+			if len(trending) > 0 {
+				a.trending(c, trending, live)
+			}
+			if len(follows) > 0 {
+				a.followsView(c, follows, view, live)
+			}
+		})
+	})
+}
+
+// owner is which of the page's controls stands for article id: 接着读
+// ("resume") for one opened from it or that only it shows, the first screen
+// ("show") for one opened from there, else its row (""). The title travels
+// from and back to that one, and back from the article by the keys the focus
+// goes to it.
+func (hs *homeState) owner(id string) string {
 	switch {
 	case id == hs.resumed, hs.resuming[id] && id != hs.shown:
-		owner = "resume"
+		return "resume"
 	case id == hs.shown:
-		owner = "show"
+		return "show"
 	}
-	if from != owner {
+	return ""
+}
+
+// homeTitle is an article's title as the page shows it, for the title to
+// travel from and back to (openAs, rowLook): its owner's, built from that
+// control ("resume", "show", "").
+func (a *App) homeTitle(t ui.Element, id string, look titleLook, from string) {
+	hs := a.homeSt()
+	if from != hs.owner(id) {
 		return
 	}
 	a.end(t, page{kind: "home"}, "title:"+id)
@@ -377,16 +439,6 @@ func (a *App) opener(b ui.Element, url string) {
 	if hs := a.homeSt(); hs.focus == a.postID(url) {
 		hs.focus = ""
 		b.Focus()
-	}
-	a.homeOther(b)
-}
-
-// homeOther notes that the focus is on b, one of 首页's controls that is not
-// a column of the people followed: S, which keeps the article the columns'
-// cursor is on, then keeps nothing.
-func (a *App) homeOther(b ui.Element) {
-	if b.Focused() {
-		a.homeSt().onOther = true
 	}
 }
 
@@ -414,13 +466,13 @@ func (a *App) lastRefreshed() *string {
 
 // showcase is today's design example (show).
 func (a *App) showcase(c *ui.Context, it *homeItem, live bool) {
-	// By the picture's address, as Explore keys it (workKey).
-	svc, src := a.opt.Explore, it.post.Image
-	pic := a.favPicture("work:"+src, func() image.Image {
-		if svc == nil || src == "" {
+	// The work's own, as Explore keys it (workPicKey).
+	svc, id, w := a.opt.Explore, it.entry.ID, it.post
+	pic := a.favPicture(workPicKey(id, w.URL, w.Image), func() image.Image {
+		if svc == nil || w.Image == "" {
 			return nil
 		}
-		return dataImage(svc.Picture(bg, src))
+		return dataImage(svc.WorkPicture(bg, id, w.URL, w.Image))
 	})
 	a.show(c, pic, false, locales.HomeTodaysExample(), it.post.Title, live, func(b ui.Element) { a.opener(b, it.post.URL) }, func() ui.Element {
 		a.showSource(c, func() {
@@ -517,7 +569,6 @@ func (a *App) show(c *ui.Context, pic *favPic, site bool, region, label string, 
 	ui.Box(c.Key("show")).FillWidth().Height(h).Role(ui.RoleRegion).Label(region).Children(func() {
 		b := ui.ButtonBase(c.Key("open")).Label(label).Absolute().Fill().ClipX().ClipY().FocusRing(false)
 		each(b)
-		a.homeOther(b)
 		hover := b.Hovered()
 		if b.FocusVisible() {
 			b.FocusRing(true).FocusRingOffset(-4)
@@ -538,11 +589,11 @@ func (a *App) show(c *ui.Context, pic *favPic, site bool, region, label string, 
 			if a.kbd {
 				lean, bright = b.Jump("lean", lean), b.Jump("bright", bright)
 			} else {
-				lean = b.AnimateTo("lean", lean, ui.Animation{Duration: motion.Lean, Ease: motion.Ease})
-				bright = b.AnimateTo("bright", bright, a.ease(motion.Lean))
+				lean = b.AnimateTo("lean", lean, motion.Carry)
+				bright = b.AnimateTo("bright", bright, a.glow())
 			}
 			ph := ui.Box(c.Key("picture")).Absolute().Fill().Background(theme.Surface).IgnoreInput(true).AccessHidden(true)
-			if (pic == nil || !pic.done) && !a.still(c) {
+			if pic != nil && !pic.done && !a.still(c) { // on its way
 				ph.Opacity(1 - 0.45*breathe(ph.Loop("breathe", 2*motion.Breathe, ui.Linear)))
 			}
 			ph.Children(func() {
@@ -588,7 +639,7 @@ func showTitle(c *ui.Context, s string) ui.Element {
 // the margin, quiet enough to read as an index.
 func (a *App) trending(c *ui.Context, items []homeItem, live bool) {
 	lead, rest := items[0], items[1:]
-	pic := a.leadShot(lead.entry)
+	pic := a.leadShot(lead)
 	ui.Grid(c.Key("trending")).ColumnTracks(ui.Fr(5), ui.Fr(7)).GapX(64).AlignItems(ui.Stretch).Role(ui.RoleRegion).Label(locales.HomePopular()).Children(func() {
 		b := ui.ButtonBase(c.Key("lead")).Label(lead.post.Title).Column().Gap(12).AlignItems(ui.Start).Padding(24, 0, 0, 0).Radius(6).
 			BorderWidth(1, 0, 0, 0).BorderColor(theme.Line).FocusRing(false)
@@ -607,11 +658,10 @@ func (a *App) trending(c *ui.Context, items []homeItem, live bool) {
 				if hover && !a.still(c) {
 					lean = 1.03
 				}
-				lean = b.AnimateTo("lean", lean, ui.Animation{Duration: motion.Lean, Ease: motion.Ease})
 				slot := ui.Box(c.Key("picture")).AlignSelf(ui.Stretch).Grow(1).Shrink(1).Basis(0).MinHeight(128).Margin(0, 0, 12, 0).Radius(10).ClipX().ClipY().
 					Background(theme.Surface).InsetShadow(0, 0, 0, 1, theme.LineSoft).IgnoreInput(true).AccessHidden(true)
 				slot.Children(func() {
-					ui.Box(c).Absolute().Fill().TransformOrigin(0.5, 0.5).Scale(lean, lean).Children(func() {
+					ui.Box(c.Key("lens")).Absolute().Fill().AnimatePose(ui.Pose{Scale: lean}, motion.Carry).Children(func() {
 						switch {
 						case pic.bmp != nil:
 							img := ui.Image(c, pic.bmp).Fit(ui.Cover).Absolute().Fill()
@@ -631,7 +681,7 @@ func (a *App) trending(c *ui.Context, items []homeItem, live bool) {
 				if hover {
 					color = theme.Text
 				}
-				ui.Text(c, lead.post.Excerpt).FontSize(theme.Item).LineHeight(1.7).MaxLines(lines).Ellipsis("…").TextColor(b.AnimateColor("ex", color, a.ease(motion.Hover)))
+				ui.Text(c, lead.post.Excerpt).FontSize(theme.Item).LineHeight(1.7).MaxLines(lines).Ellipsis("…").TextColor(b.AnimateColor("ex", color, a.ease(motion.FadeIn)))
 			}
 		})
 		if b.Clicked() && live {
@@ -653,7 +703,7 @@ func (a *App) trending(c *ui.Context, items []homeItem, live bool) {
 						if r.Hovered() {
 							color = theme.Text
 						}
-						t = rankTitle(c, it.post.Title).TextColor(r.AnimateColor("fg", color, a.ease(motion.Hover)))
+						t = rankTitle(c, it.post.Title).TextColor(r.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 						a.end(t, page{kind: "home"}, "title:"+a.postID(it.post.URL))
 						a.homeSource(c, it)
 					})
@@ -674,14 +724,15 @@ func rankTitle(c *ui.Context, s string) ui.Element {
 	return ui.Text(c, s).Font(reader.TitleFont(s)).FontSize(17).LineHeight(1.45).FontWeight(600).TextColor(theme.Text).MaxLines(2).Ellipsis("…")
 }
 
-// leadShot is the lead's picture (loadExploreShot): a writer's latest post's own, a site's first screen.
-func (a *App) leadShot(e *explore.Entry) *favPic {
-	svc, id := a.opt.Explore, e.ID
-	return a.favPicture(shotKey(e), func() image.Image {
+// leadShot is the lead's picture (loadExploreShot): that of the post ranked, by its address, not the writer's latest
+// one's; none when it has none of its own.
+func (a *App) leadShot(it homeItem) *favPic {
+	svc, id, post := a.opt.Explore, it.entry.ID, it.post.URL
+	return a.favPicture("shot:"+id+"|"+post, func() image.Image {
 		if svc == nil {
 			return nil
 		}
-		data, _ := svc.Shot(bg, id)
+		data, _ := svc.PostShot(bg, id, post)
 		return dataImage(data)
 	})
 }
@@ -737,28 +788,17 @@ func (a *App) followsView(c *ui.Context, follows []*library.Article, view ui.Rec
 			}
 		}
 		sec.Children(func() {
-			for _, art := range follows {
+			ids := make([]string, len(follows))
+			for i, art := range follows {
+				ids[i] = art.ID
+			}
+			moves := gridMoves(c, sec, ids, 3, live && !a.kbd && !a.still(c), true)
+			for i, art := range follows {
+				// Someone let go of shrinks and fades where they stood as the rest close up; back, or joining, they grow
+				// out of their place once it is clear, as the rest make room; one changing rows fades out and in rather
+				// than crossing the others (gridMoves).
 				cell := ui.Box(c.Key(art.ID)).MinWidth(0).BorderWidth(1, 0, 0, 0).BorderColor(theme.Line)
-				cell.Transition(a.tr(c, ui.ElementTransition{Animation: &motion.Follow, Position: true}))
-				if live && !hs.seen[art.SourceID] {
-					// Under less motion it only comes into focus where it stands.
-					if !a.kbd {
-						k := cell.Keyframes("fresh", ramp(motion.State, motion.TravelIn), ui.KeyframeOptions{NonMotion: true})
-						if k < 1 {
-							cell.Opacity(k)
-							if !a.still(c) {
-								cell.Translate(0, 8*(1-k))
-							}
-							if bl := 3 * (1 - k); bl > 0.05 {
-								cell.Blur(bl)
-							}
-						} else {
-							hs.seen[art.SourceID] = true
-						}
-					} else {
-						hs.seen[art.SourceID] = true
-					}
-				}
+				a.gridCell(c, cell, moves[i], false, true)
 				cell.Children(func() {
 					b := ui.ButtonBase(c.Key("open")).Label(titleOf(art.Title)).Column().Gap(12).AlignItems(ui.Start).Padding(24, 0, 0, 0).Radius(6).
 						FocusRing(false).TabStop(art.ID == cursor).KeyShortcuts(0, ui.KeyEnter).FillWidth()
@@ -801,7 +841,7 @@ func (a *App) followsView(c *ui.Context, follows []*library.Article, view ui.Rec
 							if hover {
 								color = theme.Text
 							}
-							ui.Text(c, *pv.Excerpt).FontSize(theme.Item).LineHeight(1.7).MaxLines(3).Ellipsis("…").TextColor(b.AnimateColor("ex", color, a.ease(motion.Hover)))
+							ui.Text(c, *pv.Excerpt).FontSize(theme.Item).LineHeight(1.7).MaxLines(3).Ellipsis("…").TextColor(b.AnimateColor("ex", color, a.ease(motion.FadeIn)))
 						}
 					})
 				})
@@ -852,7 +892,7 @@ func (a *App) homeLine(c *ui.Context, art *library.Article, cursor, live bool) {
 				if hover {
 					color = theme.Text
 				}
-				t := lineTitle(c, titleOf(art.Title)).Shrink(1).MinWidth(0).TextColor(b.AnimateColor("fg", color, a.ease(motion.Hover)))
+				t := lineTitle(c, titleOf(art.Title)).Shrink(1).MinWidth(0).TextColor(b.AnimateColor("fg", color, a.ease(motion.FadeIn)))
 				a.homeTitle(t, art.ID, titleLook{lineTitle, theme.Item}, "")
 				if art.Favorite {
 					a.orbit(c, "badge", 11, true).AccessHidden(false).Label(locales.CommonFavorited())
@@ -876,9 +916,10 @@ func lineTitle(c *ui.Context, s string) ui.Element {
 
 // homeKeys are 首页's keys: J, K and the arrows walk
 // the people followed (a search, its matches), the first press from outside
-// them only bringing the focus to where it was; Enter opens and S keeps what
-// it is on, the first of them before any (S nothing while the focus is on
-// another of the page's controls); Esc clears the search.
+// them only bringing the focus to where it was, never to another control
+// showing the same piece; Enter opens what it is on, the first of them before
+// any; S keeps the piece the focus is on, nothing while the focus is on any
+// other control; Esc clears the search.
 func (a *App) homeKeys(c *ui.Context) {
 	hs := a.homeSt()
 	if c.Shortcut(0, ui.KeyEscape) {
@@ -903,8 +944,9 @@ func (a *App) homeKeys(c *ui.Context) {
 	case c.Shortcut(0, ui.KeyK), c.Shortcut(0, ui.KeyUp):
 		step = -1
 	case c.Shortcut(0, ui.KeyS):
-		if !hs.onOther {
-			a.toggleFav(items[at])
+		// Only the piece the focus is on: the columns show no favourite mark, so S off them would change one unseen.
+		if on := slices.IndexFunc(items, func(x *library.Article) bool { return x.ID == hs.cursor }); on >= 0 && hs.onRow {
+			a.toggleFav(items[on])
 		}
 		return
 	case c.Shortcut(0, ui.KeyEnter):
@@ -921,5 +963,6 @@ func (a *App) homeKeys(c *ui.Context) {
 	if hs.onRow {
 		at = min(len(items)-1, max(0, at+step))
 	}
-	hs.cursor, hs.focus = items[at].ID, items[at].ID
+	// To its column: 接着读 and the first screen, built before it, give the piece up (owner).
+	hs.cursor, hs.focus, hs.resumed, hs.shown = items[at].ID, items[at].ID, "", ""
 }

@@ -18,12 +18,17 @@ type Post struct {
 	Title       string  `json:"title"`
 	URL         string  `json:"url"`
 	PublishedAt *string `json:"publishedAt"`
-	// The opening of the post's text from its feed, plain and short; "" when the feed carries no text.
+	// The opening of the post's text from its feed, plain and short; "" when the feed carries no text. Opened marks one
+	// read off the post's page instead, for a catalog writer's latest post whose feed gives none (lookForWriterOpenings).
 	Excerpt string `json:"excerpt,omitempty"`
+	Opened  bool   `json:"opened,omitempty"`
 	// What a gallery's work is shelved under (Shelf.Kind): landing, portfolio, motion, type, brand.
 	Kinds []string `json:"kinds,omitempty"`
 	// A gallery's work's picture, by its address (Picture gives it).
 	Image string `json:"image,omitempty"`
+	// For a recommended writer's post, the upstream that recommends it and its place in that upstream's list (writers).
+	From string `json:"-"`
+	Rank int    `json:"-"`
 }
 
 // work is a design gallery's latest featured site and the picture its feed shows of it.
@@ -74,6 +79,66 @@ type stats struct {
 
 const day = 86_400_000
 
+// fresher tells whether next is a later record of a feed than prev. A failed read that lists nothing never stands
+// over one that lists something; else one of the current version stands over one that is not; else one read later
+// does, unless it drops an item of prev's (a read of an older copy of the feed).
+func fresher(prev, next *stats) bool {
+	switch {
+	case next == nil:
+		return false
+	case prev == nil:
+		return true
+	case next.Error != "" && listsNothing(next) && !listsNothing(prev):
+		return false
+	case (next.V == version) != (prev.V == version):
+		return next.V == version
+	}
+	return next.At > prev.At && !drops(prev, next)
+}
+
+// drops tells whether next leaves out an item prev lists that came out after next's newest; one next lists again
+// under a corrected date is not left out.
+func drops(prev, next *stats) bool {
+	since, listed := newest(next), map[string]bool{}
+	next.each(func(url string, _ float64) { listed[url] = true })
+	dropped := false
+	prev.each(func(url string, at float64) { dropped = dropped || at > since && !listed[url] })
+	return dropped
+}
+
+// newest is when the newest item a record lists came out, 0 when none is dated.
+func newest(st *stats) float64 {
+	t := 0.0
+	st.each(func(_ string, at float64) { t = max(t, at) })
+	return t
+}
+
+// each calls f with every item a record lists, by its address and when it came out: 0 when undated, as when it is
+// dated over a day ahead, which is no date.
+func (st *stats) each(f func(url string, at float64)) {
+	limit := float64(nowMS() + day)
+	see := func(url string, at *string) {
+		if v := published(at); v <= limit {
+			f(url, v)
+		} else {
+			f(url, 0)
+		}
+	}
+	for _, p := range st.Posts {
+		see(p.URL, p.PublishedAt)
+	}
+	for _, w := range st.Works {
+		see(w.URL, w.PublishedAt)
+	}
+	for _, p := range st.Picks {
+		see(p.URL, p.PublishedAt)
+	}
+}
+
+func listsNothing(st *stats) bool {
+	return len(st.Posts) == 0 && len(st.Works) == 0 && len(st.Picks) == 0 && len(st.Sites) == 0
+}
+
 var (
 	anyTag   = regexp.MustCompile(`<[^>]+>`)
 	spaces   = regexp.MustCompile(`[` + web.Space + `]+`)
@@ -95,6 +160,7 @@ var (
 
 	// /<(script|style|figure|pre)\b[\s\S]*?<\/\1>/gi, which RE2 has no backreference for.
 	hiddenBlocks  = paired("script", "style", "figure", "pre")
+	anchors       = paired("a")
 	numericEntity = regexp.MustCompile(`&#([0-9]+);`)
 	byline        = regexp.MustCompile(`^` + space + `*` + ci("by") + space + `+` + nonSpace + `+` + space + `+` + ci("from") + space + `+` + nonSpace + `+`)
 	bareLink      = regexp.MustCompile(`https?://` + nonSpace + `+`)
@@ -218,16 +284,17 @@ func postPictures(e library.FeedEntry) []string {
 }
 
 // featuredSite is the website a gallery's item features, when the item names it: the first link in its body that
-// leaves the gallery and is not one of its accounts.
+// leaves the gallery (its subdomains included), is not one of its accounts and is not an article it cites.
 func featuredSite(e library.FeedEntry, galleryHome string) *string {
-	own := map[string]bool{host(galleryHome): true, host(e.URL): true}
+	own := []string{host(galleryHome), host(e.URL)}
 	for _, m := range anchorHref.FindAllStringSubmatch(bodyOf(e), -1) {
 		u, err := web.ResolveURL(strings.ReplaceAll(m[1], "&amp;", "&"), base(e))
 		if err != nil {
 			continue
 		}
 		site := host(u.Href())
-		if httpURL(u) && site != "" && !own[site] && !elsewhere.MatchString(site) && !fileLink.MatchString(u.Pathname()) {
+		if httpURL(u) && site != "" && !within(site, own...) && !elsewhere.MatchString(site) && !fileLink.MatchString(u.Pathname()) &&
+			!datedPath.MatchString(u.Pathname()) {
 			href := u.Href()
 			return &href
 		}
@@ -235,10 +302,25 @@ func featuredSite(e library.FeedEntry, galleryHome string) *string {
 	return nil
 }
 
+// datedPath is the path of a news story or a blog post (/2026/tv/news/…, /en/publish/2026/11/11/…): a source an
+// editor cites, not a website the item features.
+var datedPath = regexp.MustCompile(`/(?:19|20)[0-9]{2}/`)
+
+// within tells whether site is one of hosts or a subdomain of one.
+func within(site string, hosts ...string) bool {
+	return slices.ContainsFunc(hosts, func(h string) bool { return h != "" && (site == h || strings.HasSuffix(site, "."+h)) })
+}
+
 // excerpt is the opening of an entry's text from its feed, as plain text short enough for a front page.
 func excerpt(e library.FeedEntry) string {
 	html := bodyOf(e)
 	if html == "" {
+		return ""
+	}
+	// A body that only points to where the post is read holds none of its text: links, and at most a phrase leading to
+	// them ("往原址览之：<a>…</a>", "<a>小红书阅读 | </a><a>Instagram 阅读 | </a>").
+	rest := strings.Trim(plain(bareLink.ReplaceAllString(anchors.ReplaceAllString(hiddenBlocks.ReplaceAllString(html, " "), " "), " ")), " |｜·•/")
+	if rest == "" || (strings.HasSuffix(rest, ":") || strings.HasSuffix(rest, "：")) && !sentenceEnd.MatchString(rest) {
 		return ""
 	}
 	text := anyTag.ReplaceAllString(hiddenBlocks.ReplaceAllString(html, " "), " ")

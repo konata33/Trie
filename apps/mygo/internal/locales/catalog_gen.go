@@ -76,20 +76,6 @@ func (msgs Messages) TabExplore() string {
 	return Catalog.Format(msgs.locale, "tabExplore", nil)
 }
 
-// TabClips says "Clips"
-// in the language the app shows.
-//
-// Sidebar tab: passages the reader clipped from articles.
-func TabClips() string { return In(i18n.Locale()).TabClips() }
-
-// TabClips says "Clips"
-// in the language of msgs.
-//
-// Sidebar tab: passages the reader clipped from articles.
-func (msgs Messages) TabClips() string {
-	return Catalog.Format(msgs.locale, "tabClips", nil)
-}
-
 // Settings says "Settings"
 // in the language the app shows.
 //
@@ -116,6 +102,520 @@ func SettingsLanguage() string { return In(i18n.Locale()).SettingsLanguage() }
 // Settings panel: the row that chooses the interface's language.
 func (msgs Messages) SettingsLanguage() string {
 	return Catalog.Format(msgs.locale, "settingsLanguage", nil)
+}
+
+// SettingsAgents says "Coding Agents"
+// in the language the app shows.
+//
+// Settings panel: the accessible name of the group of rows that connect
+// Claude Code and Codex to Trie's captures.
+func SettingsAgents() string { return In(i18n.Locale()).SettingsAgents() }
+
+// SettingsAgents says "Coding Agents"
+// in the language of msgs.
+//
+// Settings panel: the accessible name of the group of rows that connect
+// Claude Code and Codex to Trie's captures.
+func (msgs Messages) SettingsAgents() string {
+	return Catalog.Format(msgs.locale, "settingsAgents", nil)
+}
+
+// ConnectOn says "Connected"
+// in the language the app shows.
+//
+// Settings panel: under Claude Code or Codex, it has Trie's capture server
+// registered.
+func ConnectOn() string { return In(i18n.Locale()).ConnectOn() }
+
+// ConnectOn says "Connected"
+// in the language of msgs.
+//
+// Settings panel: under Claude Code or Codex, it has Trie's capture server
+// registered.
+func (msgs Messages) ConnectOn() string {
+	return Catalog.Format(msgs.locale, "connectOn", nil)
+}
+
+// ConnectOff says "Detected"
+// in the language the app shows.
+//
+// Settings and the first-run panel: under Claude Code or Codex, found on
+// this Mac and not connected yet; the one Connect button connects it.
+func ConnectOff() string { return In(i18n.Locale()).ConnectOff() }
+
+// ConnectOff says "Detected"
+// in the language of msgs.
+//
+// Settings and the first-run panel: under Claude Code or Codex, found on
+// this Mac and not connected yet; the one Connect button connects it.
+func (msgs Messages) ConnectOff() string {
+	return Catalog.Format(msgs.locale, "connectOff", nil)
+}
+
+// ConnectNone says "No coding agents found"
+// in the language the app shows.
+//
+// Settings › Integrations and the first-run panel: in place of the
+// agents, when neither Claude Code nor Codex is on this Mac.
+func ConnectNone() string { return In(i18n.Locale()).ConnectNone() }
+
+// ConnectNone says "No coding agents found"
+// in the language of msgs.
+//
+// Settings › Integrations and the first-run panel: in place of the
+// agents, when neither Claude Code nor Codex is on this Mac.
+func (msgs Messages) ConnectNone() string {
+	return Catalog.Format(msgs.locale, "connectNone", nil)
+}
+
+// ConnectTaken says "The name {name} is in use"
+// in the language the app shows.
+//
+// Settings panel: under Claude Code or Codex, a server of the name Trie
+// registers under is there and is not Trie's, so Trie leaves it be.
+func ConnectTaken(name string) string { return In(i18n.Locale()).ConnectTaken(name) }
+
+// ConnectTaken says "The name {name} is in use"
+// in the language of msgs.
+//
+// Settings panel: under Claude Code or Codex, a server of the name Trie
+// registers under is there and is not Trie's, so Trie leaves it be.
+func (msgs Messages) ConnectTaken(name string) string {
+	return Catalog.Format(msgs.locale, "connectTaken", map[string]any{"name": name})
+}
+
+// ConnectUnread says "Couldn't read {agent}'s settings"
+// in the language the app shows.
+//
+// Settings panel: under Claude Code or Codex, its command did not answer
+// plainly (a timeout, a login it needs, a broken config); read again when
+// the panel opens.
+func ConnectUnread(agent string) string { return In(i18n.Locale()).ConnectUnread(agent) }
+
+// ConnectUnread says "Couldn't read {agent}'s settings"
+// in the language of msgs.
+//
+// Settings panel: under Claude Code or Codex, its command did not answer
+// plainly (a timeout, a login it needs, a broken config); read again when
+// the panel opens.
+func (msgs Messages) ConnectUnread(agent string) string {
+	return Catalog.Format(msgs.locale, "connectUnread", map[string]any{"agent": agent})
+}
+
+// ConnectButton says "Connect"
+// in the language the app shows.
+//
+// Settings (beside the AI page's title) and the first-run panel's second
+// step: the one button that registers Trie's capture server with every
+// agent found that is not connected yet, all at once.
+func ConnectButton() string { return In(i18n.Locale()).ConnectButton() }
+
+// ConnectButton says "Connect"
+// in the language of msgs.
+//
+// Settings (beside the AI page's title) and the first-run panel's second
+// step: the one button that registers Trie's capture server with every
+// agent found that is not connected yet, all at once.
+func (msgs Messages) ConnectButton() string {
+	return Catalog.Format(msgs.locale, "connectButton", nil)
+}
+
+// DisconnectButton says "Disconnect"
+// in the language the app shows.
+//
+// Settings panel: button that removes the server Trie registered with
+// Claude Code or Codex.
+func DisconnectButton() string { return In(i18n.Locale()).DisconnectButton() }
+
+// DisconnectButton says "Disconnect"
+// in the language of msgs.
+//
+// Settings panel: button that removes the server Trie registered with
+// Claude Code or Codex.
+func (msgs Messages) DisconnectButton() string {
+	return Catalog.Format(msgs.locale, "disconnectButton", nil)
+}
+
+// DisconnectAgent says "Disconnect {agent}"
+// in the language the app shows.
+//
+// Settings panel: the accessible name of the Disconnect button of a row.
+func DisconnectAgent(agent string) string { return In(i18n.Locale()).DisconnectAgent(agent) }
+
+// DisconnectAgent says "Disconnect {agent}"
+// in the language of msgs.
+//
+// Settings panel: the accessible name of the Disconnect button of a row.
+func (msgs Messages) DisconnectAgent(agent string) string {
+	return Catalog.Format(msgs.locale, "disconnectAgent", map[string]any{"agent": agent})
+}
+
+// ConnectFailed says "Couldn't change {agent}'s settings"
+// in the language the app shows.
+//
+// Settings panel: under a row, connecting or disconnecting did not go
+// through.
+func ConnectFailed(agent string) string { return In(i18n.Locale()).ConnectFailed(agent) }
+
+// ConnectFailed says "Couldn't change {agent}'s settings"
+// in the language of msgs.
+//
+// Settings panel: under a row, connecting or disconnecting did not go
+// through.
+func (msgs Messages) ConnectFailed(agent string) string {
+	return Catalog.Format(msgs.locale, "connectFailed", map[string]any{"agent": agent})
+}
+
+// ConnectReading says "Detecting…"
+// in the language the app shows.
+//
+// Status under an agent's name while Trie first finds out whether it is
+// installed and connected.
+func ConnectReading() string { return In(i18n.Locale()).ConnectReading() }
+
+// ConnectReading says "Detecting…"
+// in the language of msgs.
+//
+// Status under an agent's name while Trie first finds out whether it is
+// installed and connected.
+func (msgs Messages) ConnectReading() string {
+	return Catalog.Format(msgs.locale, "connectReading", nil)
+}
+
+// ConnectJoining says "Connecting…"
+// in the language the app shows.
+//
+// Status under an agent's name while it is being connected.
+func ConnectJoining() string { return In(i18n.Locale()).ConnectJoining() }
+
+// ConnectJoining says "Connecting…"
+// in the language of msgs.
+//
+// Status under an agent's name while it is being connected.
+func (msgs Messages) ConnectJoining() string {
+	return Catalog.Format(msgs.locale, "connectJoining", nil)
+}
+
+// ConnectLeaving says "Disconnecting…"
+// in the language the app shows.
+//
+// Settings › Integrations: under an agent's state, while Trie's
+// registration is being removed from it.
+func ConnectLeaving() string { return In(i18n.Locale()).ConnectLeaving() }
+
+// ConnectLeaving says "Disconnecting…"
+// in the language of msgs.
+//
+// Settings › Integrations: under an agent's state, while Trie's
+// registration is being removed from it.
+func (msgs Messages) ConnectLeaving() string {
+	return Catalog.Format(msgs.locale, "connectLeaving", nil)
+}
+
+// SettingsSections says "Settings Sections"
+// in the language the app shows.
+//
+// Settings panel: accessible name of the segmented control at its top that
+// switches between its sections.
+func SettingsSections() string { return In(i18n.Locale()).SettingsSections() }
+
+// SettingsSections says "Settings Sections"
+// in the language of msgs.
+//
+// Settings panel: accessible name of the segmented control at its top that
+// switches between its sections.
+func (msgs Messages) SettingsSections() string {
+	return Catalog.Format(msgs.locale, "settingsSections", nil)
+}
+
+// SettingsGeneral says "General"
+// in the language the app shows.
+//
+// Settings panel: the section with the interface language.
+func SettingsGeneral() string { return In(i18n.Locale()).SettingsGeneral() }
+
+// SettingsGeneral says "General"
+// in the language of msgs.
+//
+// Settings panel: the section with the interface language.
+func (msgs Messages) SettingsGeneral() string {
+	return Catalog.Format(msgs.locale, "settingsGeneral", nil)
+}
+
+// SettingsConnections says "Integrations"
+// in the language the app shows.
+//
+// Settings panel: the section that connects Claude Code and Codex to Trie.
+func SettingsConnections() string { return In(i18n.Locale()).SettingsConnections() }
+
+// SettingsConnections says "Integrations"
+// in the language of msgs.
+//
+// Settings panel: the section that connects Claude Code and Codex to Trie.
+func (msgs Messages) SettingsConnections() string {
+	return Catalog.Format(msgs.locale, "settingsConnections", nil)
+}
+
+// SettingsStorage says "Storage"
+// in the language the app shows.
+//
+// Settings panel: the section that shows what the library takes on disk.
+func SettingsStorage() string { return In(i18n.Locale()).SettingsStorage() }
+
+// SettingsStorage says "Storage"
+// in the language of msgs.
+//
+// Settings panel: the section that shows what the library takes on disk.
+func (msgs Messages) SettingsStorage() string {
+	return Catalog.Format(msgs.locale, "settingsStorage", nil)
+}
+
+// ConnectMore says "Actions for {agent}"
+// in the language the app shows.
+//
+// Settings panel: accessible name of the ··· button of a connected
+// agent's row, which opens a menu with Disconnect.
+func ConnectMore(agent string) string { return In(i18n.Locale()).ConnectMore(agent) }
+
+// ConnectMore says "Actions for {agent}"
+// in the language of msgs.
+//
+// Settings panel: accessible name of the ··· button of a connected
+// agent's row, which opens a menu with Disconnect.
+func (msgs Messages) ConnectMore(agent string) string {
+	return Catalog.Format(msgs.locale, "connectMore", map[string]any{"agent": agent})
+}
+
+// StorageUse says "The library uses {size}"
+// in the language the app shows.
+//
+// Settings › Storage: accessible name of the bar of dots that shows what
+// the library takes on disk, by kind.
+func StorageUse(size string) string { return In(i18n.Locale()).StorageUse(size) }
+
+// StorageUse says "The library uses {size}"
+// in the language of msgs.
+//
+// Settings › Storage: accessible name of the bar of dots that shows what
+// the library takes on disk, by kind.
+func (msgs Messages) StorageUse(size string) string {
+	return Catalog.Format(msgs.locale, "storageUse", map[string]any{"size": size})
+}
+
+// StorageLibrary says "Articles and Works"
+// in the language the app shows.
+//
+// Settings › Storage: the kind of data that is the library's articles,
+// works and the app's own files.
+func StorageLibrary() string { return In(i18n.Locale()).StorageLibrary() }
+
+// StorageLibrary says "Articles and Works"
+// in the language of msgs.
+//
+// Settings › Storage: the kind of data that is the library's articles,
+// works and the app's own files.
+func (msgs Messages) StorageLibrary() string {
+	return Catalog.Format(msgs.locale, "storageLibrary", nil)
+}
+
+// StoragePictures says "Pictures"
+// in the language the app shows.
+//
+// Settings › Storage: the kind of data that is pictures and recordings
+// kept for the pages.
+func StoragePictures() string { return In(i18n.Locale()).StoragePictures() }
+
+// StoragePictures says "Pictures"
+// in the language of msgs.
+//
+// Settings › Storage: the kind of data that is pictures and recordings
+// kept for the pages.
+func (msgs Messages) StoragePictures() string {
+	return Catalog.Format(msgs.locale, "storagePictures", nil)
+}
+
+// StorageUnread says "Couldn't measure the library's size"
+// in the language the app shows.
+//
+// Settings › Storage: in place of the total, when the library's folder or
+// a folder in it could not be read and there is no earlier reading to show;
+// it is measured again as the section opens.
+func StorageUnread() string { return In(i18n.Locale()).StorageUnread() }
+
+// StorageUnread says "Couldn't measure the library's size"
+// in the language of msgs.
+//
+// Settings › Storage: in place of the total, when the library's folder or
+// a folder in it could not be read and there is no earlier reading to show;
+// it is measured again as the section opens.
+func (msgs Messages) StorageUnread() string {
+	return Catalog.Format(msgs.locale, "storageUnread", nil)
+}
+
+// WelcomeTitle says "Trie"
+// in the language the app shows.
+//
+// First-run panel, step 1: its title, the app's name.
+func WelcomeTitle() string { return In(i18n.Locale()).WelcomeTitle() }
+
+// WelcomeTitle says "Trie"
+// in the language of msgs.
+//
+// First-run panel, step 1: its title, the app's name.
+func (msgs Messages) WelcomeTitle() string {
+	return Catalog.Format(msgs.locale, "welcomeTitle", nil)
+}
+
+// WelcomeLine says "Read design. Keep what you love. Hand it to your AI."
+// in the language the app shows.
+//
+// First-run panel, step 1: the line under the title that says what Trie is
+// for.
+func WelcomeLine() string { return In(i18n.Locale()).WelcomeLine() }
+
+// WelcomeLine says "Read design. Keep what you love. Hand it to your AI."
+// in the language of msgs.
+//
+// First-run panel, step 1: the line under the title that says what Trie is
+// for.
+func (msgs Messages) WelcomeLine() string {
+	return Catalog.Format(msgs.locale, "welcomeLine", nil)
+}
+
+// WelcomeConnectTitle says "Connect Coding Agents"
+// in the language the app shows.
+//
+// First-run panel, step 2: its title, over the rows that connect Claude
+// Code and Codex.
+func WelcomeConnectTitle() string { return In(i18n.Locale()).WelcomeConnectTitle() }
+
+// WelcomeConnectTitle says "Connect Coding Agents"
+// in the language of msgs.
+//
+// First-run panel, step 2: its title, over the rows that connect Claude
+// Code and Codex.
+func (msgs Messages) WelcomeConnectTitle() string {
+	return Catalog.Format(msgs.locale, "welcomeConnectTitle", nil)
+}
+
+// WelcomeConnectLine says "Coding agents can read your favorites right in your projects."
+// in the language the app shows.
+//
+// First-run panel, step 2: the line under the title.
+func WelcomeConnectLine() string { return In(i18n.Locale()).WelcomeConnectLine() }
+
+// WelcomeConnectLine says "Coding agents can read your favorites right in your projects."
+// in the language of msgs.
+//
+// First-run panel, step 2: the line under the title.
+func (msgs Messages) WelcomeConnectLine() string {
+	return Catalog.Format(msgs.locale, "welcomeConnectLine", nil)
+}
+
+// WelcomeContinue says "Continue"
+// in the language the app shows.
+//
+// First-run panel, step 1: primary button that goes on to step 2.
+func WelcomeContinue() string { return In(i18n.Locale()).WelcomeContinue() }
+
+// WelcomeContinue says "Continue"
+// in the language of msgs.
+//
+// First-run panel, step 1: primary button that goes on to step 2.
+func (msgs Messages) WelcomeContinue() string {
+	return Catalog.Format(msgs.locale, "welcomeContinue", nil)
+}
+
+// WelcomeSkip says "Skip"
+// in the language the app shows.
+//
+// First-run panel, step 1: button that closes the panel for good.
+func WelcomeSkip() string { return In(i18n.Locale()).WelcomeSkip() }
+
+// WelcomeSkip says "Skip"
+// in the language of msgs.
+//
+// First-run panel, step 1: button that closes the panel for good.
+func (msgs Messages) WelcomeSkip() string {
+	return Catalog.Format(msgs.locale, "welcomeSkip", nil)
+}
+
+// WelcomeDone says "Done"
+// in the language the app shows.
+//
+// First-run panel, step 2: primary button that closes the panel for good.
+func WelcomeDone() string { return In(i18n.Locale()).WelcomeDone() }
+
+// WelcomeDone says "Done"
+// in the language of msgs.
+//
+// First-run panel, step 2: primary button that closes the panel for good.
+func (msgs Messages) WelcomeDone() string {
+	return Catalog.Format(msgs.locale, "welcomeDone", nil)
+}
+
+// WelcomeLater says "Later"
+// in the language the app shows.
+//
+// First-run panel, step 2: button that closes the panel for good; the
+// connections stay in Settings.
+func WelcomeLater() string { return In(i18n.Locale()).WelcomeLater() }
+
+// WelcomeLater says "Later"
+// in the language of msgs.
+//
+// First-run panel, step 2: button that closes the panel for good; the
+// connections stay in Settings.
+func (msgs Messages) WelcomeLater() string {
+	return Catalog.Format(msgs.locale, "welcomeLater", nil)
+}
+
+// WelcomeName says "Welcome to Trie"
+// in the language the app shows.
+//
+// First-run panel: its accessible name.
+func WelcomeName() string { return In(i18n.Locale()).WelcomeName() }
+
+// WelcomeName says "Welcome to Trie"
+// in the language of msgs.
+//
+// First-run panel: its accessible name.
+func (msgs Messages) WelcomeName() string {
+	return Catalog.Format(msgs.locale, "welcomeName", nil)
+}
+
+// WelcomeStep says "Step {step} of {count}"
+// in the language the app shows.
+//
+// First-run panel: accessible description of the two dots at its lower
+// left.
+func WelcomeStep(step string, count string) string { return In(i18n.Locale()).WelcomeStep(step, count) }
+
+// WelcomeStep says "Step {step} of {count}"
+// in the language of msgs.
+//
+// First-run panel: accessible description of the two dots at its lower
+// left.
+func (msgs Messages) WelcomeStep(step string, count string) string {
+	return Catalog.Format(msgs.locale, "welcomeStep", map[string]any{"step": step, "count": count})
+}
+
+// WelcomeNotSaved says "Couldn't save that you've seen the welcome. It'll show again the next time you open Trie."
+// in the language the app shows.
+//
+// Error notice when closing the first-run panel (Done, Later, Skip or Esc)
+// could not be kept in the library's folder: the panel closes, and shows
+// again the next time the library opens.
+func WelcomeNotSaved() string { return In(i18n.Locale()).WelcomeNotSaved() }
+
+// WelcomeNotSaved says "Couldn't save that you've seen the welcome. It'll show again the next time you open Trie."
+// in the language of msgs.
+//
+// Error notice when closing the first-run panel (Done, Later, Skip or Esc)
+// could not be kept in the library's folder: the panel closes, and shows
+// again the next time the library opens.
+func (msgs Messages) WelcomeNotSaved() string {
+	return Catalog.Format(msgs.locale, "welcomeNotSaved", nil)
 }
 
 // CommonUndo says "Undo"
@@ -172,20 +672,6 @@ func CommonCancel() string { return In(i18n.Locale()).CommonCancel() }
 // Button that dismisses a dialog without doing anything.
 func (msgs Messages) CommonCancel() string {
 	return Catalog.Format(msgs.locale, "commonCancel", nil)
-}
-
-// CommonDelete says "Delete"
-// in the language the app shows.
-//
-// Button that deletes the item it belongs to.
-func CommonDelete() string { return In(i18n.Locale()).CommonDelete() }
-
-// CommonDelete says "Delete"
-// in the language of msgs.
-//
-// Button that deletes the item it belongs to.
-func (msgs Messages) CommonDelete() string {
-	return Catalog.Format(msgs.locale, "commonDelete", nil)
 }
 
 // CommonCopy says "Copy"
@@ -792,90 +1278,6 @@ func (msgs Messages) ReaderOptionsTip() string {
 	return Catalog.Format(msgs.locale, "readerOptionsTip", nil)
 }
 
-// ReaderSelectionActions says "Selection toolbar"
-// in the language the app shows.
-//
-// Accessible name of the small bar over selected text in the reader.
-func ReaderSelectionActions() string { return In(i18n.Locale()).ReaderSelectionActions() }
-
-// ReaderSelectionActions says "Selection toolbar"
-// in the language of msgs.
-//
-// Accessible name of the small bar over selected text in the reader.
-func (msgs Messages) ReaderSelectionActions() string {
-	return Catalog.Format(msgs.locale, "readerSelectionActions", nil)
-}
-
-// ReaderClip says "Clip"
-// in the language the app shows.
-//
-// Button over selected text that keeps it as a clip (⌘E).
-func ReaderClip() string { return In(i18n.Locale()).ReaderClip() }
-
-// ReaderClip says "Clip"
-// in the language of msgs.
-//
-// Button over selected text that keeps it as a clip (⌘E).
-func (msgs Messages) ReaderClip() string {
-	return Catalog.Format(msgs.locale, "readerClip", nil)
-}
-
-// ReaderUnclip says "Remove Clip"
-// in the language the app shows.
-//
-// Button over a clipped passage that removes the clip (⌘E).
-func ReaderUnclip() string { return In(i18n.Locale()).ReaderUnclip() }
-
-// ReaderUnclip says "Remove Clip"
-// in the language of msgs.
-//
-// Button over a clipped passage that removes the clip (⌘E).
-func (msgs Messages) ReaderUnclip() string {
-	return Catalog.Format(msgs.locale, "readerUnclip", nil)
-}
-
-// ReaderSelectionTooLong says "The selection is too long to clip."
-// in the language the app shows.
-//
-// Reader: brief status when the selection is too long to keep as a clip.
-func ReaderSelectionTooLong() string { return In(i18n.Locale()).ReaderSelectionTooLong() }
-
-// ReaderSelectionTooLong says "The selection is too long to clip."
-// in the language of msgs.
-//
-// Reader: brief status when the selection is too long to keep as a clip.
-func (msgs Messages) ReaderSelectionTooLong() string {
-	return Catalog.Format(msgs.locale, "readerSelectionTooLong", nil)
-}
-
-// ReaderClipped says "Clipped"
-// in the language the app shows.
-//
-// Reader: brief status after the selection was kept as a clip.
-func ReaderClipped() string { return In(i18n.Locale()).ReaderClipped() }
-
-// ReaderClipped says "Clipped"
-// in the language of msgs.
-//
-// Reader: brief status after the selection was kept as a clip.
-func (msgs Messages) ReaderClipped() string {
-	return Catalog.Format(msgs.locale, "readerClipped", nil)
-}
-
-// ReaderClipNotSaved says "Couldn't save the clip. Try again."
-// in the language the app shows.
-//
-// Reader: brief status when keeping a clip failed.
-func ReaderClipNotSaved() string { return In(i18n.Locale()).ReaderClipNotSaved() }
-
-// ReaderClipNotSaved says "Couldn't save the clip. Try again."
-// in the language of msgs.
-//
-// Reader: brief status when keeping a clip failed.
-func (msgs Messages) ReaderClipNotSaved() string {
-	return Catalog.Format(msgs.locale, "readerClipNotSaved", nil)
-}
-
 // ReaderNoTitle says "Untitled"
 // in the language the app shows.
 //
@@ -1160,6 +1562,38 @@ func WorkHomepageShot() string { return In(i18n.Locale()).WorkHomepageShot() }
 // site.
 func (msgs Messages) WorkHomepageShot() string {
 	return Catalog.Format(msgs.locale, "workHomepageShot", nil)
+}
+
+// WorkHomePage says "Home"
+// in the language the app shows.
+//
+// Work page: name of the work site's home page, when the gallery gives its
+// pages whole, as one of the page tabs.
+func WorkHomePage() string { return In(i18n.Locale()).WorkHomePage() }
+
+// WorkHomePage says "Home"
+// in the language of msgs.
+//
+// Work page: name of the work site's home page, when the gallery gives its
+// pages whole, as one of the page tabs.
+func (msgs Messages) WorkHomePage() string {
+	return Catalog.Format(msgs.locale, "workHomePage", nil)
+}
+
+// WorkPagesOf says "Pages of {name}"
+// in the language the app shows.
+//
+// Work page: accessible name of the tabs of the work site's pages, each
+// given whole.
+func WorkPagesOf(name string) string { return In(i18n.Locale()).WorkPagesOf(name) }
+
+// WorkPagesOf says "Pages of {name}"
+// in the language of msgs.
+//
+// Work page: accessible name of the tabs of the work site's pages, each
+// given whole.
+func (msgs Messages) WorkPagesOf(name string) string {
+	return Catalog.Format(msgs.locale, "workPagesOf", map[string]any{"name": name})
 }
 
 // WorkDesignedBy says "Designed by {designer}"
@@ -1656,476 +2090,6 @@ func (msgs Messages) FavoritesRemoved(title string) string {
 	return Catalog.Format(msgs.locale, "favoritesRemoved", map[string]any{"title": title})
 }
 
-// ClipsAuthorSeparator says ", "
-// in the language the app shows.
-//
-// Between the names of a clip's authors, as in “Ana, Ben”.
-func ClipsAuthorSeparator() string { return In(i18n.Locale()).ClipsAuthorSeparator() }
-
-// ClipsAuthorSeparator says ", "
-// in the language of msgs.
-//
-// Between the names of a clip's authors, as in “Ana, Ben”.
-func (msgs Messages) ClipsAuthorSeparator() string {
-	return Catalog.Format(msgs.locale, "clipsAuthorSeparator", nil)
-}
-
-// ClipsAuthorAtSite says "{author} ({site})"
-// in the language the app shows.
-//
-// A clip's author and the site it is from, in the Markdown a clip is copied
-// as.
-func ClipsAuthorAtSite(author string, site string) string {
-	return In(i18n.Locale()).ClipsAuthorAtSite(author, site)
-}
-
-// ClipsAuthorAtSite says "{author} ({site})"
-// in the language of msgs.
-//
-// A clip's author and the site it is from, in the Markdown a clip is copied
-// as.
-func (msgs Messages) ClipsAuthorAtSite(author string, site string) string {
-	return Catalog.Format(msgs.locale, "clipsAuthorAtSite", map[string]any{"author": author, "site": site})
-}
-
-// ClipsMarkdownNote says "Note: {note}"
-// in the language the app shows.
-//
-// The reader's note on a clip, in the Markdown a clip is copied as.
-func ClipsMarkdownNote(note string) string { return In(i18n.Locale()).ClipsMarkdownNote(note) }
-
-// ClipsMarkdownNote says "Note: {note}"
-// in the language of msgs.
-//
-// The reader's note on a clip, in the Markdown a clip is copied as.
-func (msgs Messages) ClipsMarkdownNote(note string) string {
-	return Catalog.Format(msgs.locale, "clipsMarkdownNote", map[string]any{"note": note})
-}
-
-// ClipsUntitled says "Untitled"
-// in the language the app shows.
-//
-// Title of a clip's article when it has none.
-func ClipsUntitled() string { return In(i18n.Locale()).ClipsUntitled() }
-
-// ClipsUntitled says "Untitled"
-// in the language of msgs.
-//
-// Title of a clip's article when it has none.
-func (msgs Messages) ClipsUntitled() string {
-	return Catalog.Format(msgs.locale, "clipsUntitled", nil)
-}
-
-// ClipsSearch says "Search clips, notes, articles, and writers"
-// in the language the app shows.
-//
-// Clips: accessible name of the search field.
-func ClipsSearch() string { return In(i18n.Locale()).ClipsSearch() }
-
-// ClipsSearch says "Search clips, notes, articles, and writers"
-// in the language of msgs.
-//
-// Clips: accessible name of the search field.
-func (msgs Messages) ClipsSearch() string {
-	return Catalog.Format(msgs.locale, "clipsSearch", nil)
-}
-
-// ClipsSearchPlaceholder says "Search clips"
-// in the language the app shows.
-//
-// Clips: placeholder of the search field.
-func ClipsSearchPlaceholder() string { return In(i18n.Locale()).ClipsSearchPlaceholder() }
-
-// ClipsSearchPlaceholder says "Search clips"
-// in the language of msgs.
-//
-// Clips: placeholder of the search field.
-func (msgs Messages) ClipsSearchPlaceholder() string {
-	return Catalog.Format(msgs.locale, "clipsSearchPlaceholder", nil)
-}
-
-// ClipsEmptyTitle says "Passages you clip will appear here"
-// in the language the app shows.
-//
-// Clips: the one line on the empty page, under its picture. Says what the
-// page will hold, not that it is empty.
-func ClipsEmptyTitle() string { return In(i18n.Locale()).ClipsEmptyTitle() }
-
-// ClipsEmptyTitle says "Passages you clip will appear here"
-// in the language of msgs.
-//
-// Clips: the one line on the empty page, under its picture. Says what the
-// page will hold, not that it is empty.
-func (msgs Messages) ClipsEmptyTitle() string {
-	return Catalog.Format(msgs.locale, "clipsEmptyTitle", nil)
-}
-
-// ClipsNoResults says "No results for “{query}”"
-// in the language the app shows.
-//
-// Clips: shown when the search finds nothing.
-func ClipsNoResults(query string) string { return In(i18n.Locale()).ClipsNoResults(query) }
-
-// ClipsNoResults says "No results for “{query}”"
-// in the language of msgs.
-//
-// Clips: shown when the search finds nothing.
-func (msgs Messages) ClipsNoResults(query string) string {
-	return Catalog.Format(msgs.locale, "clipsNoResults", map[string]any{"query": query})
-}
-
-// ClipsByWriter says "Clips by writer"
-// in the language the app shows.
-//
-// Clips: accessible name of the page's list of clips, grouped by writer.
-func ClipsByWriter() string { return In(i18n.Locale()).ClipsByWriter() }
-
-// ClipsByWriter says "Clips by writer"
-// in the language of msgs.
-//
-// Clips: accessible name of the page's list of clips, grouped by writer.
-func (msgs Messages) ClipsByWriter() string {
-	return Catalog.Format(msgs.locale, "clipsByWriter", nil)
-}
-
-// ClipsActions says "Clip toolbar"
-// in the language the app shows.
-//
-// Accessible name of the small bar of actions on one clip.
-func ClipsActions() string { return In(i18n.Locale()).ClipsActions() }
-
-// ClipsActions says "Clip toolbar"
-// in the language of msgs.
-//
-// Accessible name of the small bar of actions on one clip.
-func (msgs Messages) ClipsActions() string {
-	return Catalog.Format(msgs.locale, "clipsActions", nil)
-}
-
-// ClipsCopyQuote says "Copy Quote"
-// in the language the app shows.
-//
-// Button that copies a clip with its source and link as Markdown.
-func ClipsCopyQuote() string { return In(i18n.Locale()).ClipsCopyQuote() }
-
-// ClipsCopyQuote says "Copy Quote"
-// in the language of msgs.
-//
-// Button that copies a clip with its source and link as Markdown.
-func (msgs Messages) ClipsCopyQuote() string {
-	return Catalog.Format(msgs.locale, "clipsCopyQuote", nil)
-}
-
-// ClipsDeleted says "Clip deleted"
-// in the language the app shows.
-//
-// Notice after a clip was deleted; offers Undo.
-func ClipsDeleted() string { return In(i18n.Locale()).ClipsDeleted() }
-
-// ClipsDeleted says "Clip deleted"
-// in the language of msgs.
-//
-// Notice after a clip was deleted; offers Undo.
-func (msgs Messages) ClipsDeleted() string {
-	return Catalog.Format(msgs.locale, "clipsDeleted", nil)
-}
-
-// ClipsCard says "Clip"
-// in the language the app shows.
-//
-// Accessible name of the card that shows one clip in full.
-func ClipsCard() string { return In(i18n.Locale()).ClipsCard() }
-
-// ClipsCard says "Clip"
-// in the language of msgs.
-//
-// Accessible name of the card that shows one clip in full.
-func (msgs Messages) ClipsCard() string {
-	return Catalog.Format(msgs.locale, "clipsCard", nil)
-}
-
-// ClipsPrevious says "Previous Clip"
-// in the language the app shows.
-//
-// Clip card button that shows the previous clip.
-func ClipsPrevious() string { return In(i18n.Locale()).ClipsPrevious() }
-
-// ClipsPrevious says "Previous Clip"
-// in the language of msgs.
-//
-// Clip card button that shows the previous clip.
-func (msgs Messages) ClipsPrevious() string {
-	return Catalog.Format(msgs.locale, "clipsPrevious", nil)
-}
-
-// ClipsPreviousTip says "Previous clip · ←"
-// in the language the app shows.
-//
-// Tooltip of the clip card's Previous Clip button, with its key.
-func ClipsPreviousTip() string { return In(i18n.Locale()).ClipsPreviousTip() }
-
-// ClipsPreviousTip says "Previous clip · ←"
-// in the language of msgs.
-//
-// Tooltip of the clip card's Previous Clip button, with its key.
-func (msgs Messages) ClipsPreviousTip() string {
-	return Catalog.Format(msgs.locale, "clipsPreviousTip", nil)
-}
-
-// ClipsNext says "Next Clip"
-// in the language the app shows.
-//
-// Clip card button that shows the next clip.
-func ClipsNext() string { return In(i18n.Locale()).ClipsNext() }
-
-// ClipsNext says "Next Clip"
-// in the language of msgs.
-//
-// Clip card button that shows the next clip.
-func (msgs Messages) ClipsNext() string {
-	return Catalog.Format(msgs.locale, "clipsNext", nil)
-}
-
-// ClipsNextTip says "Next clip · →"
-// in the language the app shows.
-//
-// Tooltip of the clip card's Next Clip button, with its key.
-func ClipsNextTip() string { return In(i18n.Locale()).ClipsNextTip() }
-
-// ClipsNextTip says "Next clip · →"
-// in the language of msgs.
-//
-// Tooltip of the clip card's Next Clip button, with its key.
-func (msgs Messages) ClipsNextTip() string {
-	return Catalog.Format(msgs.locale, "clipsNextTip", nil)
-}
-
-// ClipsPosition says "Clip {at} of {total}"
-// in the language the app shows.
-//
-// Accessible name of the scale under the clip card: which clip of how many
-// is shown.
-func ClipsPosition(at int, total int) string { return In(i18n.Locale()).ClipsPosition(at, total) }
-
-// ClipsPosition says "Clip {at} of {total}"
-// in the language of msgs.
-//
-// Accessible name of the scale under the clip card: which clip of how many
-// is shown.
-func (msgs Messages) ClipsPosition(at int, total int) string {
-	return Catalog.Format(msgs.locale, "clipsPosition", map[string]any{"at": at, "total": total})
-}
-
-// ClipsShowInArticle says "Show this passage in the article"
-// in the language the app shows.
-//
-// Tooltip of a clip's article title, which opens the article at the
-// passage.
-func ClipsShowInArticle() string { return In(i18n.Locale()).ClipsShowInArticle() }
-
-// ClipsShowInArticle says "Show this passage in the article"
-// in the language of msgs.
-//
-// Tooltip of a clip's article title, which opens the article at the
-// passage.
-func (msgs Messages) ClipsShowInArticle() string {
-	return Catalog.Format(msgs.locale, "clipsShowInArticle", nil)
-}
-
-// ClipsClippedOn says "Clipped {date}"
-// in the language the app shows.
-//
-// Clip card: when the clip was made.
-func ClipsClippedOn(date string) string { return In(i18n.Locale()).ClipsClippedOn(date) }
-
-// ClipsClippedOn says "Clipped {date}"
-// in the language of msgs.
-//
-// Clip card: when the clip was made.
-func (msgs Messages) ClipsClippedOn(date string) string {
-	return Catalog.Format(msgs.locale, "clipsClippedOn", map[string]any{"date": date})
-}
-
-// ClipsNote says "Note"
-// in the language the app shows.
-//
-// Accessible name of a clip's note and of the field that edits it.
-func ClipsNote() string { return In(i18n.Locale()).ClipsNote() }
-
-// ClipsNote says "Note"
-// in the language of msgs.
-//
-// Accessible name of a clip's note and of the field that edits it.
-func (msgs Messages) ClipsNote() string {
-	return Catalog.Format(msgs.locale, "clipsNote", nil)
-}
-
-// ClipsNotePlaceholder says "Why you clipped it"
-// in the language the app shows.
-//
-// Placeholder of the field for a clip's note.
-func ClipsNotePlaceholder() string { return In(i18n.Locale()).ClipsNotePlaceholder() }
-
-// ClipsNotePlaceholder says "Why you clipped it"
-// in the language of msgs.
-//
-// Placeholder of the field for a clip's note.
-func (msgs Messages) ClipsNotePlaceholder() string {
-	return Catalog.Format(msgs.locale, "clipsNotePlaceholder", nil)
-}
-
-// ClipsNoteLabel says "Note: {note}"
-// in the language the app shows.
-//
-// Accessible name of a clip's note, which edits it when pressed.
-func ClipsNoteLabel(note string) string { return In(i18n.Locale()).ClipsNoteLabel(note) }
-
-// ClipsNoteLabel says "Note: {note}"
-// in the language of msgs.
-//
-// Accessible name of a clip's note, which edits it when pressed.
-func (msgs Messages) ClipsNoteLabel(note string) string {
-	return Catalog.Format(msgs.locale, "clipsNoteLabel", map[string]any{"note": note})
-}
-
-// ClipsAddNote says "Add Note"
-// in the language the app shows.
-//
-// Clip card pen button (icon only, this is its name and tooltip) that opens
-// a field for a note on the clip.
-func ClipsAddNote() string { return In(i18n.Locale()).ClipsAddNote() }
-
-// ClipsAddNote says "Add Note"
-// in the language of msgs.
-//
-// Clip card pen button (icon only, this is its name and tooltip) that opens
-// a field for a note on the clip.
-func (msgs Messages) ClipsAddNote() string {
-	return Catalog.Format(msgs.locale, "clipsAddNote", nil)
-}
-
-// ClipsEditNote says "Edit Note"
-// in the language the app shows.
-//
-// Clip card pen button (icon only, this is its name and tooltip) when the
-// clip has a note: edits it.
-func ClipsEditNote() string { return In(i18n.Locale()).ClipsEditNote() }
-
-// ClipsEditNote says "Edit Note"
-// in the language of msgs.
-//
-// Clip card pen button (icon only, this is its name and tooltip) when the
-// clip has a note: edits it.
-func (msgs Messages) ClipsEditNote() string {
-	return Catalog.Format(msgs.locale, "clipsEditNote", nil)
-}
-
-// ClipsCopyTip says "Copy as Markdown with source and link"
-// in the language the app shows.
-//
-// Tooltip of Copy Quote on a clip without a note.
-func ClipsCopyTip() string { return In(i18n.Locale()).ClipsCopyTip() }
-
-// ClipsCopyTip says "Copy as Markdown with source and link"
-// in the language of msgs.
-//
-// Tooltip of Copy Quote on a clip without a note.
-func (msgs Messages) ClipsCopyTip() string {
-	return Catalog.Format(msgs.locale, "clipsCopyTip", nil)
-}
-
-// ClipsCopyTipWithNote says "Copy as Markdown with source, link, and note"
-// in the language the app shows.
-//
-// Tooltip of Copy Quote on a clip with a note.
-func ClipsCopyTipWithNote() string { return In(i18n.Locale()).ClipsCopyTipWithNote() }
-
-// ClipsCopyTipWithNote says "Copy as Markdown with source, link, and note"
-// in the language of msgs.
-//
-// Tooltip of Copy Quote on a clip with a note.
-func (msgs Messages) ClipsCopyTipWithNote() string {
-	return Catalog.Format(msgs.locale, "clipsCopyTipWithNote", nil)
-}
-
-// ClipsCopyTipWithPictures says "Copy as Markdown with images, source, and link"
-// in the language the app shows.
-//
-// Tooltip of Copy Quote on a clip whose passage holds images and has no
-// note. The images are saved as files; the Markdown links to them where
-// they stood, and the rich text for notes holds them.
-func ClipsCopyTipWithPictures() string { return In(i18n.Locale()).ClipsCopyTipWithPictures() }
-
-// ClipsCopyTipWithPictures says "Copy as Markdown with images, source, and link"
-// in the language of msgs.
-//
-// Tooltip of Copy Quote on a clip whose passage holds images and has no
-// note. The images are saved as files; the Markdown links to them where
-// they stood, and the rich text for notes holds them.
-func (msgs Messages) ClipsCopyTipWithPictures() string {
-	return Catalog.Format(msgs.locale, "clipsCopyTipWithPictures", nil)
-}
-
-// ClipsCopyTipWithPicturesAndNote says "Copy as Markdown with images, source, link, and note"
-// in the language the app shows.
-//
-// Tooltip of Copy Quote on a clip whose passage holds images and has a
-// note.
-func ClipsCopyTipWithPicturesAndNote() string {
-	return In(i18n.Locale()).ClipsCopyTipWithPicturesAndNote()
-}
-
-// ClipsCopyTipWithPicturesAndNote says "Copy as Markdown with images, source, link, and note"
-// in the language of msgs.
-//
-// Tooltip of Copy Quote on a clip whose passage holds images and has a
-// note.
-func (msgs Messages) ClipsCopyTipWithPicturesAndNote() string {
-	return Catalog.Format(msgs.locale, "clipsCopyTipWithPicturesAndNote", nil)
-}
-
-// ClipsCopyFailed says "Couldn't Copy"
-// in the language the app shows.
-//
-// Copy Quote's label for two seconds after the clipboard refused the copy.
-func ClipsCopyFailed() string { return In(i18n.Locale()).ClipsCopyFailed() }
-
-// ClipsCopyFailed says "Couldn't Copy"
-// in the language of msgs.
-//
-// Copy Quote's label for two seconds after the clipboard refused the copy.
-func (msgs Messages) ClipsCopyFailed() string {
-	return Catalog.Format(msgs.locale, "clipsCopyFailed", nil)
-}
-
-// ClipsCopyFailedTip says "Couldn't copy to the clipboard. Try again."
-// in the language the app shows.
-//
-// Tooltip of Copy Quote after the clipboard refused the copy.
-func ClipsCopyFailedTip() string { return In(i18n.Locale()).ClipsCopyFailedTip() }
-
-// ClipsCopyFailedTip says "Couldn't copy to the clipboard. Try again."
-// in the language of msgs.
-//
-// Tooltip of Copy Quote after the clipboard refused the copy.
-func (msgs Messages) ClipsCopyFailedTip() string {
-	return Catalog.Format(msgs.locale, "clipsCopyFailedTip", nil)
-}
-
-// ClipsArticleGone says "The article for this clip is no longer in the library."
-// in the language the app shows.
-//
-// Error when a clip's article was removed from the library.
-func ClipsArticleGone() string { return In(i18n.Locale()).ClipsArticleGone() }
-
-// ClipsArticleGone says "The article for this clip is no longer in the library."
-// in the language of msgs.
-//
-// Error when a clip's article was removed from the library.
-func (msgs Messages) ClipsArticleGone() string {
-	return Catalog.Format(msgs.locale, "clipsArticleGone", nil)
-}
-
 // DateToday says "Today"
 // in the language the app shows.
 //
@@ -2152,6 +2116,62 @@ func DateYesterday() string { return In(i18n.Locale()).DateYesterday() }
 // A date in Home's recent lists, for an article from yesterday.
 func (msgs Messages) DateYesterday() string {
 	return Catalog.Format(msgs.locale, "dateYesterday", nil)
+}
+
+// DateJustNow says "Just now"
+// in the language the app shows.
+//
+// How long ago a direction last changed, under a minute.
+func DateJustNow() string { return In(i18n.Locale()).DateJustNow() }
+
+// DateJustNow says "Just now"
+// in the language of msgs.
+//
+// How long ago a direction last changed, under a minute.
+func (msgs Messages) DateJustNow() string {
+	return Catalog.Format(msgs.locale, "dateJustNow", nil)
+}
+
+// DateMinutesAgo says "{n}m ago"
+// in the language the app shows.
+//
+// How long ago a direction last changed, in minutes.
+func DateMinutesAgo(n int) string { return In(i18n.Locale()).DateMinutesAgo(n) }
+
+// DateMinutesAgo says "{n}m ago"
+// in the language of msgs.
+//
+// How long ago a direction last changed, in minutes.
+func (msgs Messages) DateMinutesAgo(n int) string {
+	return Catalog.Format(msgs.locale, "dateMinutesAgo", map[string]any{"n": n})
+}
+
+// DateHoursAgo says "{n}h ago"
+// in the language the app shows.
+//
+// How long ago a direction last changed, in hours.
+func DateHoursAgo(n int) string { return In(i18n.Locale()).DateHoursAgo(n) }
+
+// DateHoursAgo says "{n}h ago"
+// in the language of msgs.
+//
+// How long ago a direction last changed, in hours.
+func (msgs Messages) DateHoursAgo(n int) string {
+	return Catalog.Format(msgs.locale, "dateHoursAgo", map[string]any{"n": n})
+}
+
+// DateDaysAgo says "{n}d ago"
+// in the language the app shows.
+//
+// How long ago a direction last changed, in days.
+func DateDaysAgo(n int) string { return In(i18n.Locale()).DateDaysAgo(n) }
+
+// DateDaysAgo says "{n}d ago"
+// in the language of msgs.
+//
+// How long ago a direction last changed, in days.
+func (msgs Messages) DateDaysAgo(n int) string {
+	return Catalog.Format(msgs.locale, "dateDaysAgo", map[string]any{"n": n})
 }
 
 // DateUpdated says "Updated {date}"
@@ -2664,40 +2684,6 @@ func (msgs Messages) SidebarRefreshFailed() string {
 	return Catalog.Format(msgs.locale, "sidebarRefreshFailed", nil)
 }
 
-// SidebarRefreshAgain says "Refresh {name} Again"
-// in the language the app shows.
-//
-// Accessible name of the refresh mark on a writer's row whose feed could
-// not be read.
-func SidebarRefreshAgain(name string) string { return In(i18n.Locale()).SidebarRefreshAgain(name) }
-
-// SidebarRefreshAgain says "Refresh {name} Again"
-// in the language of msgs.
-//
-// Accessible name of the refresh mark on a writer's row whose feed could
-// not be read.
-func (msgs Messages) SidebarRefreshAgain(name string) string {
-	return Catalog.Format(msgs.locale, "sidebarRefreshAgain", map[string]any{"name": name})
-}
-
-// SidebarRefreshingWriter says "Refreshing {name}…"
-// in the language the app shows.
-//
-// Accessible name of the refresh mark on a writer's row while their feed is
-// read again.
-func SidebarRefreshingWriter(name string) string {
-	return In(i18n.Locale()).SidebarRefreshingWriter(name)
-}
-
-// SidebarRefreshingWriter says "Refreshing {name}…"
-// in the language of msgs.
-//
-// Accessible name of the refresh mark on a writer's row while their feed is
-// read again.
-func (msgs Messages) SidebarRefreshingWriter(name string) string {
-	return Catalog.Format(msgs.locale, "sidebarRefreshingWriter", map[string]any{"name": name})
-}
-
 // SidebarRenameField says "Name"
 // in the language the app shows.
 //
@@ -2752,36 +2738,6 @@ func RefreshChecking() string { return In(i18n.Locale()).RefreshChecking() }
 // Spoken announcement as a refresh starts.
 func (msgs Messages) RefreshChecking() string {
 	return Catalog.Format(msgs.locale, "refreshChecking", nil)
-}
-
-// RefreshWriterUpdated says "{name} updated"
-// in the language the app shows.
-//
-// Spoken announcement once one writer's feed has been read again.
-func RefreshWriterUpdated(name string) string { return In(i18n.Locale()).RefreshWriterUpdated(name) }
-
-// RefreshWriterUpdated says "{name} updated"
-// in the language of msgs.
-//
-// Spoken announcement once one writer's feed has been read again.
-func (msgs Messages) RefreshWriterUpdated(name string) string {
-	return Catalog.Format(msgs.locale, "refreshWriterUpdated", map[string]any{"name": name})
-}
-
-// RefreshFeedUpdated says "Feed updated"
-// in the language the app shows.
-//
-// Spoken announcement once one feed has been read again, when its writer
-// has no name.
-func RefreshFeedUpdated() string { return In(i18n.Locale()).RefreshFeedUpdated() }
-
-// RefreshFeedUpdated says "Feed updated"
-// in the language of msgs.
-//
-// Spoken announcement once one feed has been read again, when its writer
-// has no name.
-func (msgs Messages) RefreshFeedUpdated() string {
-	return Catalog.Format(msgs.locale, "refreshFeedUpdated", nil)
 }
 
 // RefreshAllUpdated says "All feeds updated"
@@ -4304,118 +4260,6 @@ func (msgs Messages) ErrorHTTPSDowngrade() string {
 	return Catalog.Format(msgs.locale, "errorHTTPSDowngrade", nil)
 }
 
-// ErrorInvalidClipID says "The clip's ID isn't valid."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: a clip's identifier is
-// malformed.
-func ErrorInvalidClipID() string { return In(i18n.Locale()).ErrorInvalidClipID() }
-
-// ErrorInvalidClipID says "The clip's ID isn't valid."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: a clip's identifier is
-// malformed.
-func (msgs Messages) ErrorInvalidClipID() string {
-	return Catalog.Format(msgs.locale, "errorInvalidClipID", nil)
-}
-
-// ErrorInvalidArticleID says "The article's ID isn't valid."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: an article's identifier
-// is malformed.
-func ErrorInvalidArticleID() string { return In(i18n.Locale()).ErrorInvalidArticleID() }
-
-// ErrorInvalidArticleID says "The article's ID isn't valid."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: an article's identifier
-// is malformed.
-func (msgs Messages) ErrorInvalidArticleID() string {
-	return Catalog.Format(msgs.locale, "errorInvalidArticleID", nil)
-}
-
-// ErrorClipLength says "A clip can be 1 to 20,000 characters long."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: a clip is empty or too
-// long.
-func ErrorClipLength() string { return In(i18n.Locale()).ErrorClipLength() }
-
-// ErrorClipLength says "A clip can be 1 to 20,000 characters long."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: a clip is empty or too
-// long.
-func (msgs Messages) ErrorClipLength() string {
-	return Catalog.Format(msgs.locale, "errorClipLength", nil)
-}
-
-// ErrorInvalidClipParagraph says "The clip's paragraph isn't valid."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: a clip's place in the
-// article is malformed.
-func ErrorInvalidClipParagraph() string { return In(i18n.Locale()).ErrorInvalidClipParagraph() }
-
-// ErrorInvalidClipParagraph says "The clip's paragraph isn't valid."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: a clip's place in the
-// article is malformed.
-func (msgs Messages) ErrorInvalidClipParagraph() string {
-	return Catalog.Format(msgs.locale, "errorInvalidClipParagraph", nil)
-}
-
-// ErrorInvalidTextVersion says "The text's version isn't valid."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: the version of the
-// article's text a clip was made from is malformed.
-func ErrorInvalidTextVersion() string { return In(i18n.Locale()).ErrorInvalidTextVersion() }
-
-// ErrorInvalidTextVersion says "The text's version isn't valid."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: the version of the
-// article's text a clip was made from is malformed.
-func (msgs Messages) ErrorInvalidTextVersion() string {
-	return Catalog.Format(msgs.locale, "errorInvalidTextVersion", nil)
-}
-
-// ErrorInvalidClipDate says "The clip's date isn't valid."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: a clip's creation time
-// is malformed.
-func ErrorInvalidClipDate() string { return In(i18n.Locale()).ErrorInvalidClipDate() }
-
-// ErrorInvalidClipDate says "The clip's date isn't valid."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: a clip's creation time
-// is malformed.
-func (msgs Messages) ErrorInvalidClipDate() string {
-	return Catalog.Format(msgs.locale, "errorInvalidClipDate", nil)
-}
-
-// ErrorNoteTooLong says "A note can be up to 4,000 characters long."
-// in the language the app shows.
-//
-// Why a change was not saved, after errorNotSaved: a clip's note is too
-// long.
-func ErrorNoteTooLong() string { return In(i18n.Locale()).ErrorNoteTooLong() }
-
-// ErrorNoteTooLong says "A note can be up to 4,000 characters long."
-// in the language of msgs.
-//
-// Why a change was not saved, after errorNotSaved: a clip's note is too
-// long.
-func (msgs Messages) ErrorNoteTooLong() string {
-	return Catalog.Format(msgs.locale, "errorNoteTooLong", nil)
-}
-
 // ErrorInvalidPosition says "The reading position isn't valid."
 // in the language the app shows.
 //
@@ -4910,600 +4754,1700 @@ func (msgs Messages) FavoritesArticles() string {
 	return Catalog.Format(msgs.locale, "favoritesArticles", nil)
 }
 
-// FavoritesCaptures says "Captures"
+// TabDirections says "Directions"
 // in the language the app shows.
 //
-// Favorites: the name of the map's block of captured pages (see capture),
-// shown when it is pointed at, and the accessible name of the captures
-// inside it.
-func FavoritesCaptures() string { return In(i18n.Locale()).FavoritesCaptures() }
+// Sidebar tab: the reader's directions, interfaces drawn from what they
+// keep in Trie.
+func TabDirections() string { return In(i18n.Locale()).TabDirections() }
 
-// FavoritesCaptures says "Captures"
+// TabDirections says "Directions"
 // in the language of msgs.
 //
-// Favorites: the name of the map's block of captured pages (see capture),
-// shown when it is pointed at, and the accessible name of the captures
-// inside it.
-func (msgs Messages) FavoritesCaptures() string {
-	return Catalog.Format(msgs.locale, "favoritesCaptures", nil)
+// Sidebar tab: the reader's directions, interfaces drawn from what they
+// keep in Trie.
+func (msgs Messages) TabDirections() string {
+	return Catalog.Format(msgs.locale, "tabDirections", nil)
 }
 
-// FavoritesCaptureCount says "{name}, {count, plural, one {# page} other {# pages}}"
+// DirectionsNew says "New Direction"
 // in the language the app shows.
 //
-// Favorites: accessible name of the map's block of captured pages, which
-// zooms into it.
-func FavoritesCaptureCount(name string, count int) string {
-	return In(i18n.Locale()).FavoritesCaptureCount(name, count)
-}
+// Starts a new direction from what is chosen: in the reader's toolbar menu
+// and in Favorites.
+func DirectionsNew() string { return In(i18n.Locale()).DirectionsNew() }
 
-// FavoritesCaptureCount says "{name}, {count, plural, one {# page} other {# pages}}"
+// DirectionsNew says "New Direction"
 // in the language of msgs.
 //
-// Favorites: accessible name of the map's block of captured pages, which
-// zooms into it.
-func (msgs Messages) FavoritesCaptureCount(name string, count int) string {
-	return Catalog.Format(msgs.locale, "favoritesCaptureCount", map[string]any{"name": name, "count": count})
+// Starts a new direction from what is chosen: in the reader's toolbar menu
+// and in Favorites.
+func (msgs Messages) DirectionsNew() string {
+	return Catalog.Format(msgs.locale, "directionsNew", nil)
 }
 
-// Capture says "Capture"
+// DirectionsCreate says "New"
 // in the language the app shows.
 //
-// Reader toolbar: the button that captures the page, a folder of its
-// screens, text, pictures and fonts for one's own AI; and its accessible
-// name. Also the feature's name.
-func Capture() string { return In(i18n.Locale()).Capture() }
+// Directions page, its top band: starts a new direction, with no
+// references.
+func DirectionsCreate() string { return In(i18n.Locale()).DirectionsCreate() }
 
-// Capture says "Capture"
+// DirectionsCreate says "New"
 // in the language of msgs.
 //
-// Reader toolbar: the button that captures the page, a folder of its
-// screens, text, pictures and fonts for one's own AI; and its accessible
-// name. Also the feature's name.
-func (msgs Messages) Capture() string {
-	return Catalog.Format(msgs.locale, "capture", nil)
+// Directions page, its top band: starts a new direction, with no
+// references.
+func (msgs Messages) DirectionsCreate() string {
+	return Catalog.Format(msgs.locale, "directionsCreate", nil)
 }
 
-// CaptureTip says "Capture this page"
+// DirectionsEmpty says "Finalized directions are kept here"
 // in the language the app shows.
 //
-// Reader toolbar: tooltip of the Capture button before the page is
-// captured.
-func CaptureTip() string { return In(i18n.Locale()).CaptureTip() }
+// Directions page: its one line while the reader has none.
+func DirectionsEmpty() string { return In(i18n.Locale()).DirectionsEmpty() }
 
-// CaptureTip says "Capture this page"
+// DirectionsEmpty says "Finalized directions are kept here"
 // in the language of msgs.
 //
-// Reader toolbar: tooltip of the Capture button before the page is
-// captured.
-func (msgs Messages) CaptureTip() string {
-	return Catalog.Format(msgs.locale, "captureTip", nil)
+// Directions page: its one line while the reader has none.
+func (msgs Messages) DirectionsEmpty() string {
+	return Catalog.Format(msgs.locale, "directionsEmpty", nil)
 }
 
-// CaptureTakingTip says "Capturing this page…"
+// DirectionsInProgress says "In Progress"
 // in the language the app shows.
 //
-// Reader toolbar: tooltip of the Capture button while the page is being
-// captured or waits its turn.
-func CaptureTakingTip() string { return In(i18n.Locale()).CaptureTakingTip() }
+// Directions page: the state of a direction not yet finalized.
+func DirectionsInProgress() string { return In(i18n.Locale()).DirectionsInProgress() }
 
-// CaptureTakingTip says "Capturing this page…"
+// DirectionsInProgress says "In Progress"
 // in the language of msgs.
 //
-// Reader toolbar: tooltip of the Capture button while the page is being
-// captured or waits its turn.
-func (msgs Messages) CaptureTakingTip() string {
-	return Catalog.Format(msgs.locale, "captureTakingTip", nil)
+// Directions page: the state of a direction not yet finalized.
+func (msgs Messages) DirectionsInProgress() string {
+	return Catalog.Format(msgs.locale, "directionsInProgress", nil)
 }
 
-// CaptureReadyTip says "Captured, open to see"
+// DirectionsFinalized says "Finalized"
 // in the language the app shows.
 //
-// Reader toolbar: tooltip of the Capture button once the page is captured;
-// pressing it opens the capture's card.
-func CaptureReadyTip() string { return In(i18n.Locale()).CaptureReadyTip() }
+// Directions page: the state of a finalized direction; also the notice
+// after finalizing.
+func DirectionsFinalized() string { return In(i18n.Locale()).DirectionsFinalized() }
 
-// CaptureReadyTip says "Captured, open to see"
+// DirectionsFinalized says "Finalized"
 // in the language of msgs.
 //
-// Reader toolbar: tooltip of the Capture button once the page is captured;
-// pressing it opens the capture's card.
-func (msgs Messages) CaptureReadyTip() string {
-	return Catalog.Format(msgs.locale, "captureReadyTip", nil)
+// Directions page: the state of a finalized direction; also the notice
+// after finalizing.
+func (msgs Messages) DirectionsFinalized() string {
+	return Catalog.Format(msgs.locale, "directionsFinalized", nil)
 }
 
-// CaptureFailedTip says "Not captured, open to see why"
+// DirectionsFinalizedOn says "Finalized {date}"
 // in the language the app shows.
 //
-// Reader toolbar: tooltip of the Capture button once capturing the page
-// failed; pressing it opens the capture's card, which says what happened
-// and offers Try Again.
-func CaptureFailedTip() string { return In(i18n.Locale()).CaptureFailedTip() }
+// Directions tab, a finalized direction's row: when it was finalized (date
+// is Today, Yesterday or a date).
+func DirectionsFinalizedOn(date string) string { return In(i18n.Locale()).DirectionsFinalizedOn(date) }
 
-// CaptureFailedTip says "Not captured, open to see why"
+// DirectionsFinalizedOn says "Finalized {date}"
 // in the language of msgs.
 //
-// Reader toolbar: tooltip of the Capture button once capturing the page
-// failed; pressing it opens the capture's card, which says what happened
-// and offers Try Again.
-func (msgs Messages) CaptureFailedTip() string {
-	return Catalog.Format(msgs.locale, "captureFailedTip", nil)
+// Directions tab, a finalized direction's row: when it was finalized (date
+// is Today, Yesterday or a date).
+func (msgs Messages) DirectionsFinalizedOn(date string) string {
+	return Catalog.Format(msgs.locale, "directionsFinalizedOn", map[string]any{"date": date})
 }
 
-// CaptureIsland says "Captures"
+// DirectionsUnfinished says "Round didn't finish"
 // in the language the app shows.
 //
-// Accessible name of the island at the top of the window holding the pages
-// being captured and those just captured.
-func CaptureIsland() string { return In(i18n.Locale()).CaptureIsland() }
+// Directions tab, a direction in progress whose last round stopped short or
+// failed; its page says why.
+func DirectionsUnfinished() string { return In(i18n.Locale()).DirectionsUnfinished() }
 
-// CaptureIsland says "Captures"
+// DirectionsUnfinished says "Round didn't finish"
 // in the language of msgs.
 //
-// Accessible name of the island at the top of the window holding the pages
-// being captured and those just captured.
-func (msgs Messages) CaptureIsland() string {
-	return Catalog.Format(msgs.locale, "captureIsland", nil)
+// Directions tab, a direction in progress whose last round stopped short or
+// failed; its page says why.
+func (msgs Messages) DirectionsUnfinished() string {
+	return Catalog.Format(msgs.locale, "directionsUnfinished", nil)
 }
 
-// CaptureHide says "Move to Favorites"
+// DirectionsChangedSinceFinal says "Changed since finalized"
 // in the language the app shows.
 //
-// Capture island: the button at its right end, shown while it is pointed
-// at, that sends the island away and what it holds into Favorites (what is
-// being captured goes on there); its accessible name and tooltip.
-func CaptureHide() string { return In(i18n.Locale()).CaptureHide() }
+// Directions tab, a direction in progress that was finalized before and has
+// been drawn on since.
+func DirectionsChangedSinceFinal() string { return In(i18n.Locale()).DirectionsChangedSinceFinal() }
 
-// CaptureHide says "Move to Favorites"
+// DirectionsChangedSinceFinal says "Changed since finalized"
 // in the language of msgs.
 //
-// Capture island: the button at its right end, shown while it is pointed
-// at, that sends the island away and what it holds into Favorites (what is
-// being captured goes on there); its accessible name and tooltip.
-func (msgs Messages) CaptureHide() string {
-	return Catalog.Format(msgs.locale, "captureHide", nil)
+// Directions tab, a direction in progress that was finalized before and has
+// been drawn on since.
+func (msgs Messages) DirectionsChangedSinceFinal() string {
+	return Catalog.Format(msgs.locale, "directionsChangedSinceFinal", nil)
 }
 
-// CaptureMovedOne says "Moved to Favorites"
+// DirectionsCode says "ID"
 // in the language the app shows.
 //
-// Announced to screen readers as the capture island, holding one page, goes
-// into the Favorites tab. Echoes the button that did it.
-func CaptureMovedOne() string { return In(i18n.Locale()).CaptureMovedOne() }
+// Directions tab, a finalized direction's colophon: the name of the row
+// with the code (dir-…) other projects use to find it.
+func DirectionsCode() string { return In(i18n.Locale()).DirectionsCode() }
 
-// CaptureMovedOne says "Moved to Favorites"
+// DirectionsCode says "ID"
 // in the language of msgs.
 //
-// Announced to screen readers as the capture island, holding one page, goes
-// into the Favorites tab. Echoes the button that did it.
-func (msgs Messages) CaptureMovedOne() string {
-	return Catalog.Format(msgs.locale, "captureMovedOne", nil)
+// Directions tab, a finalized direction's colophon: the name of the row
+// with the code (dir-…) other projects use to find it.
+func (msgs Messages) DirectionsCode() string {
+	return Catalog.Format(msgs.locale, "directionsCode", nil)
 }
 
-// CaptureMovedMany says "{count, plural, one {# page} other {# pages}} moved to Favorites"
+// DirectionsCopyCode says "Copy ID"
 // in the language the app shows.
 //
-// Announced to screen readers as the capture island, holding several pages,
-// goes into the Favorites tab.
-func CaptureMovedMany(count int) string { return In(i18n.Locale()).CaptureMovedMany(count) }
+// Tooltip and accessible name of a finalized direction's code, which a
+// click copies.
+func DirectionsCopyCode() string { return In(i18n.Locale()).DirectionsCopyCode() }
 
-// CaptureMovedMany says "{count, plural, one {# page} other {# pages}} moved to Favorites"
+// DirectionsCopyCode says "Copy ID"
 // in the language of msgs.
 //
-// Announced to screen readers as the capture island, holding several pages,
-// goes into the Favorites tab.
-func (msgs Messages) CaptureMovedMany(count int) string {
-	return Catalog.Format(msgs.locale, "captureMovedMany", map[string]any{"count": count})
+// Tooltip and accessible name of a finalized direction's code, which a
+// click copies.
+func (msgs Messages) DirectionsCopyCode() string {
+	return Catalog.Format(msgs.locale, "directionsCopyCode", nil)
 }
 
-// CaptureTakingAt says "Capturing · {percent}%"
+// DirectionsButton says "Use as Reference"
 // in the language the app shows.
 //
-// Announced after captureMovedOne or captureMovedMany while a page the
-// island held is still being captured: how far it has come.
-func CaptureTakingAt(percent int) string { return In(i18n.Locale()).CaptureTakingAt(percent) }
+// Reader toolbar: the button that makes the article or work a reference of
+// a new direction, or of one in progress.
+func DirectionsButton() string { return In(i18n.Locale()).DirectionsButton() }
 
-// CaptureTakingAt says "Capturing · {percent}%"
+// DirectionsButton says "Use as Reference"
 // in the language of msgs.
 //
-// Announced after captureMovedOne or captureMovedMany while a page the
-// island held is still being captured: how far it has come.
-func (msgs Messages) CaptureTakingAt(percent int) string {
-	return Catalog.Format(msgs.locale, "captureTakingAt", map[string]any{"percent": percent})
+// Reader toolbar: the button that makes the article or work a reference of
+// a new direction, or of one in progress.
+func (msgs Messages) DirectionsButton() string {
+	return Catalog.Format(msgs.locale, "directionsButton", nil)
 }
 
-// CaptureTabTaking says "Capturing {name} · {percent}%"
+// DirectionsAddTo says "Add to “{name}”"
 // in the language the app shows.
 //
-// Tooltip of the Favorites tab after the Favorites tab name and a middle
-// dot, while a page moved there with the capture island is being captured:
-// which page, and how far it has come, as under the tab.
-func CaptureTabTaking(name string, percent int) string {
-	return In(i18n.Locale()).CaptureTabTaking(name, percent)
-}
+// Reader toolbar menu: adds the article or work to a direction in progress
+// as a reference.
+func DirectionsAddTo(name string) string { return In(i18n.Locale()).DirectionsAddTo(name) }
 
-// CaptureTabTaking says "Capturing {name} · {percent}%"
+// DirectionsAddTo says "Add to “{name}”"
 // in the language of msgs.
 //
-// Tooltip of the Favorites tab after the Favorites tab name and a middle
-// dot, while a page moved there with the capture island is being captured:
-// which page, and how far it has come, as under the tab.
-func (msgs Messages) CaptureTabTaking(name string, percent int) string {
-	return Catalog.Format(msgs.locale, "captureTabTaking", map[string]any{"name": name, "percent": percent})
+// Reader toolbar menu: adds the article or work to a direction in progress
+// as a reference.
+func (msgs Messages) DirectionsAddTo(name string) string {
+	return Catalog.Format(msgs.locale, "directionsAddTo", map[string]any{"name": name})
 }
 
-// CaptureTakenNote says "Captured"
+// DirectionFinalize says "Finalize…"
 // in the language the app shows.
 //
-// Under the Favorites tab's icon for a few seconds when a page finished
-// while the island was in Favorites. Kept short: it sits under a 32 px tab.
-func CaptureTakenNote() string { return In(i18n.Locale()).CaptureTakenNote() }
+// A direction's top band: opens the finalize panel.
+func DirectionFinalize() string { return In(i18n.Locale()).DirectionFinalize() }
 
-// CaptureTakenNote says "Captured"
+// DirectionFinalize says "Finalize…"
 // in the language of msgs.
 //
-// Under the Favorites tab's icon for a few seconds when a page finished
-// while the island was in Favorites. Kept short: it sits under a 32 px tab.
-func (msgs Messages) CaptureTakenNote() string {
-	return Catalog.Format(msgs.locale, "captureTakenNote", nil)
+// A direction's top band: opens the finalize panel.
+func (msgs Messages) DirectionFinalize() string {
+	return Catalog.Format(msgs.locale, "directionFinalize", nil)
 }
 
-// CaptureQueued says "Waiting"
+// DirectionBoardEmpty says "Drawn directions appear here"
 // in the language the app shows.
 //
-// A capture's card and its place in Favorites: in place of how far it has
-// come while it waits its turn. Kept short.
-func CaptureQueued() string { return In(i18n.Locale()).CaptureQueued() }
+// A direction before its first round: the one line where the board will be.
+func DirectionBoardEmpty() string { return In(i18n.Locale()).DirectionBoardEmpty() }
 
-// CaptureQueued says "Waiting"
+// DirectionBoardEmpty says "Drawn directions appear here"
 // in the language of msgs.
 //
-// A capture's card and its place in Favorites: in place of how far it has
-// come while it waits its turn. Kept short.
-func (msgs Messages) CaptureQueued() string {
-	return Catalog.Format(msgs.locale, "captureQueued", nil)
+// A direction before its first round: the one line where the board will be.
+func (msgs Messages) DirectionBoardEmpty() string {
+	return Catalog.Format(msgs.locale, "directionBoardEmpty", nil)
 }
 
-// CaptureNotTakenShort says "Not captured"
+// DirectionRefs says "References"
 // in the language the app shows.
 //
-// A capture's place in Favorites, at its foot, and the first line of the
-// note under the Favorites tab when a page could not be taken while the
-// island was in Favorites. Kept short.
-func CaptureNotTakenShort() string { return In(i18n.Locale()).CaptureNotTakenShort() }
+// A direction: accessible name of the references column.
+func DirectionRefs() string { return In(i18n.Locale()).DirectionRefs() }
 
-// CaptureNotTakenShort says "Not captured"
+// DirectionRefs says "References"
 // in the language of msgs.
 //
-// A capture's place in Favorites, at its foot, and the first line of the
-// note under the Favorites tab when a page could not be taken while the
-// island was in Favorites. Kept short.
-func (msgs Messages) CaptureNotTakenShort() string {
-	return Catalog.Format(msgs.locale, "captureNotTakenShort", nil)
+// A direction: accessible name of the references column.
+func (msgs Messages) DirectionRefs() string {
+	return Catalog.Format(msgs.locale, "directionRefs", nil)
 }
 
-// CaptureWaiting says "{name}, waiting"
+// DirectionRemoveRef says "Remove"
 // in the language the app shows.
 //
-// Capture island: accessible name of a page's thumbnail while it waits its
-// turn.
-func CaptureWaiting(name string) string { return In(i18n.Locale()).CaptureWaiting(name) }
+// A direction's reference: removes it from the direction.
+func DirectionRemoveRef() string { return In(i18n.Locale()).DirectionRemoveRef() }
 
-// CaptureWaiting says "{name}, waiting"
+// DirectionRemoveRef says "Remove"
 // in the language of msgs.
 //
-// Capture island: accessible name of a page's thumbnail while it waits its
-// turn.
-func (msgs Messages) CaptureWaiting(name string) string {
-	return Catalog.Format(msgs.locale, "captureWaiting", map[string]any{"name": name})
+// A direction's reference: removes it from the direction.
+func (msgs Messages) DirectionRemoveRef() string {
+	return Catalog.Format(msgs.locale, "directionRemoveRef", nil)
 }
 
-// CaptureTaking says "{name}, being captured"
+// DirectionRemoveRefNamed says "Remove “{name}”"
 // in the language the app shows.
 //
-// Capture island: accessible name of a page's thumbnail while it is being
-// taken.
-func CaptureTaking(name string) string { return In(i18n.Locale()).CaptureTaking(name) }
-
-// CaptureTaking says "{name}, being captured"
-// in the language of msgs.
-//
-// Capture island: accessible name of a page's thumbnail while it is being
-// taken.
-func (msgs Messages) CaptureTaking(name string) string {
-	return Catalog.Format(msgs.locale, "captureTaking", map[string]any{"name": name})
+// New Direction's card, the button in a reference's corner, as screen
+// readers name it: removes that reference.
+func DirectionRemoveRefNamed(name string) string {
+	return In(i18n.Locale()).DirectionRemoveRefNamed(name)
 }
 
-// CaptureReady says "{name}, ready"
+// DirectionRemoveRefNamed says "Remove “{name}”"
+// in the language of msgs.
+//
+// New Direction's card, the button in a reference's corner, as screen
+// readers name it: removes that reference.
+func (msgs Messages) DirectionRemoveRefNamed(name string) string {
+	return Catalog.Format(msgs.locale, "directionRemoveRefNamed", map[string]any{"name": name})
+}
+
+// DirectionComposer says "What to make"
 // in the language the app shows.
 //
-// Capture island: accessible name of a page's thumbnail once it is
-// captured.
-func CaptureReady(name string) string { return In(i18n.Locale()).CaptureReady(name) }
+// A direction: accessible name of the field the reader writes to Claude
+// Code in.
+func DirectionComposer() string { return In(i18n.Locale()).DirectionComposer() }
 
-// CaptureReady says "{name}, ready"
+// DirectionComposer says "What to make"
 // in the language of msgs.
 //
-// Capture island: accessible name of a page's thumbnail once it is
-// captured.
-func (msgs Messages) CaptureReady(name string) string {
-	return Catalog.Format(msgs.locale, "captureReady", map[string]any{"name": name})
+// A direction: accessible name of the field the reader writes to Claude
+// Code in.
+func (msgs Messages) DirectionComposer() string {
+	return Catalog.Format(msgs.locale, "directionComposer", nil)
 }
 
-// CaptureUsed says "{name}, copied"
+// DirectionPlaceholder says "e.g. a settings page in this style"
 // in the language the app shows.
 //
-// Capture island: accessible name of a page's thumbnail just after its
-// brief was copied.
-func CaptureUsed(name string) string { return In(i18n.Locale()).CaptureUsed(name) }
+// New Direction's field, with one reference: the example shown while it is
+// empty.
+func DirectionPlaceholder() string { return In(i18n.Locale()).DirectionPlaceholder() }
 
-// CaptureUsed says "{name}, copied"
+// DirectionPlaceholder says "e.g. a settings page in this style"
 // in the language of msgs.
 //
-// Capture island: accessible name of a page's thumbnail just after its
-// brief was copied.
-func (msgs Messages) CaptureUsed(name string) string {
-	return Catalog.Format(msgs.locale, "captureUsed", map[string]any{"name": name})
+// New Direction's field, with one reference: the example shown while it is
+// empty.
+func (msgs Messages) DirectionPlaceholder() string {
+	return Catalog.Format(msgs.locale, "directionPlaceholder", nil)
 }
 
-// CaptureNotTaken says "{name}, not captured"
+// DirectionSend says "Send"
 // in the language the app shows.
 //
-// Capture island: accessible name of a page's thumbnail that could not be
-// taken.
-func CaptureNotTaken(name string) string { return In(i18n.Locale()).CaptureNotTaken(name) }
+// A direction's field: sends what is written.
+func DirectionSend() string { return In(i18n.Locale()).DirectionSend() }
 
-// CaptureNotTaken says "{name}, not captured"
+// DirectionSend says "Send"
 // in the language of msgs.
 //
-// Capture island: accessible name of a page's thumbnail that could not be
-// taken.
-func (msgs Messages) CaptureNotTaken(name string) string {
-	return Catalog.Format(msgs.locale, "captureNotTaken", map[string]any{"name": name})
+// A direction's field: sends what is written.
+func (msgs Messages) DirectionSend() string {
+	return Catalog.Format(msgs.locale, "directionSend", nil)
 }
 
-// CaptureScreens says "{count, plural, one {# screen} other {# screens}}"
+// DirectionStop says "Stop"
 // in the language the app shows.
 //
-// Capture card: how many screens of the page were taken, in the line under
-// the site's name.
-func CaptureScreens(count int) string { return In(i18n.Locale()).CaptureScreens(count) }
+// A direction: stops the round under way.
+func DirectionStop() string { return In(i18n.Locale()).DirectionStop() }
 
-// CaptureScreens says "{count, plural, one {# screen} other {# screens}}"
+// DirectionStop says "Stop"
 // in the language of msgs.
 //
-// Capture card: how many screens of the page were taken, in the line under
-// the site's name.
-func (msgs Messages) CaptureScreens(count int) string {
-	return Catalog.Format(msgs.locale, "captureScreens", map[string]any{"count": count})
+// A direction: stops the round under way.
+func (msgs Messages) DirectionStop() string {
+	return Catalog.Format(msgs.locale, "directionStop", nil)
 }
 
-// CaptureImages says "{count, plural, one {# image} other {# images}}"
+// DirectionThinking says "Thinking…"
 // in the language the app shows.
 //
-// Capture card: how many of the page's pictures were saved, in the line
-// under the site's name.
-func CaptureImages(count int) string { return In(i18n.Locale()).CaptureImages(count) }
+// A direction's status: Claude Code started and is between steps.
+func DirectionThinking() string { return In(i18n.Locale()).DirectionThinking() }
 
-// CaptureImages says "{count, plural, one {# image} other {# images}}"
+// DirectionThinking says "Thinking…"
 // in the language of msgs.
 //
-// Capture card: how many of the page's pictures were saved, in the line
-// under the site's name.
-func (msgs Messages) CaptureImages(count int) string {
-	return Catalog.Format(msgs.locale, "captureImages", map[string]any{"count": count})
+// A direction's status: Claude Code started and is between steps.
+func (msgs Messages) DirectionThinking() string {
+	return Catalog.Format(msgs.locale, "directionThinking", nil)
 }
 
-// CaptureFonts says "{count, plural, one {# font} other {# fonts}}"
+// DirectionReading says "Reading references…"
 // in the language the app shows.
 //
-// Capture card: how many of the page's font files were saved, in the line
-// under the site's name.
-func CaptureFonts(count int) string { return In(i18n.Locale()).CaptureFonts(count) }
+// A direction's status: Claude Code reads the references through Trie.
+func DirectionReading() string { return In(i18n.Locale()).DirectionReading() }
 
-// CaptureFonts says "{count, plural, one {# font} other {# fonts}}"
+// DirectionReading says "Reading references…"
 // in the language of msgs.
 //
-// Capture card: how many of the page's font files were saved, in the line
-// under the site's name.
-func (msgs Messages) CaptureFonts(count int) string {
-	return Catalog.Format(msgs.locale, "captureFonts", map[string]any{"count": count})
+// A direction's status: Claude Code reads the references through Trie.
+func (msgs Messages) DirectionReading() string {
+	return Catalog.Format(msgs.locale, "directionReading", nil)
 }
 
-// CaptureFilms says "{count, plural, one {# film} other {# films}}"
+// DirectionDrawing says "Drawing directions…"
 // in the language the app shows.
 //
-// Capture card: how many films (a work's recording, an article's videos) a
-// content pack saved, for screen readers.
-func CaptureFilms(count int) string { return In(i18n.Locale()).CaptureFilms(count) }
+// A direction's status: Claude Code draws on the board, in the first round.
+func DirectionDrawing() string { return In(i18n.Locale()).DirectionDrawing() }
 
-// CaptureFilms says "{count, plural, one {# film} other {# films}}"
+// DirectionDrawing says "Drawing directions…"
 // in the language of msgs.
 //
-// Capture card: how many films (a work's recording, an article's videos) a
-// content pack saved, for screen readers.
-func (msgs Messages) CaptureFilms(count int) string {
-	return Catalog.Format(msgs.locale, "captureFilms", map[string]any{"count": count})
+// A direction's status: Claude Code draws on the board, in the first round.
+func (msgs Messages) DirectionDrawing() string {
+	return Catalog.Format(msgs.locale, "directionDrawing", nil)
 }
 
-// CaptureTextOnly says "Text"
+// DirectionRevising says "Revising…"
 // in the language the app shows.
 //
-// What a capture of an article with no pictures or films holds, said in
-// place of its counts.
-func CaptureTextOnly() string { return In(i18n.Locale()).CaptureTextOnly() }
+// A direction's status: Claude Code changes the board in a later round.
+func DirectionRevising() string { return In(i18n.Locale()).DirectionRevising() }
 
-// CaptureTextOnly says "Text"
+// DirectionRevising says "Revising…"
 // in the language of msgs.
 //
-// What a capture of an article with no pictures or films holds, said in
-// place of its counts.
-func (msgs Messages) CaptureTextOnly() string {
-	return Catalog.Format(msgs.locale, "captureTextOnly", nil)
+// A direction's status: Claude Code changes the board in a later round.
+func (msgs Messages) DirectionRevising() string {
+	return Catalog.Format(msgs.locale, "directionRevising", nil)
 }
 
-// CaptureCopyTip says "Copy a brief for AI with the materials' location"
+// DirectionWriting says "Writing the description…"
 // in the language the app shows.
 //
-// Capture card: tooltip of the Copy button, which copies captureBrief: a
-// short brief naming the page and the pack folder.
-func CaptureCopyTip() string { return In(i18n.Locale()).CaptureCopyTip() }
+// A direction's status: Claude Code writes the finalized direction's
+// description.
+func DirectionWriting() string { return In(i18n.Locale()).DirectionWriting() }
 
-// CaptureCopyTip says "Copy a brief for AI with the materials' location"
+// DirectionWriting says "Writing the description…"
 // in the language of msgs.
 //
-// Capture card: tooltip of the Copy button, which copies captureBrief: a
-// short brief naming the page and the pack folder.
-func (msgs Messages) CaptureCopyTip() string {
-	return Catalog.Format(msgs.locale, "captureCopyTip", nil)
+// A direction's status: Claude Code writes the finalized direction's
+// description.
+func (msgs Messages) DirectionWriting() string {
+	return Catalog.Format(msgs.locale, "directionWriting", nil)
 }
 
-// CaptureBrief says "Task: Rebuild the page below from its materials: its layout, type, colour and copy.\n\nPage: {name}\nSource: {url}\nMater…"
+// DirectionReadingRef says "Reading {name}…"
 // in the language the app shows.
 //
-// Capture card: what Copy puts on the clipboard, to paste into the reader's
-// own AI (Claude Code, Codex). The task comes first, bounded by the
-// materials; page, source and materials line up; what the folder holds, how
-// to use it and what it lacks are left to its README.
-func CaptureBrief(name string, url string, dir string) string {
-	return In(i18n.Locale()).CaptureBrief(name, url, dir)
-}
+// A direction's status and its steps: Claude Code reads one of the
+// references through Trie, by its name.
+func DirectionReadingRef(name string) string { return In(i18n.Locale()).DirectionReadingRef(name) }
 
-// CaptureBrief says "Task: Rebuild the page below from its materials: its layout, type, colour and copy.\n\nPage: {name}\nSource: {url}\nMater…"
+// DirectionReadingRef says "Reading {name}…"
 // in the language of msgs.
 //
-// Capture card: what Copy puts on the clipboard, to paste into the reader's
-// own AI (Claude Code, Codex). The task comes first, bounded by the
-// materials; page, source and materials line up; what the folder holds, how
-// to use it and what it lacks are left to its README.
-func (msgs Messages) CaptureBrief(name string, url string, dir string) string {
-	return Catalog.Format(msgs.locale, "captureBrief", map[string]any{"name": name, "url": url, "dir": dir})
+// A direction's status and its steps: Claude Code reads one of the
+// references through Trie, by its name.
+func (msgs Messages) DirectionReadingRef(name string) string {
+	return Catalog.Format(msgs.locale, "directionReadingRef", map[string]any{"name": name})
 }
 
-// CaptureBriefWork says "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\n…"
+// DirectionDrawingBoard says "Drawing {name}…"
 // in the language the app shows.
 //
-// Capture card: what Copy puts on the clipboard for a design work captured
-// as its own pictures and facts (not a live site). Same shape as
-// captureBrief; the first label names the work.
-func CaptureBriefWork(name string, url string, dir string) string {
-	return In(i18n.Locale()).CaptureBriefWork(name, url, dir)
-}
+// A direction's status and its steps, in the first round: Claude Code draws
+// one direction on the board, by its title there.
+func DirectionDrawingBoard(name string) string { return In(i18n.Locale()).DirectionDrawingBoard(name) }
 
-// CaptureBriefWork says "Task: Borrow from the design of the work below, using its materials.\n\nWork: {name}\nSource: {url}\nMaterials: `{dir}`\n\n…"
+// DirectionDrawingBoard says "Drawing {name}…"
 // in the language of msgs.
 //
-// Capture card: what Copy puts on the clipboard for a design work captured
-// as its own pictures and facts (not a live site). Same shape as
-// captureBrief; the first label names the work.
-func (msgs Messages) CaptureBriefWork(name string, url string, dir string) string {
-	return Catalog.Format(msgs.locale, "captureBriefWork", map[string]any{"name": name, "url": url, "dir": dir})
+// A direction's status and its steps, in the first round: Claude Code draws
+// one direction on the board, by its title there.
+func (msgs Messages) DirectionDrawingBoard(name string) string {
+	return Catalog.Format(msgs.locale, "directionDrawingBoard", map[string]any{"name": name})
 }
 
-// CaptureBriefArticle says "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMateri…"
+// DirectionRevisingBoard says "Revising {name}…"
 // in the language the app shows.
 //
-// Capture card: what Copy puts on the clipboard for an article captured as
-// its own text and pictures. Same shape as captureBrief; the first label
-// names the article.
-func CaptureBriefArticle(name string, url string, dir string) string {
-	return In(i18n.Locale()).CaptureBriefArticle(name, url, dir)
+// A direction's status and its steps, in a later round: Claude Code changes
+// one direction on the board, by its title there.
+func DirectionRevisingBoard(name string) string {
+	return In(i18n.Locale()).DirectionRevisingBoard(name)
 }
 
-// CaptureBriefArticle says "Task: Draw on the article below, its content and pictures, using its materials.\n\nArticle: {name}\nSource: {url}\nMateri…"
+// DirectionRevisingBoard says "Revising {name}…"
 // in the language of msgs.
 //
-// Capture card: what Copy puts on the clipboard for an article captured as
-// its own text and pictures. Same shape as captureBrief; the first label
-// names the article.
-func (msgs Messages) CaptureBriefArticle(name string, url string, dir string) string {
-	return Catalog.Format(msgs.locale, "captureBriefArticle", map[string]any{"name": name, "url": url, "dir": dir})
+// A direction's status and its steps, in a later round: Claude Code changes
+// one direction on the board, by its title there.
+func (msgs Messages) DirectionRevisingBoard(name string) string {
+	return Catalog.Format(msgs.locale, "directionRevisingBoard", map[string]any{"name": name})
 }
 
-// CaptureReveal says "Show in Finder"
+// DirectionChecking says "Checking the board…"
 // in the language the app shows.
 //
-// Capture card: button that shows the pack's folder in Finder.
-func CaptureReveal() string { return In(i18n.Locale()).CaptureReveal() }
+// A direction's status and its steps: Claude Code checks the board it drew.
+func DirectionChecking() string { return In(i18n.Locale()).DirectionChecking() }
 
-// CaptureReveal says "Show in Finder"
+// DirectionChecking says "Checking the board…"
 // in the language of msgs.
 //
-// Capture card: button that shows the pack's folder in Finder.
-func (msgs Messages) CaptureReveal() string {
-	return Catalog.Format(msgs.locale, "captureReveal", nil)
+// A direction's status and its steps: Claude Code checks the board it drew.
+func (msgs Messages) DirectionChecking() string {
+	return Catalog.Format(msgs.locale, "directionChecking", nil)
 }
 
-// CaptureDidNotLoad says "The page did not load. Check the network and try again."
+// DirectionSteps says "{n, plural, one {1 step} other {# steps}}"
 // in the language the app shows.
 //
-// Capture card: what happened when the page could not be loaded.
-func CaptureDidNotLoad() string { return In(i18n.Locale()).CaptureDidNotLoad() }
+// A direction's sheet, at the top of a reply: how many steps the round
+// took, before how long it took; a click shows or hides them.
+func DirectionSteps(n int) string { return In(i18n.Locale()).DirectionSteps(n) }
 
-// CaptureDidNotLoad says "The page did not load. Check the network and try again."
+// DirectionSteps says "{n, plural, one {1 step} other {# steps}}"
 // in the language of msgs.
 //
-// Capture card: what happened when the page could not be loaded.
-func (msgs Messages) CaptureDidNotLoad() string {
-	return Catalog.Format(msgs.locale, "captureDidNotLoad", nil)
+// A direction's sheet, at the top of a reply: how many steps the round
+// took, before how long it took; a click shows or hides them.
+func (msgs Messages) DirectionSteps(n int) string {
+	return Catalog.Format(msgs.locale, "directionSteps", map[string]any{"n": n})
 }
 
-// CaptureRefused says "The site would not show this page to the app. Try again in a while."
+// DirectionShowBoard says "Show {name} on the board"
 // in the language the app shows.
 //
-// Capture card: what happened when the site answered with a bot check or an
-// error page.
-func CaptureRefused() string { return In(i18n.Locale()).CaptureRefused() }
+// A direction's sheet: a direction a round drew, as the screen reader names
+// it; a click moves the board to it.
+func DirectionShowBoard(name string) string { return In(i18n.Locale()).DirectionShowBoard(name) }
 
-// CaptureRefused says "The site would not show this page to the app. Try again in a while."
+// DirectionShowBoard says "Show {name} on the board"
 // in the language of msgs.
 //
-// Capture card: what happened when the site answered with a bot check or an
-// error page.
-func (msgs Messages) CaptureRefused() string {
-	return Catalog.Format(msgs.locale, "captureRefused", nil)
+// A direction's sheet: a direction a round drew, as the screen reader names
+// it; a click moves the board to it.
+func (msgs Messages) DirectionShowBoard(name string) string {
+	return Catalog.Format(msgs.locale, "directionShowBoard", map[string]any{"name": name})
 }
 
-// CaptureFailed says "This page could not be captured. Try again in a while."
+// DirectionFoldTip says "Collapse · ⌘\\"
 // in the language the app shows.
 //
-// Capture card: what happened when taking the page failed for another
-// reason.
-func CaptureFailed() string { return In(i18n.Locale()).CaptureFailed() }
+// A direction's top band: the tip of the button that folds the
+// conversation, with its shortcut.
+func DirectionFoldTip() string { return In(i18n.Locale()).DirectionFoldTip() }
 
-// CaptureFailed says "This page could not be captured. Try again in a while."
+// DirectionFoldTip says "Collapse · ⌘\\"
 // in the language of msgs.
 //
-// Capture card: what happened when taking the page failed for another
-// reason.
-func (msgs Messages) CaptureFailed() string {
-	return Catalog.Format(msgs.locale, "captureFailed", nil)
+// A direction's top band: the tip of the button that folds the
+// conversation, with its shortcut.
+func (msgs Messages) DirectionFoldTip() string {
+	return Catalog.Format(msgs.locale, "directionFoldTip", nil)
 }
 
-// CaptureDone says "{name} is captured"
+// DirectionUnfoldTip says "Expand · ⌘\\"
 // in the language the app shows.
 //
-// Announced to screen readers when a page has been taken.
-func CaptureDone(name string) string { return In(i18n.Locale()).CaptureDone(name) }
+// A direction's top band: the tip of the button that unfolds the
+// conversation, with its shortcut.
+func DirectionUnfoldTip() string { return In(i18n.Locale()).DirectionUnfoldTip() }
 
-// CaptureDone says "{name} is captured"
+// DirectionUnfoldTip says "Expand · ⌘\\"
 // in the language of msgs.
 //
-// Announced to screen readers when a page has been taken.
-func (msgs Messages) CaptureDone(name string) string {
-	return Catalog.Format(msgs.locale, "captureDone", map[string]any{"name": name})
+// A direction's top band: the tip of the button that unfolds the
+// conversation, with its shortcut.
+func (msgs Messages) DirectionUnfoldTip() string {
+	return Catalog.Format(msgs.locale, "directionUnfoldTip", nil)
 }
 
-// CaptureDidFail says "{name} could not be captured"
+// DirectionQueued says "Waiting for the other direction…"
 // in the language the app shows.
 //
-// Announced to screen readers when taking a page failed.
-func CaptureDidFail(name string) string { return In(i18n.Locale()).CaptureDidFail(name) }
+// A direction's status: another direction's round runs first.
+func DirectionQueued() string { return In(i18n.Locale()).DirectionQueued() }
 
-// CaptureDidFail says "{name} could not be captured"
+// DirectionQueued says "Waiting for the other direction…"
 // in the language of msgs.
 //
-// Announced to screen readers when taking a page failed.
-func (msgs Messages) CaptureDidFail(name string) string {
-	return Catalog.Format(msgs.locale, "captureDidFail", map[string]any{"name": name})
+// A direction's status: another direction's round runs first.
+func (msgs Messages) DirectionQueued() string {
+	return Catalog.Format(msgs.locale, "directionQueued", nil)
+}
+
+// DirectionStopped says "Stopped. Finished directions are kept."
+// in the language the app shows.
+//
+// A direction's status after the reader stopped a round.
+func DirectionStopped() string { return In(i18n.Locale()).DirectionStopped() }
+
+// DirectionStopped says "Stopped. Finished directions are kept."
+// in the language of msgs.
+//
+// A direction's status after the reader stopped a round.
+func (msgs Messages) DirectionStopped() string {
+	return Catalog.Format(msgs.locale, "directionStopped", nil)
+}
+
+// DirectionQuiet says "{agent} Isn't Responding"
+// in the language the app shows.
+//
+// A direction: title when a round said nothing for minutes; {agent} is the
+// AI drawing it (Claude Code or Codex).
+func DirectionQuiet(agent string) string { return In(i18n.Locale()).DirectionQuiet(agent) }
+
+// DirectionQuiet says "{agent} Isn't Responding"
+// in the language of msgs.
+//
+// A direction: title when a round said nothing for minutes; {agent} is the
+// AI drawing it (Claude Code or Codex).
+func (msgs Messages) DirectionQuiet(agent string) string {
+	return Catalog.Format(msgs.locale, "directionQuiet", map[string]any{"agent": agent})
+}
+
+// DirectionQuietBody says "Nothing has happened for {n} minutes. Keep waiting, or stop."
+// in the language the app shows.
+//
+// A direction: under the not-responding title.
+func DirectionQuietBody(n int) string { return In(i18n.Locale()).DirectionQuietBody(n) }
+
+// DirectionQuietBody says "Nothing has happened for {n} minutes. Keep waiting, or stop."
+// in the language of msgs.
+//
+// A direction: under the not-responding title.
+func (msgs Messages) DirectionQuietBody(n int) string {
+	return Catalog.Format(msgs.locale, "directionQuietBody", map[string]any{"n": n})
+}
+
+// DirectionKeepWaiting says "Keep Waiting"
+// in the language the app shows.
+//
+// A direction: waits longer for a round that said nothing.
+func DirectionKeepWaiting() string { return In(i18n.Locale()).DirectionKeepWaiting() }
+
+// DirectionKeepWaiting says "Keep Waiting"
+// in the language of msgs.
+//
+// A direction: waits longer for a round that said nothing.
+func (msgs Messages) DirectionKeepWaiting() string {
+	return Catalog.Format(msgs.locale, "directionKeepWaiting", nil)
+}
+
+// DirectionGetClaude says "Get Claude Code"
+// in the language the app shows.
+//
+// A direction's setup card, neither AI on this Mac: opens Claude Code's
+// install page in the browser.
+func DirectionGetClaude() string { return In(i18n.Locale()).DirectionGetClaude() }
+
+// DirectionGetClaude says "Get Claude Code"
+// in the language of msgs.
+//
+// A direction's setup card, neither AI on this Mac: opens Claude Code's
+// install page in the browser.
+func (msgs Messages) DirectionGetClaude() string {
+	return Catalog.Format(msgs.locale, "directionGetClaude", nil)
+}
+
+// DirectionGetCodex says "Get Codex"
+// in the language the app shows.
+//
+// A direction's setup card, neither AI on this Mac: opens Codex's install
+// page in the browser.
+func DirectionGetCodex() string { return In(i18n.Locale()).DirectionGetCodex() }
+
+// DirectionGetCodex says "Get Codex"
+// in the language of msgs.
+//
+// A direction's setup card, neither AI on this Mac: opens Codex's install
+// page in the browser.
+func (msgs Messages) DirectionGetCodex() string {
+	return Catalog.Format(msgs.locale, "directionGetCodex", nil)
+}
+
+// DirectionSignedOut says "{agent} Isn't Signed In"
+// in the language the app shows.
+//
+// A direction: title when the AI drawing it (Claude Code or Codex) is
+// signed out.
+func DirectionSignedOut(agent string) string { return In(i18n.Locale()).DirectionSignedOut(agent) }
+
+// DirectionSignedOut says "{agent} Isn't Signed In"
+// in the language of msgs.
+//
+// A direction: title when the AI drawing it (Claude Code or Codex) is
+// signed out.
+func (msgs Messages) DirectionSignedOut(agent string) string {
+	return Catalog.Format(msgs.locale, "directionSignedOut", map[string]any{"agent": agent})
+}
+
+// DirectionSignedOutBody says "Run claude auth login in Terminal, then try again."
+// in the language the app shows.
+//
+// A direction: under the signed-out title.
+func DirectionSignedOutBody() string { return In(i18n.Locale()).DirectionSignedOutBody() }
+
+// DirectionSignedOutBody says "Run claude auth login in Terminal, then try again."
+// in the language of msgs.
+//
+// A direction: under the signed-out title.
+func (msgs Messages) DirectionSignedOutBody() string {
+	return Catalog.Format(msgs.locale, "directionSignedOutBody", nil)
+}
+
+// DirectionCodexSignedOutBody says "Run codex login in Terminal, then try again."
+// in the language the app shows.
+//
+// A direction: how to sign Codex in again, under its signed-out title or on
+// its setup row.
+func DirectionCodexSignedOutBody() string { return In(i18n.Locale()).DirectionCodexSignedOutBody() }
+
+// DirectionCodexSignedOutBody says "Run codex login in Terminal, then try again."
+// in the language of msgs.
+//
+// A direction: how to sign Codex in again, under its signed-out title or on
+// its setup row.
+func (msgs Messages) DirectionCodexSignedOutBody() string {
+	return Catalog.Format(msgs.locale, "directionCodexSignedOutBody", nil)
+}
+
+// DirectionOldClaudeBody says "Run claude update in Terminal, then try again."
+// in the language the app shows.
+//
+// A direction: under the out-of-date title.
+func DirectionOldClaudeBody() string { return In(i18n.Locale()).DirectionOldClaudeBody() }
+
+// DirectionOldClaudeBody says "Run claude update in Terminal, then try again."
+// in the language of msgs.
+//
+// A direction: under the out-of-date title.
+func (msgs Messages) DirectionOldClaudeBody() string {
+	return Catalog.Format(msgs.locale, "directionOldClaudeBody", nil)
+}
+
+// DirectionOldCodexBody says "Run codex update in Terminal, then try again."
+// in the language the app shows.
+//
+// A direction's setup card: the row of a Codex too old to draw directions.
+func DirectionOldCodexBody() string { return In(i18n.Locale()).DirectionOldCodexBody() }
+
+// DirectionOldCodexBody says "Run codex update in Terminal, then try again."
+// in the language of msgs.
+//
+// A direction's setup card: the row of a Codex too old to draw directions.
+func (msgs Messages) DirectionOldCodexBody() string {
+	return Catalog.Format(msgs.locale, "directionOldCodexBody", nil)
+}
+
+// DirectionLimited says "{agent} Is Unavailable"
+// in the language the app shows.
+//
+// A direction: title when the AI drawing it (Claude Code or Codex) reached
+// its usage limit.
+func DirectionLimited(agent string) string { return In(i18n.Locale()).DirectionLimited(agent) }
+
+// DirectionLimited says "{agent} Is Unavailable"
+// in the language of msgs.
+//
+// A direction: title when the AI drawing it (Claude Code or Codex) reached
+// its usage limit.
+func (msgs Messages) DirectionLimited(agent string) string {
+	return Catalog.Format(msgs.locale, "directionLimited", map[string]any{"agent": agent})
+}
+
+// DirectionLimitedBody says "Usage for this period is used up. It's available again at {time}. This round is saved."
+// in the language the app shows.
+//
+// A direction: under the usage-limit title, when Claude Code said when it
+// lifts.
+func DirectionLimitedBody(time_ string) string { return In(i18n.Locale()).DirectionLimitedBody(time_) }
+
+// DirectionLimitedBody says "Usage for this period is used up. It's available again at {time}. This round is saved."
+// in the language of msgs.
+//
+// A direction: under the usage-limit title, when Claude Code said when it
+// lifts.
+func (msgs Messages) DirectionLimitedBody(time_ string) string {
+	return Catalog.Format(msgs.locale, "directionLimitedBody", map[string]any{"time": time_})
+}
+
+// DirectionLimitedSoon says "Usage for this period is used up. This round is saved."
+// in the language the app shows.
+//
+// A direction: under the usage-limit title, when Claude Code did not say
+// when it lifts.
+func DirectionLimitedSoon() string { return In(i18n.Locale()).DirectionLimitedSoon() }
+
+// DirectionLimitedSoon says "Usage for this period is used up. This round is saved."
+// in the language of msgs.
+//
+// A direction: under the usage-limit title, when Claude Code did not say
+// when it lifts.
+func (msgs Messages) DirectionLimitedSoon() string {
+	return Catalog.Format(msgs.locale, "directionLimitedSoon", nil)
+}
+
+// DirectionOffline says "Can't Reach Claude"
+// in the language the app shows.
+//
+// A direction: title when Claude cannot be reached, as Claude Code draws
+// the direction.
+func DirectionOffline() string { return In(i18n.Locale()).DirectionOffline() }
+
+// DirectionOffline says "Can't Reach Claude"
+// in the language of msgs.
+//
+// A direction: title when Claude cannot be reached, as Claude Code draws
+// the direction.
+func (msgs Messages) DirectionOffline() string {
+	return Catalog.Format(msgs.locale, "directionOffline", nil)
+}
+
+// DirectionOfflineCodex says "Can't Reach OpenAI"
+// in the language the app shows.
+//
+// A direction: title when OpenAI cannot be reached, as Codex draws the
+// direction.
+func DirectionOfflineCodex() string { return In(i18n.Locale()).DirectionOfflineCodex() }
+
+// DirectionOfflineCodex says "Can't Reach OpenAI"
+// in the language of msgs.
+//
+// A direction: title when OpenAI cannot be reached, as Codex draws the
+// direction.
+func (msgs Messages) DirectionOfflineCodex() string {
+	return Catalog.Format(msgs.locale, "directionOfflineCodex", nil)
+}
+
+// DirectionOfflineBody says "Check your connection, then try again. This round is saved."
+// in the language the app shows.
+//
+// A direction: under the offline title.
+func DirectionOfflineBody() string { return In(i18n.Locale()).DirectionOfflineBody() }
+
+// DirectionOfflineBody says "Check your connection, then try again. This round is saved."
+// in the language of msgs.
+//
+// A direction: under the offline title.
+func (msgs Messages) DirectionOfflineBody() string {
+	return Catalog.Format(msgs.locale, "directionOfflineBody", nil)
+}
+
+// DirectionFailed says "This Round Didn't Finish"
+// in the language the app shows.
+//
+// A direction: title when a round ended for another reason.
+func DirectionFailed() string { return In(i18n.Locale()).DirectionFailed() }
+
+// DirectionFailed says "This Round Didn't Finish"
+// in the language of msgs.
+//
+// A direction: title when a round ended for another reason.
+func (msgs Messages) DirectionFailed() string {
+	return Catalog.Format(msgs.locale, "directionFailed", nil)
+}
+
+// DirectionFailedBody says "{agent} said: {words}"
+// in the language the app shows.
+//
+// A direction: under the round-failed title, the AI's own words; {agent} is
+// Claude Code or Codex.
+func DirectionFailedBody(agent string, words string) string {
+	return In(i18n.Locale()).DirectionFailedBody(agent, words)
+}
+
+// DirectionFailedBody says "{agent} said: {words}"
+// in the language of msgs.
+//
+// A direction: under the round-failed title, the AI's own words; {agent} is
+// Claude Code or Codex.
+func (msgs Messages) DirectionFailedBody(agent string, words string) string {
+	return Catalog.Format(msgs.locale, "directionFailedBody", map[string]any{"agent": agent, "words": words})
+}
+
+// DirectionBoardFailed says "The Board Didn't Open"
+// in the language the app shows.
+//
+// A direction: title when Artideck's board could not be started.
+func DirectionBoardFailed() string { return In(i18n.Locale()).DirectionBoardFailed() }
+
+// DirectionBoardFailed says "The Board Didn't Open"
+// in the language of msgs.
+//
+// A direction: title when Artideck's board could not be started.
+func (msgs Messages) DirectionBoardFailed() string {
+	return Catalog.Format(msgs.locale, "directionBoardFailed", nil)
+}
+
+// DirectionBoardFailedBody says "Artideck isn't running. Trying again restarts it."
+// in the language the app shows.
+//
+// A direction: under the board-failed title.
+func DirectionBoardFailedBody() string { return In(i18n.Locale()).DirectionBoardFailedBody() }
+
+// DirectionBoardFailedBody says "Artideck isn't running. Trying again restarts it."
+// in the language of msgs.
+//
+// A direction: under the board-failed title.
+func (msgs Messages) DirectionBoardFailedBody() string {
+	return Catalog.Format(msgs.locale, "directionBoardFailedBody", nil)
+}
+
+// DirectionKeepFailed says "This Round Wasn't Saved"
+// in the language the app shows.
+//
+// A direction: title when a round finished drawing but its version could
+// not be kept, so it does not count as a round yet.
+func DirectionKeepFailed() string { return In(i18n.Locale()).DirectionKeepFailed() }
+
+// DirectionKeepFailed says "This Round Wasn't Saved"
+// in the language of msgs.
+//
+// A direction: title when a round finished drawing but its version could
+// not be kept, so it does not count as a round yet.
+func (msgs Messages) DirectionKeepFailed() string {
+	return Catalog.Format(msgs.locale, "directionKeepFailed", nil)
+}
+
+// DirectionKeepFailedBody says "Its drawing is still on the board. Trying again saves it."
+// in the language the app shows.
+//
+// A direction: under the round-not-saved title.
+func DirectionKeepFailedBody() string { return In(i18n.Locale()).DirectionKeepFailedBody() }
+
+// DirectionKeepFailedBody says "Its drawing is still on the board. Trying again saves it."
+// in the language of msgs.
+//
+// A direction: under the round-not-saved title.
+func (msgs Messages) DirectionKeepFailedBody() string {
+	return Catalog.Format(msgs.locale, "directionKeepFailedBody", nil)
+}
+
+// DirectionBoardTaken says "{agent} draws the next round"
+// in the language the app shows.
+//
+// A direction's board, once the reader submitted their choices on it: Trie
+// tells the AI drawing the direction itself, so the reader need not say
+// done in the terminal; {agent} is Claude Code or Codex.
+func DirectionBoardTaken(agent string) string { return In(i18n.Locale()).DirectionBoardTaken(agent) }
+
+// DirectionBoardTaken says "{agent} draws the next round"
+// in the language of msgs.
+//
+// A direction's board, once the reader submitted their choices on it: Trie
+// tells the AI drawing the direction itself, so the reader need not say
+// done in the terminal; {agent} is Claude Code or Codex.
+func (msgs Messages) DirectionBoardTaken(agent string) string {
+	return Catalog.Format(msgs.locale, "directionBoardTaken", map[string]any{"agent": agent})
+}
+
+// DirectionSetup says "{n, plural, one {One More Step} other {# More Steps}}"
+// in the language the app shows.
+//
+// A direction's setup card: its title, the things left to set up.
+func DirectionSetup(n int) string { return In(i18n.Locale()).DirectionSetup(n) }
+
+// DirectionSetup says "{n, plural, one {One More Step} other {# More Steps}}"
+// in the language of msgs.
+//
+// A direction's setup card: its title, the things left to set up.
+func (msgs Messages) DirectionSetup(n int) string {
+	return Catalog.Format(msgs.locale, "directionSetup", map[string]any{"n": n})
+}
+
+// DirectionArtideck says "Artideck"
+// in the language the app shows.
+//
+// A direction's setup card: the row of the board engine.
+func DirectionArtideck() string { return In(i18n.Locale()).DirectionArtideck() }
+
+// DirectionArtideck says "Artideck"
+// in the language of msgs.
+//
+// A direction's setup card: the row of the board engine.
+func (msgs Messages) DirectionArtideck() string {
+	return Catalog.Format(msgs.locale, "directionArtideck", nil)
+}
+
+// DirectionNotInstalled says "Not installed"
+// in the language the app shows.
+//
+// A direction's setup card: a tool that is not installed.
+func DirectionNotInstalled() string { return In(i18n.Locale()).DirectionNotInstalled() }
+
+// DirectionNotInstalled says "Not installed"
+// in the language of msgs.
+//
+// A direction's setup card: a tool that is not installed.
+func (msgs Messages) DirectionNotInstalled() string {
+	return Catalog.Format(msgs.locale, "directionNotInstalled", nil)
+}
+
+// DirectionInstall says "Install"
+// in the language the app shows.
+//
+// A direction's setup card: installs the board engine.
+func DirectionInstall() string { return In(i18n.Locale()).DirectionInstall() }
+
+// DirectionInstall says "Install"
+// in the language of msgs.
+//
+// A direction's setup card: installs the board engine.
+func (msgs Messages) DirectionInstall() string {
+	return Catalog.Format(msgs.locale, "directionInstall", nil)
+}
+
+// DirectionInstalling says "Installing…"
+// in the language the app shows.
+//
+// A direction's setup card: the board engine being installed.
+func DirectionInstalling() string { return In(i18n.Locale()).DirectionInstalling() }
+
+// DirectionInstalling says "Installing…"
+// in the language of msgs.
+//
+// A direction's setup card: the board engine being installed.
+func (msgs Messages) DirectionInstalling() string {
+	return Catalog.Format(msgs.locale, "directionInstalling", nil)
+}
+
+// DirectionPreparing says "Preparing… {percent}%"
+// in the language the app shows.
+//
+// A direction's setup card: what the board engine runs on being downloaded.
+func DirectionPreparing(percent int) string { return In(i18n.Locale()).DirectionPreparing(percent) }
+
+// DirectionPreparing says "Preparing… {percent}%"
+// in the language of msgs.
+//
+// A direction's setup card: what the board engine runs on being downloaded.
+func (msgs Messages) DirectionPreparing(percent int) string {
+	return Catalog.Format(msgs.locale, "directionPreparing", map[string]any{"percent": percent})
+}
+
+// DirectionUpdate says "Update"
+// in the language the app shows.
+//
+// A direction's setup card: updates the board engine.
+func DirectionUpdate() string { return In(i18n.Locale()).DirectionUpdate() }
+
+// DirectionUpdate says "Update"
+// in the language of msgs.
+//
+// A direction's setup card: updates the board engine.
+func (msgs Messages) DirectionUpdate() string {
+	return Catalog.Format(msgs.locale, "directionUpdate", nil)
+}
+
+// DirectionOldArtideckBody says "Version {v} is too old for new directions."
+// in the language the app shows.
+//
+// A direction: under the Artideck out-of-date title.
+func DirectionOldArtideckBody(v string) string { return In(i18n.Locale()).DirectionOldArtideckBody(v) }
+
+// DirectionOldArtideckBody says "Version {v} is too old for new directions."
+// in the language of msgs.
+//
+// A direction: under the Artideck out-of-date title.
+func (msgs Messages) DirectionOldArtideckBody(v string) string {
+	return Catalog.Format(msgs.locale, "directionOldArtideckBody", map[string]any{"v": v})
+}
+
+// DirectionSetupFailed says "Artideck Wasn't Installed"
+// in the language the app shows.
+//
+// A direction: title when installing the board engine failed.
+func DirectionSetupFailed() string { return In(i18n.Locale()).DirectionSetupFailed() }
+
+// DirectionSetupFailed says "Artideck Wasn't Installed"
+// in the language of msgs.
+//
+// A direction: title when installing the board engine failed.
+func (msgs Messages) DirectionSetupFailed() string {
+	return Catalog.Format(msgs.locale, "directionSetupFailed", nil)
+}
+
+// DirectionSetupFailedBody says "Check your connection, then try again."
+// in the language the app shows.
+//
+// A direction: under the install-failed title.
+func DirectionSetupFailedBody() string { return In(i18n.Locale()).DirectionSetupFailedBody() }
+
+// DirectionSetupFailedBody says "Check your connection, then try again."
+// in the language of msgs.
+//
+// A direction: under the install-failed title.
+func (msgs Messages) DirectionSetupFailedBody() string {
+	return Catalog.Format(msgs.locale, "directionSetupFailedBody", nil)
+}
+
+// DirectionCut says "Stopped at {time}"
+// in the language the app shows.
+//
+// A direction's note on its sheet, when Trie quit in the middle of a round:
+// its title, when the round stopped (the top band says it did not finish).
+func DirectionCut(time_ string) string { return In(i18n.Locale()).DirectionCut(time_) }
+
+// DirectionCut says "Stopped at {time}"
+// in the language of msgs.
+//
+// A direction's note on its sheet, when Trie quit in the middle of a round:
+// its title, when the round stopped (the top band says it did not finish).
+func (msgs Messages) DirectionCut(time_ string) string {
+	return Catalog.Format(msgs.locale, "directionCut", map[string]any{"time": time_})
+}
+
+// DirectionCutBody says "Continue, or go back a round."
+// in the language the app shows.
+//
+// A direction's note on its sheet: under the cut-short title, the choice
+// its two buttons give.
+func DirectionCutBody() string { return In(i18n.Locale()).DirectionCutBody() }
+
+// DirectionCutBody says "Continue, or go back a round."
+// in the language of msgs.
+//
+// A direction's note on its sheet: under the cut-short title, the choice
+// its two buttons give.
+func (msgs Messages) DirectionCutBody() string {
+	return Catalog.Format(msgs.locale, "directionCutBody", nil)
+}
+
+// DirectionContinue says "Continue"
+// in the language the app shows.
+//
+// A direction: goes on with a round cut short.
+func DirectionContinue() string { return In(i18n.Locale()).DirectionContinue() }
+
+// DirectionContinue says "Continue"
+// in the language of msgs.
+//
+// A direction: goes on with a round cut short.
+func (msgs Messages) DirectionContinue() string {
+	return Catalog.Format(msgs.locale, "directionContinue", nil)
+}
+
+// DirectionGoBack says "Go Back a Round"
+// in the language the app shows.
+//
+// A direction: shows the round before on the board.
+func DirectionGoBack() string { return In(i18n.Locale()).DirectionGoBack() }
+
+// DirectionGoBack says "Go Back a Round"
+// in the language of msgs.
+//
+// A direction: shows the round before on the board.
+func (msgs Messages) DirectionGoBack() string {
+	return Catalog.Format(msgs.locale, "directionGoBack", nil)
+}
+
+// DirectionFinalizeTitle says "Finalize This Direction"
+// in the language the app shows.
+//
+// A direction's finalize panel: its title.
+func DirectionFinalizeTitle() string { return In(i18n.Locale()).DirectionFinalizeTitle() }
+
+// DirectionFinalizeTitle says "Finalize This Direction"
+// in the language of msgs.
+//
+// A direction's finalize panel: its title.
+func (msgs Messages) DirectionFinalizeTitle() string {
+	return Catalog.Format(msgs.locale, "directionFinalizeTitle", nil)
+}
+
+// DirectionName says "Name"
+// in the language the app shows.
+//
+// A direction's finalize panel: the name field.
+func DirectionName() string { return In(i18n.Locale()).DirectionName() }
+
+// DirectionName says "Name"
+// in the language of msgs.
+//
+// A direction's finalize panel: the name field.
+func (msgs Messages) DirectionName() string {
+	return Catalog.Format(msgs.locale, "directionName", nil)
+}
+
+// DirectionFinalizeAction says "Finalize"
+// in the language the app shows.
+//
+// A direction's finalize panel: finalizes it.
+func DirectionFinalizeAction() string { return In(i18n.Locale()).DirectionFinalizeAction() }
+
+// DirectionFinalizeAction says "Finalize"
+// in the language of msgs.
+//
+// A direction's finalize panel: finalizes it.
+func (msgs Messages) DirectionFinalizeAction() string {
+	return Catalog.Format(msgs.locale, "directionFinalizeAction", nil)
+}
+
+// DirectionRunning says "A direction is being drawn"
+// in the language the app shows.
+//
+// Sidebar: accessible name of the mark beside Directions while a round
+// runs.
+func DirectionRunning() string { return In(i18n.Locale()).DirectionRunning() }
+
+// DirectionRunning says "A direction is being drawn"
+// in the language of msgs.
+//
+// Sidebar: accessible name of the mark beside Directions while a round
+// runs.
+func (msgs Messages) DirectionRunning() string {
+	return Catalog.Format(msgs.locale, "directionRunning", nil)
+}
+
+// DirectionAddedTo says "Added to “{name}”"
+// in the language the app shows.
+//
+// Notice: the article or work was added to a direction as a reference, told
+// with the next words.
+func DirectionAddedTo(name string) string { return In(i18n.Locale()).DirectionAddedTo(name) }
+
+// DirectionAddedTo says "Added to “{name}”"
+// in the language of msgs.
+//
+// Notice: the article or work was added to a direction as a reference, told
+// with the next words.
+func (msgs Messages) DirectionAddedTo(name string) string {
+	return Catalog.Format(msgs.locale, "directionAddedTo", map[string]any{"name": name})
+}
+
+// DirectionPlaceholderMany says "e.g. a settings page in the style of these"
+// in the language the app shows.
+//
+// New Direction's field, with several references: the example shown while
+// it is empty.
+func DirectionPlaceholderMany() string { return In(i18n.Locale()).DirectionPlaceholderMany() }
+
+// DirectionPlaceholderMany says "e.g. a settings page in the style of these"
+// in the language of msgs.
+//
+// New Direction's field, with several references: the example shown while
+// it is empty.
+func (msgs Messages) DirectionPlaceholderMany() string {
+	return Catalog.Format(msgs.locale, "directionPlaceholderMany", nil)
+}
+
+// DirectionPlaceholderNone says "e.g. a dark, quiet settings page"
+// in the language the app shows.
+//
+// New Direction's field, with no reference: the example shown while it is
+// empty.
+func DirectionPlaceholderNone() string { return In(i18n.Locale()).DirectionPlaceholderNone() }
+
+// DirectionPlaceholderNone says "e.g. a dark, quiet settings page"
+// in the language of msgs.
+//
+// New Direction's field, with no reference: the example shown while it is
+// empty.
+func (msgs Messages) DirectionPlaceholderNone() string {
+	return Catalog.Format(msgs.locale, "directionPlaceholderNone", nil)
+}
+
+// DirectionRevisePlaceholder says "e.g. make the navigation tighter"
+// in the language the app shows.
+//
+// A direction's field once a round is drawn: the example shown while it is
+// empty.
+func DirectionRevisePlaceholder() string { return In(i18n.Locale()).DirectionRevisePlaceholder() }
+
+// DirectionRevisePlaceholder says "e.g. make the navigation tighter"
+// in the language of msgs.
+//
+// A direction's field once a round is drawn: the example shown while it is
+// empty.
+func (msgs Messages) DirectionRevisePlaceholder() string {
+	return Catalog.Format(msgs.locale, "directionRevisePlaceholder", nil)
+}
+
+// DirectionNewTitle says "New Direction"
+// in the language the app shows.
+//
+// Title of the dialog that starts a direction: its references and what to
+// make.
+func DirectionNewTitle() string { return In(i18n.Locale()).DirectionNewTitle() }
+
+// DirectionNewTitle says "New Direction"
+// in the language of msgs.
+//
+// Title of the dialog that starts a direction: its references and what to
+// make.
+func (msgs Messages) DirectionNewTitle() string {
+	return Catalog.Format(msgs.locale, "directionNewTitle", nil)
+}
+
+// DirectionRename says "Rename “{name}”"
+// in the language the app shows.
+//
+// A direction's top band: accessible name of its name, which renames it in
+// place.
+func DirectionRename(name string) string { return In(i18n.Locale()).DirectionRename(name) }
+
+// DirectionRename says "Rename “{name}”"
+// in the language of msgs.
+//
+// A direction's top band: accessible name of its name, which renames it in
+// place.
+func (msgs Messages) DirectionRename(name string) string {
+	return Catalog.Format(msgs.locale, "directionRename", map[string]any{"name": name})
+}
+
+// DirectionOpenRef says "Open “{name}”"
+// in the language the app shows.
+//
+// A direction's references: accessible name of a reference's picture, which
+// opens it.
+func DirectionOpenRef(name string) string { return In(i18n.Locale()).DirectionOpenRef(name) }
+
+// DirectionOpenRef says "Open “{name}”"
+// in the language of msgs.
+//
+// A direction's references: accessible name of a reference's picture, which
+// opens it.
+func (msgs Messages) DirectionOpenRef(name string) string {
+	return Catalog.Format(msgs.locale, "directionOpenRef", map[string]any{"name": name})
+}
+
+// DirectionClaude says "Claude Code"
+// in the language the app shows.
+//
+// The AI Claude Code, by its name: a row of a direction's setup card, the
+// AI switch and its menu.
+func DirectionClaude() string { return In(i18n.Locale()).DirectionClaude() }
+
+// DirectionClaude says "Claude Code"
+// in the language of msgs.
+//
+// The AI Claude Code, by its name: a row of a direction's setup card, the
+// AI switch and its menu.
+func (msgs Messages) DirectionClaude() string {
+	return Catalog.Format(msgs.locale, "directionClaude", nil)
+}
+
+// DirectionCodex says "Codex"
+// in the language the app shows.
+//
+// The AI Codex, by its name: a row of a direction's setup card, the AI
+// switch and its menu.
+func DirectionCodex() string { return In(i18n.Locale()).DirectionCodex() }
+
+// DirectionCodex says "Codex"
+// in the language of msgs.
+//
+// The AI Codex, by its name: a row of a direction's setup card, the AI
+// switch and its menu.
+func (msgs Messages) DirectionCodex() string {
+	return Catalog.Format(msgs.locale, "directionCodex", nil)
+}
+
+// DirectionAgents says "Claude Code or Codex"
+// in the language the app shows.
+//
+// A direction's setup card: the one row when neither AI that draws
+// directions is on this Mac.
+func DirectionAgents() string { return In(i18n.Locale()).DirectionAgents() }
+
+// DirectionAgents says "Claude Code or Codex"
+// in the language of msgs.
+//
+// A direction's setup card: the one row when neither AI that draws
+// directions is on this Mac.
+func (msgs Messages) DirectionAgents() string {
+	return Catalog.Format(msgs.locale, "directionAgents", nil)
+}
+
+// DirectionAgentSwitch says "AI for this round: {agent}, {model}, {effort} effort"
+// in the language the app shows.
+//
+// The AI switch at the foot of a direction's composer and of New Direction:
+// its name for screen readers, with all it shows: the AI the round goes to
+// (Claude Code or Codex), its model and its reasoning effort.
+func DirectionAgentSwitch(agent string, model string, effort string) string {
+	return In(i18n.Locale()).DirectionAgentSwitch(agent, model, effort)
+}
+
+// DirectionAgentSwitch says "AI for this round: {agent}, {model}, {effort} effort"
+// in the language of msgs.
+//
+// The AI switch at the foot of a direction's composer and of New Direction:
+// its name for screen readers, with all it shows: the AI the round goes to
+// (Claude Code or Codex), its model and its reasoning effort.
+func (msgs Messages) DirectionAgentSwitch(agent string, model string, effort string) string {
+	return Catalog.Format(msgs.locale, "directionAgentSwitch", map[string]any{"agent": agent, "model": model, "effort": effort})
+}
+
+// DirectionAgentMenu says "This Round"
+// in the language the app shows.
+//
+// The AI switch's menu: its name for screen readers. It chooses the AI, the
+// model and the reasoning effort the next round draws with.
+func DirectionAgentMenu() string { return In(i18n.Locale()).DirectionAgentMenu() }
+
+// DirectionAgentMenu says "This Round"
+// in the language of msgs.
+//
+// The AI switch's menu: its name for screen readers. It chooses the AI, the
+// model and the reasoning effort the next round draws with.
+func (msgs Messages) DirectionAgentMenu() string {
+	return Catalog.Format(msgs.locale, "directionAgentMenu", nil)
+}
+
+// DirectionAgentGroup says "AI"
+// in the language the app shows.
+//
+// The AI switch's menu: what screen readers call its row of the two AIs,
+// Claude Code and Codex.
+func DirectionAgentGroup() string { return In(i18n.Locale()).DirectionAgentGroup() }
+
+// DirectionAgentGroup says "AI"
+// in the language of msgs.
+//
+// The AI switch's menu: what screen readers call its row of the two AIs,
+// Claude Code and Codex.
+func (msgs Messages) DirectionAgentGroup() string {
+	return Catalog.Format(msgs.locale, "directionAgentGroup", nil)
+}
+
+// DirectionDefaultModel says "Default Model"
+// in the language the app shows.
+//
+// The AI switch and its menu: the model Codex draws with when it does not
+// list its models, its own default.
+func DirectionDefaultModel() string { return In(i18n.Locale()).DirectionDefaultModel() }
+
+// DirectionDefaultModel says "Default Model"
+// in the language of msgs.
+//
+// The AI switch and its menu: the model Codex draws with when it does not
+// list its models, its own default.
+func (msgs Messages) DirectionDefaultModel() string {
+	return Catalog.Format(msgs.locale, "directionDefaultModel", nil)
+}
+
+// DirectionEffort says "Effort"
+// in the language the app shows.
+//
+// The AI switch's menu: the heading over the row of reasoning efforts, how
+// hard the AI thinks, and that row's name for screen readers.
+func DirectionEffort() string { return In(i18n.Locale()).DirectionEffort() }
+
+// DirectionEffort says "Effort"
+// in the language of msgs.
+//
+// The AI switch's menu: the heading over the row of reasoning efforts, how
+// hard the AI thinks, and that row's name for screen readers.
+func (msgs Messages) DirectionEffort() string {
+	return Catalog.Format(msgs.locale, "directionEffort", nil)
+}
+
+// DirectionEffortLow says "Low"
+// in the language the app shows.
+//
+// A reasoning effort, on the AI switch and in its menu: the least.
+func DirectionEffortLow() string { return In(i18n.Locale()).DirectionEffortLow() }
+
+// DirectionEffortLow says "Low"
+// in the language of msgs.
+//
+// A reasoning effort, on the AI switch and in its menu: the least.
+func (msgs Messages) DirectionEffortLow() string {
+	return Catalog.Format(msgs.locale, "directionEffortLow", nil)
+}
+
+// DirectionEffortMedium says "Medium"
+// in the language the app shows.
+//
+// A reasoning effort, on the AI switch and in its menu: the second of five.
+func DirectionEffortMedium() string { return In(i18n.Locale()).DirectionEffortMedium() }
+
+// DirectionEffortMedium says "Medium"
+// in the language of msgs.
+//
+// A reasoning effort, on the AI switch and in its menu: the second of five.
+func (msgs Messages) DirectionEffortMedium() string {
+	return Catalog.Format(msgs.locale, "directionEffortMedium", nil)
+}
+
+// DirectionEffortHigh says "High"
+// in the language the app shows.
+//
+// A reasoning effort, on the AI switch and in its menu: the third of five,
+// the one a round draws with until another is chosen.
+func DirectionEffortHigh() string { return In(i18n.Locale()).DirectionEffortHigh() }
+
+// DirectionEffortHigh says "High"
+// in the language of msgs.
+//
+// A reasoning effort, on the AI switch and in its menu: the third of five,
+// the one a round draws with until another is chosen.
+func (msgs Messages) DirectionEffortHigh() string {
+	return Catalog.Format(msgs.locale, "directionEffortHigh", nil)
+}
+
+// DirectionEffortXHigh says "Extra High"
+// in the language the app shows.
+//
+// A reasoning effort, on the AI switch and in its menu: the fourth of five.
+func DirectionEffortXHigh() string { return In(i18n.Locale()).DirectionEffortXHigh() }
+
+// DirectionEffortXHigh says "Extra High"
+// in the language of msgs.
+//
+// A reasoning effort, on the AI switch and in its menu: the fourth of five.
+func (msgs Messages) DirectionEffortXHigh() string {
+	return Catalog.Format(msgs.locale, "directionEffortXHigh", nil)
+}
+
+// DirectionEffortMax says "Max"
+// in the language the app shows.
+//
+// A reasoning effort, on the AI switch and in its menu: the most.
+func DirectionEffortMax() string { return In(i18n.Locale()).DirectionEffortMax() }
+
+// DirectionEffortMax says "Max"
+// in the language of msgs.
+//
+// A reasoning effort, on the AI switch and in its menu: the most.
+func (msgs Messages) DirectionEffortMax() string {
+	return Catalog.Format(msgs.locale, "directionEffortMax", nil)
+}
+
+// DirectionNoAgentBody says "New directions are drawn by Claude Code or Codex on this Mac. Install either one, then try again."
+// in the language the app shows.
+//
+// A direction's setup card: under the row of neither AI on this Mac. In
+// Chinese a no-break space keeps Claude Code on one line.
+func DirectionNoAgentBody() string { return In(i18n.Locale()).DirectionNoAgentBody() }
+
+// DirectionNoAgentBody says "New directions are drawn by Claude Code or Codex on this Mac. Install either one, then try again."
+// in the language of msgs.
+//
+// A direction's setup card: under the row of neither AI on this Mac. In
+// Chinese a no-break space keeps Claude Code on one line.
+func (msgs Messages) DirectionNoAgentBody() string {
+	return Catalog.Format(msgs.locale, "directionNoAgentBody", nil)
+}
+
+// DirectionFold says "Collapse"
+// in the language the app shows.
+//
+// A direction's sheet: folds it to its spine, giving the board the room.
+func DirectionFold() string { return In(i18n.Locale()).DirectionFold() }
+
+// DirectionFold says "Collapse"
+// in the language of msgs.
+//
+// A direction's sheet: folds it to its spine, giving the board the room.
+func (msgs Messages) DirectionFold() string {
+	return Catalog.Format(msgs.locale, "directionFold", nil)
+}
+
+// DirectionUnfold says "Expand"
+// in the language the app shows.
+//
+// A direction's folded sheet: opens it again.
+func DirectionUnfold() string { return In(i18n.Locale()).DirectionUnfold() }
+
+// DirectionUnfold says "Expand"
+// in the language of msgs.
+//
+// A direction's folded sheet: opens it again.
+func (msgs Messages) DirectionUnfold() string {
+	return Catalog.Format(msgs.locale, "directionUnfold", nil)
+}
+
+// DirectionNoteBoard says "Comments and choices on the board"
+// in the language the app shows.
+//
+// A round's note on the sheet, when the board's comments and choices asked
+// for the round.
+func DirectionNoteBoard() string { return In(i18n.Locale()).DirectionNoteBoard() }
+
+// DirectionNoteBoard says "Comments and choices on the board"
+// in the language of msgs.
+//
+// A round's note on the sheet, when the board's comments and choices asked
+// for the round.
+func (msgs Messages) DirectionNoteBoard() string {
+	return Catalog.Format(msgs.locale, "directionNoteBoard", nil)
+}
+
+// DirectionNoteFinal says "Finalized as “{name}”"
+// in the language the app shows.
+//
+// A round's note on the sheet, when finalizing asked for the round.
+func DirectionNoteFinal(name string) string { return In(i18n.Locale()).DirectionNoteFinal(name) }
+
+// DirectionNoteFinal says "Finalized as “{name}”"
+// in the language of msgs.
+//
+// A round's note on the sheet, when finalizing asked for the round.
+func (msgs Messages) DirectionNoteFinal(name string) string {
+	return Catalog.Format(msgs.locale, "directionNoteFinal", map[string]any{"name": name})
+}
+
+// DirectionNoteCarry says "Carried on with the round left unfinished"
+// in the language the app shows.
+//
+// A round's note on the sheet, when it went on with a round Trie quit in
+// the middle of.
+func DirectionNoteCarry() string { return In(i18n.Locale()).DirectionNoteCarry() }
+
+// DirectionNoteCarry says "Carried on with the round left unfinished"
+// in the language of msgs.
+//
+// A round's note on the sheet, when it went on with a round Trie quit in
+// the middle of.
+func (msgs Messages) DirectionNoteCarry() string {
+	return Catalog.Format(msgs.locale, "directionNoteCarry", nil)
+}
+
+// DirectionRounds says "Rounds"
+// in the language the app shows.
+//
+// A direction's sheet: accessible name of the scale of its rounds.
+func DirectionRounds() string { return In(i18n.Locale()).DirectionRounds() }
+
+// DirectionRounds says "Rounds"
+// in the language of msgs.
+//
+// A direction's sheet: accessible name of the scale of its rounds.
+func (msgs Messages) DirectionRounds() string {
+	return Catalog.Format(msgs.locale, "directionRounds", nil)
+}
+
+// DirectionTook says "Took {time}"
+// in the language the app shows.
+//
+// A direction's sheet, on a reply's last line after when it was drawn: how
+// long the round took, as a stopwatch reads it.
+func DirectionTook(time_ string) string { return In(i18n.Locale()).DirectionTook(time_) }
+
+// DirectionTook says "Took {time}"
+// in the language of msgs.
+//
+// A direction's sheet, on a reply's last line after when it was drawn: how
+// long the round took, as a stopwatch reads it.
+func (msgs Messages) DirectionTook(time_ string) string {
+	return Catalog.Format(msgs.locale, "directionTook", map[string]any{"time": time_})
+}
+
+// DirectionRecommended says "Recommended"
+// in the language the app shows.
+//
+// A direction's sheet: at the end of a board's row, among those a round
+// drew, the one Claude Code recommends.
+func DirectionRecommended() string { return In(i18n.Locale()).DirectionRecommended() }
+
+// DirectionRecommended says "Recommended"
+// in the language of msgs.
+//
+// A direction's sheet: at the end of a board's row, among those a round
+// drew, the one Claude Code recommends.
+func (msgs Messages) DirectionRecommended() string {
+	return Catalog.Format(msgs.locale, "directionRecommended", nil)
+}
+
+// DirectionShowVersion says "Show on Board"
+// in the language the app shows.
+//
+// A direction's sheet, at the end of a reply's last line while the reply is
+// pointed at or reached by the keys: shows that version on the board.
+func DirectionShowVersion() string { return In(i18n.Locale()).DirectionShowVersion() }
+
+// DirectionShowVersion says "Show on Board"
+// in the language of msgs.
+//
+// A direction's sheet, at the end of a reply's last line while the reply is
+// pointed at or reached by the keys: shows that version on the board.
+func (msgs Messages) DirectionShowVersion() string {
+	return Catalog.Format(msgs.locale, "directionShowVersion", nil)
+}
+
+// DirectionShowVersionAt says "Show on Board, {when}"
+// in the language the app shows.
+//
+// A direction's sheet: accessible name of the button that shows a version
+// on the board, and of the folded sheet's tick for it; when is how long ago
+// the version was drawn.
+func DirectionShowVersionAt(when string) string {
+	return In(i18n.Locale()).DirectionShowVersionAt(when)
+}
+
+// DirectionShowVersionAt says "Show on Board, {when}"
+// in the language of msgs.
+//
+// A direction's sheet: accessible name of the button that shows a version
+// on the board, and of the folded sheet's tick for it; when is how long ago
+// the version was drawn.
+func (msgs Messages) DirectionShowVersionAt(when string) string {
+	return Catalog.Format(msgs.locale, "directionShowVersionAt", map[string]any{"when": when})
+}
+
+// DirectionShowingVersion says "Showing the version from {when}"
+// in the language the app shows.
+//
+// Notice: the board shows an earlier version, chosen from the sheet; when
+// is how long ago it was drawn. It offers Undo.
+func DirectionShowingVersion(when string) string {
+	return In(i18n.Locale()).DirectionShowingVersion(when)
+}
+
+// DirectionShowingVersion says "Showing the version from {when}"
+// in the language of msgs.
+//
+// Notice: the board shows an earlier version, chosen from the sheet; when
+// is how long ago it was drawn. It offers Undo.
+func (msgs Messages) DirectionShowingVersion(when string) string {
+	return Catalog.Format(msgs.locale, "directionShowingVersion", map[string]any{"when": when})
+}
+
+// DirectionShowingLatest says "Showing the latest version"
+// in the language the app shows.
+//
+// Notice: the board shows the latest version again, chosen from the sheet.
+// It offers Undo.
+func DirectionShowingLatest() string { return In(i18n.Locale()).DirectionShowingLatest() }
+
+// DirectionShowingLatest says "Showing the latest version"
+// in the language of msgs.
+//
+// Notice: the board shows the latest version again, chosen from the sheet.
+// It offers Undo.
+func (msgs Messages) DirectionShowingLatest() string {
+	return Catalog.Format(msgs.locale, "directionShowingLatest", nil)
 }

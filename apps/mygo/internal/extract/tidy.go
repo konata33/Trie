@@ -30,7 +30,7 @@ func tidy(root *hnode) {
 	for i, gone := 0, 0; i < len(blocks) && gone < 2; i++ {
 		b := blocks[i]
 		text := collapse(plain(b.n))
-		if text == "" || !(startFurniture.MatchString(text) && web.JSLen(text) <= 120 || dateOnly(b.n, text)) {
+		if text == "" || !(startFurniture.MatchString(text) && web.JSLen(text) <= 120 || (b.n.tag == "p" || b.n.tag == "div") && dateOnly(text)) {
 			break
 		}
 		drop(b)
@@ -98,15 +98,37 @@ func leafBlocks(root *hnode) []placed {
 	return out
 }
 
-// dateOnly reports whether a paragraph is only a date, with at most tags, a byline or a reading time beside it, as
-// withoutRepeatedHeader finds one at the top of a page.
-func dateOnly(n *hnode, text string) bool {
-	if n.tag != "p" && n.tag != "div" || web.JSLen(text) > 80 || !dateLine.MatchString(text) {
+// dateOnly reports whether a line of at most 80 characters is only a date, with at most tags, a byline or a reading
+// time beside it ("21 September 2026 #pi", "By Ana · May 8, 2024", "May 8, 2024 · 5 min read"), the line tidy and
+// withoutRepeatedHeader drop at the top of a body. Between its separators each piece is the date with no more than the
+// words that name it (Posted on, Updated:, a weekday, a time), a byline or a reading time; or else a short tag without
+// a sentence. A sentence holding a date is no date line: "It began on May 8, 2024."
+func dateOnly(text string) bool {
+	if web.JSLen(text) > 80 || !dateLine.MatchString(text) {
 		return false
 	}
-	rest := collapse(separators.ReplaceAllString(hashTag.ReplaceAllString(dateLine.ReplaceAllString(text, ""), ""), " "))
-	return web.JSLen(rest) <= 24
+	for _, piece := range separators.Split(hashTag.ReplaceAllString(dateLine.ReplaceAllString(text, "\x00"), ""), -1) {
+		rest := collapse(besideDate.ReplaceAllString(piece, " "))
+		if rest != "" && (strings.Contains(piece, "\x00") || web.JSLen(rest) > 24 || sentence.MatchString(piece)) {
+			return false
+		}
+	}
+	return true
 }
+
+var (
+	// besideDate is what a date line's piece may hold beside its date (\x00): words naming it, its weekday and time, a
+	// byline, a reading time, and punctuation that ends no sentence.
+	besideDate = regexp.MustCompile(`(?i)\x00|\b(?:posted|published|updated|last updated|modified|created|written|originally|dated?|on|at)\b|` +
+		`(?:发布|发表|更新)(?:于|时间|日期)?|日期|` +
+		`\b(?:mon|tues?|wed|thu|thurs|fri|sat|sun)(?:day|nesday|rsday|urday)?\b\.?|(?:星期|周|礼拜)[一二三四五六日天]|` +
+		`\b\d{1,2}:\d{2}(?::\d{2})?(?:` + sp + `*[ap]\.?m\b\.?)?|` +
+		`\bby` + sp + `+[^\s\x00]+(?:` + sp + `+[^\s\x00]+){0,2}|(?:作者|撰文)` + sp + `*[:：]?` + sp + `*[^\s\x00]+|` +
+		`\b\d+` + sp + `*min(?:ute)?s?\b(?:` + sp + `+read)?|\breading` + sp + `+time\b|(?:阅读|预计|大约|约|时间|时长)*` + sp + `*\d+` + sp + `*分钟(?:阅读|读完)?|` +
+		`[,，:：()（）\[\].]`)
+	// sentence is the end of one: what a tag never holds.
+	sentence = regexp.MustCompile(`[.!?](?:\s|$)|[。！？]`)
+)
 
 // dek makes a first paragraph labelled as the article's summary ("Summary:", "TL;DR:", "摘要：") its dek: the label goes
 // and the paragraph is marked reader-dek. One with too few words after the label stays as it is.
@@ -147,15 +169,27 @@ func dek(n *hnode) {
 }
 
 // dropEmpty removes the spans and containers the steps above left with nothing in them but white space; one an anchor
-// points at (an id) stays.
+// points at (an id) stays. A span's white space stays in its place, where it keeps words or code apart ("if ok", not
+// "ifok"), joined to the text beside it as the HTML reads when parsed again.
 func dropEmpty(n *hnode) {
-	n.children = slices.DeleteFunc(n.children, func(c *hnode) bool {
-		if c.typ != "element" {
-			return false
+	var kept []*hnode
+	for _, c := range n.children {
+		if c.typ == "element" {
+			if dropEmpty(c); blank(c) {
+				if space := plain(c); c.tag == "span" && space != "" {
+					c = htext(space)
+				} else {
+					continue
+				}
+			}
 		}
-		dropEmpty(c)
-		return blank(c)
-	})
+		if last := len(kept) - 1; last >= 0 && c.typ == "text" && kept[last].typ == "text" {
+			kept[last].value += c.value
+			continue
+		}
+		kept = append(kept, c)
+	}
+	n.children = kept
 }
 
 func blank(n *hnode) bool {
@@ -403,7 +437,8 @@ func headings(root *hnode) {
 }
 
 // trimEdges takes off what shows as nothing at the start and the end of n: white space of any kind (the no-break space
-// an icon left), line breaks, and inline elements with nothing in them, but for those an anchor points at (an id).
+// an icon left), line breaks, and inline elements with nothing in them, but for those an anchor points at (an id). Code
+// is left whole, its white space its own (a cell's code keeps its indent and its last line break).
 func trimEdges(n *hnode) {
 	trimEdge(n, false)
 	trimEdge(n, true)
@@ -427,7 +462,7 @@ func trimEdge(n *hnode, end bool) bool {
 			if c.value != "" {
 				return true
 			}
-		case c.isElement("img"):
+		case c.isElement("img") || (c.isElement("pre") || c.isElement("code")) && plain(c) != "":
 			return true
 		case c.typ == "element" && !c.isElement("br"):
 			if trimEdge(c, end) {

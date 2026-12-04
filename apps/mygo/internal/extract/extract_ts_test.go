@@ -4,10 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"trie/internal/library"
+	"trie/internal/web"
 )
 
 // Extraction and gallery-page cases, one Go test each.
@@ -59,6 +63,13 @@ func TestHiddenContentExcluded(t *testing.T) {
 	must(t, r.Status == "ready" && !match(`Hidden secret|CSS secret|Inline secret|Hydration secret|Comment secret|never-fetch`, r.HTML), "%s %s", r.Status, r.HTML)
 }
 
+// Between two !important rules the more specific wins, a later one only at equal specificity, as a browser has it.
+func TestImportantBySpecificity(t *testing.T) {
+	r := ExtractPage(tsPageHTML(`<p class="row" id="kept">Shown by the more specific rule.</p><p class="a b">Shown by the later rule.</p><p class="c d">Hidden by the more specific rule.</p>`,
+		`<style>#kept{display:block!important}.row{display:none!important}.a{display:none!important}.b{display:block!important}.c.d{display:none!important}.d{display:block!important}</style>`), tsBase, false)
+	must(t, r.Status == "ready" && strings.Contains(r.HTML, "Shown by the more specific") && strings.Contains(r.HTML, "Shown by the later") && !strings.Contains(r.HTML, "Hidden by"), "%s", r.HTML)
+}
+
 func TestReactPlacementsRestoreSegments(t *testing.T) {
 	page := `<html><body><template id="B:0"></template><div hidden id="S:0"><main><template id="P:1"></template></main></div><div hidden id="S:1"><div class="contents [&_[data-comment-gutter-host]]:lg:!pr-0"><article><h1>Streamed story</h1><p>` + prose3 + `</p><div hidden>Ordinary hidden secret</div></article></div></div><script>$RS=function(a,b){return a+b;};$RS("S:1","P:1")</script><script>$RC=function(a,b){return a+b;};$RC("B:0","S:0")</script></body></html>`
 	r := ExtractPage(page, tsBase, false)
@@ -92,12 +103,16 @@ This line ends as a sentence.
 		!strings.Contains(r.HTML, "<h2>This line"), "%s", r.HTML)
 }
 
-// A code box's language label above its pre becomes the code's language; a pre naming its own keeps it and its label.
+// A code box's language label above its pre becomes the code's language, the first of a list of names; a pre naming its
+// own keeps it and a line above it, but not its figure's caption naming a language.
 func TestCodeBoxLabelIsLanguage(t *testing.T) {
 	page := `<html><body><article><p>` + prose3 + `</p><div><div><div><span>TSX</span><button type="button">复制</button></div><div><pre><code>const a = 1</code></pre></div></div></div>` +
-		`<div><p>CSS</p><pre><code class="language-scss">.a{}</code></pre></div></article></body></html>`
+		`<div><p>CSS</p><pre><code class="language-scss">.a{}</code></pre></div>` +
+		`<figure><figcaption><span>Plain text</span></figcaption><pre><code class="language-text">a → b</code></pre></figure>` +
+		`<figure><figcaption>HTML, XML</figcaption><pre><code>&lt;p&gt;</code></pre></figure></article></body></html>`
 	r := ExtractPage(page, tsBase, false)
-	must(t, strings.Contains(r.HTML, `class="language-tsx"`) && !match(`TSX|复制`, r.HTML) && strings.Contains(r.HTML, "language-scss") && strings.Contains(r.HTML, ">CSS<"), "%s", r.HTML)
+	must(t, strings.Contains(r.HTML, `class="language-tsx"`) && !match(`TSX|复制|Plain text|HTML, XML`, r.HTML) && strings.Contains(r.HTML, "language-scss") &&
+		strings.Contains(r.HTML, ">CSS<") && strings.Contains(r.HTML, `class="language-html"`), "%s", r.HTML)
 }
 
 func TestReactPlacementsIgnoredUnlessDirect(t *testing.T) {
@@ -166,24 +181,10 @@ func TestArchiveLinksUnavailable(t *testing.T) {
 	must(t, ExtractPage(`<main><h1>Archive</h1>`+links.String()+`</main>`, tsBase, false).Status == "unavailable", "an archive read as an article")
 }
 
-func tsRSS(entries string) string {
-	return `<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Stories</title><link>https://example.com</link><description>Stories</description>` + entries + `</channel></rss>`
-}
-
-func tsEntry(url, body string, tag ...string) string {
-	t := "content:encoded"
-	if len(tag) > 0 {
-		t = tag[0]
-	}
-	return `<item><title>Story</title><link>` + url + `</link><` + t + `><![CDATA[<p>` + body + `</p>]]></` + t + `></item>`
-}
-
 func TestSanitizedExpansionBounded(t *testing.T) {
 	encoded := strings.Repeat("&", 410_000)
-	xml := tsRSS(tsEntry(tsBase, encoded))
-	must(t, len(xml) < 2_000_000, "feed too big")
-	r, ok := ExtractFeed(xml, "https://example.com/feed", []string{tsBase})
-	must(t, ok && r.Status == "unavailable" && r.HTML == "", "%v %s", ok, r.Status)
+	r := ExtractFeedBody(`<p>`+encoded+`</p>`, tsBase, "body")
+	must(t, r.Status == "unavailable" && r.HTML == "", "%s", r.Status)
 	restricted := ExtractPage(tsPageHTML(`<p>`+encoded+`</p><div class="paid">Private text.</div>`, `<script type="application/ld+json">{"@type":"Article","isAccessibleForFree":false,"hasPart":{"@type":"WebPageElement","isAccessibleForFree":false,"cssSelector":".paid"}}</script>`), tsBase, false)
 	must(t, restricted.Status == "restricted" && restricted.HTML == "", "%s %d", restricted.Status, len(restricted.HTML))
 }
@@ -193,29 +194,7 @@ func TestFeedCandidatesFromHead(t *testing.T) {
 	must(t, slices.Equal(r.FeedURLs, []string{"https://example.com/feed.xml"}), "%v", r.FeedURLs)
 }
 
-func TestFeedMatchesAliases(t *testing.T) {
-	xml := tsRSS(tsEntry("https://example.com/other", strings.Repeat("Wrong article ", 30)) + tsEntry("https://www.example.com/posts/story/", prose3))
-	r, ok := ExtractFeed(xml, "https://example.com/feed.xml", []string{tsBase})
-	must(t, ok && r.Status == "ready" && strings.Contains(r.HTML, "useful public article") && !strings.Contains(r.HTML, "Wrong article"), "%v %s", ok, r.Status)
-	_, ok = ExtractFeed(xml, "https://example.com/feed.xml", []string{"http://example.com/posts/story"})
-	must(t, !ok, "http matched https")
-	_, ok = ExtractFeed(xml, "https://example.com/feed.xml", []string{tsBase + "?other=1"})
-	must(t, !ok, "a query matched")
-}
-
-func TestFeedBodiesAndSummaries(t *testing.T) {
-	r, ok := ExtractFeed(tsRSS(tsEntry(tsBase, prose3, "description")), "https://example.com/feed", []string{tsBase})
-	must(t, ok && r.Status == "summary", "description: %v %s", ok, r.Status)
-	atom := `<feed xmlns="http://www.w3.org/2005/Atom"><title>Stories</title><entry><title>Story</title><id>` + tsBase + `</id><link href="` + tsBase + `"/><content type="html">&lt;p&gt;` + prose3 + `&lt;/p&gt;</content></entry></feed>`
-	r, ok = ExtractFeed(atom, "https://example.com/feed", []string{tsBase})
-	must(t, ok && r.Status == "ready" && strings.Contains(r.HTML, "useful public article"), "atom: %v %s", ok, r.Status)
-}
-
-func TestFeedRejectsBadXML(t *testing.T) {
-	for _, xml := range []string{`<rss><broken>`, `<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss>&x;</rss>`, strings.Repeat("x", 2_000_001), `<rss>` + strings.Repeat("<a>", 100) + strings.Repeat("</a>", 100) + `</rss>`} {
-		_, ok := ExtractFeed(xml, "https://example.com/feed", []string{tsBase})
-		must(t, !ok, "accepted %q", xml[:min(30, len(xml))])
-	}
+func TestOversizedPageRefused(t *testing.T) {
 	must(t, ExtractPage(strings.Repeat("x", 2_000_001), tsBase, false).Status == "unavailable", "an oversized page")
 }
 
@@ -243,6 +222,7 @@ func TestRepeatedHeaderDropped(t *testing.T) {
 	must(t, !strings.Contains(body(`<p>2026年11月4日 · 阅读 5 分钟</p>`, "十个月").HTML, "2026年11月4日"), "a Chinese date line")
 	must(t, strings.Contains(body(`<h2>Logos I designed</h2>`, "Logos").HTML, "Logos I designed"), "a heading that says more")
 	must(t, strings.Contains(body(`<p>On 21 September 2026 I finally moved my whole setup to a new tool, after a year of small frustrations.</p>`).HTML, "On 21 September 2026"), "a paragraph opening with a date")
+	must(t, strings.Contains(body(`<p>It began on May 8, 2024.</p>`).HTML, "It began on May 8, 2024."), "a short sentence holding a date (TestDateLines)")
 	must(t, strings.Contains(body(`<h2>2026年11月4日</h2>`, "日记").HTML, "2026年11月4日"), "a diary's date heading")
 	labelled := body(`<div><p>INFO</p><div><p><span>Date</span> <span>November 9, 2026</span></p><p><span>Author</span> <span>ibby</span></p><div><p>Share</p></div><div><p>Tags</p></div></div></div><div><p> BLOG </p></div>`, "Scentury")
 	must(t, !match(`INFO|November 9|ibby|Share|Tags|BLOG`, labelled.HTML) && strings.Contains(labelled.HTML, "useful public article"), "a magazine's labels: %s", labelled.HTML)
@@ -282,6 +262,42 @@ func TestWhiteboardPlaceholders(t *testing.T) {
 	must(t, match(`<img[^>]*alt="Whiteboard"`, r.HTML) && !strings.Contains(r.HTML, "<span>Whiteboard</span>"), "%s", r.HTML)
 }
 
+// The other ways Innei's posts keep a whiteboard: the scene held in the document's data, with its type or without, and
+// a scene file named .excalidraw; a stand-in box the page put in a paragraph, which reading the page cuts out of it. A
+// block a script of the site draws, an empty box on the page, links to the page at the heading above it.
+func TestWhiteboardsHeldInData(t *testing.T) {
+	rect := `{"id":"a","type":"rectangle","x":0,"y":0,"width":120,"height":40,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":1,"strokeStyle":"solid","roughness":0,"opacity":100,"seed":3}`
+	held := `{"type":"excalidraw","version":2,"elements":[` + rect + `]}`
+	untyped := `{"elements":[` + rect + `],"appState":{}}`
+	file := "https://object.example/mx-space/2026/1010/scene.excalidraw"
+	// The document's nodes as the editor writes them: their type first.
+	node := func(id, snapshot string) string {
+		s, _ := json.Marshal(snapshot)
+		return `{"type":"excalidraw","version":1,"$":{"blockId":"` + id + `"},"snapshot":` + string(s) + `}`
+	}
+	data := `{"children":[` + node("held0001", held) + `,` + node("untyped1", untyped) + `,` + node("file0001", file) +
+		`,{"type":"dynamic","version":1,"$":{"blockId":"dynamic1"},"url":"https://object.example/demo.js","props":{}}]}`
+	push, _ := json.Marshal(data)
+	stand := `<div class="aspect"><span>Whiteboard</span></div>`
+	page := `<html><head><title>Migrating</title></head><body><article><h2 id="layers">Layers</h2><p>` + prose3 + `</p>` +
+		`<div data-block-id="held0001">` + stand + `</div><p>` + prose3 + `</p><div data-block-id="untyped1">` + stand + `</div><p>` + prose3 + `</p>` +
+		`<p data-block-id="file0001">` + stand + `</p><p>` + prose3 + `</p><div data-block-id="dynamic1"><div style="min-height:690px"></div></div><p>` + prose3 + `</p>` +
+		`</article><script>self.__next_f.push([1,` + string(push) + `])</script></body></html>`
+	r := ExtractPage(page, "https://innei.example/posts/tech/migrating", true)
+	must(t, r.Status == "ready" && !strings.Contains(r.HTML, ">Whiteboard<"), "a stand-in is left: %s", r.HTML)
+	must(t, len(regexp.MustCompile(`<img src="data:image/svg\+xml;base64,[^"]+" alt="Whiteboard"`).FindAllString(r.HTML, -1)) == 2, "the held scenes are not drawn: %s", r.HTML)
+	must(t, slices.Contains(r.Images, file), "the .excalidraw file is not fetched like a picture: %v", r.Images)
+	must(t, strings.Contains(r.HTML, `<a href="https://innei.example/posts/tech/migrating#layers">`+InteractiveExample+`</a>`), "%s", r.HTML)
+	var drawn []Figure
+	for _, src := range r.Images {
+		if _, f, ok := FigureOf(src); ok {
+			drawn = append(drawn, f)
+		}
+	}
+	must(t, len(drawn) == 1 && drawn[0] == Figure{Selector: `[data-block-id="dynamic1"]`, Wait: true}, "the block the site's script fills is not taken from the page: %+v", drawn)
+	must(t, HasBlankWhiteboard(`<div><p><span>Whiteboard</span></p></div>`) && !HasBlankWhiteboard(r.HTML), "a kept stand-in is not told apart")
+}
+
 func TestPageFurniture(t *testing.T) {
 	toc := `<div><ul><li><a href="#one">One</a><ul><li><a href="#one-a">One A</a></li></ul></li><li><a href="#two">Two</a></li><li><a href="#three">Three</a></li></ul></div>`
 	widget := `<figure><div><p>Hover on a framework to preview how modules compose.</p></div><div><h3 id="kit-general">General</h3><div><p><span>A11y</span></p><p><img src="https://example.com/vitest.svg"><span>Vitest</span></p></div></div><p>This is for demonstration.</p></figure>`
@@ -293,11 +309,32 @@ func TestPageFurniture(t *testing.T) {
 	must(t, strings.Contains(r.HTML, "See one</a> and the rest of this real list item"), "a list with words of its own stays")
 }
 
+// A figure under a heading of its own that shows what the reader can show (a chart with its caption, a table) is the
+// article's, not an interactive example.
+func TestHeadedFiguresKept(t *testing.T) {
+	r := ExtractPage(tsPageHTML(`<figure><header><h3>Baseline comparison</h3></header><img src="/baseline.png" width="800" height="500"><figcaption>The chart's own caption.</figcaption></figure>`+
+		`<figure><h3>Runs</h3><table><tr><th>Run</th><th>Time</th></tr><tr><td>First</td><td>12 seconds</td></tr></table></figure>`), tsBase, false)
+	must(t, strings.Contains(r.HTML, "baseline.png") && strings.Contains(r.HTML, "The chart's own caption") && strings.Contains(r.HTML, "12 seconds") &&
+		!strings.Contains(r.HTML, InteractiveExample), "%s", r.HTML)
+}
+
 func TestSrcsetSizeAndViewCounters(t *testing.T) {
 	srcset := "/up/a.png 4000w, /up/a-300x200.png 300w, /up/a-1024x683.png 1024w, /up/a-2048x1365.png 2048w, /up/a-1600x1067.png 1600w"
 	small := "/up/b.jpg 1024w, /up/b-768x512.jpg 768w"
 	r := ExtractPage(tsPageHTML(`<figure><img src="/up/a.png" srcset="`+srcset+`"></figure><img src="/up/b.jpg" srcset="`+small+`"><img src="https://medium.example/_/stat?event=viewed" width="1" height="1" alt="">`), tsBase, false)
 	must(t, slices.Equal(r.Images, []string{"https://example.com/up/a-1600x1067.png", "https://example.com/up/b.jpg"}) && !strings.Contains(r.HTML, "_/stat"), "%v", r.Images)
+}
+
+// A picture's sources (a full-size WebP beside a small JPEG) are weighed with its own srcset, in a feed's body as on a
+// page; a source for some screens alone, or of a kind the reader cannot read, is not.
+func TestPictureSources(t *testing.T) {
+	photo := `<picture><source media="(max-width: 600px)" srcset="/crop.jpg 1600w"><source srcset="/photo.jxl 1600w" type="image/jxl">` +
+		`<source srcset="/photo-800.webp 800w, /photo.webp 1600w" type="image/webp"><img src="/tiny.jpg" alt="Photo"></picture>`
+	body := ExtractFeedBody(`<p>Here is a photo of the site with responsive image variants.</p>`+photo, tsBase, "body")
+	page := ExtractPage(tsPageHTML(photo), tsBase, false)
+	for _, r := range []Extracted{body, page} {
+		must(t, slices.Equal(r.Images, []string{"https://example.com/photo.webp"}), "%v %s", r.Images, r.HTML)
+	}
 }
 
 func TestSyndicationNotice(t *testing.T) {
@@ -315,8 +352,10 @@ func cdn(trim string, w int) string {
 
 var galleryEntry = `<html><head><meta property="og:description" content="A brand strategist's site with cinematic transitions."></head><body>
   <span class="review-name"><h1>Pete Sena</h1></span><span class="review-credits"><a class="credit-text" href="/authors/ds">Digital Surgeons</a></span>
+  <div class="review-by-rob"><p>A brand strategist's site with cinematic transitions. We spotlighted this site in <a href="/letters/97">Love Letter #97</a>.</p></div>
   <div class="review-platform__title"><span>Built with</span><a href="https://onepagelove.example/go/webflow">Webflow <span aria-hidden="true">↗</span></a></div>
   <div class="review-screenshot"><video src="https://onepagelove.example/rec/full.mp4" poster="https://onepagelove.example/rec/poster.jpg" muted loop></video></div>
+  <div id="opl-mob-float"><img srcset="https://assets.example/w=280/phone.png 1x, https://assets.example/w=560/phone.png 2x" src="https://assets.example/w=280/phone.png" alt="Pete Sena Mobile Preview" width="280"><span id="opl-mob-label">Mobile hero view</span></div>
   <div class="review-cta-button"><a href="#screenshot" title="View the website screenshot">Screenshot</a></div>
   <div class="review-cta-button"><a href="https://site.example?ref=onepagelove" title="Visit Pete Sena Website">Visit Website</a></div>
   <div class="inspo-links"><span class="link-type">Tech</span> <span class="link-list"><a>GSAP</a><i>,</i> <a>Three.js</a></span></div>
@@ -336,8 +375,9 @@ func TestGalleryEntryWork(t *testing.T) {
 	if g == nil {
 		return
 	}
-	must(t, match(`^<p>A brand strategist(?:&#39;|')s site with cinematic transitions\.</p>$`, g.html), "the body is the prose alone: %s", g.html)
-	must(t, jsonOf(g.work.Sections) == jsonOf([]Shot{{Name: "Hero Banner", Image: ptr(cdn("21;0;23339;0", 1280))}}), "the widest srcset candidate, commas in the address intact; the sliver is left out: %s", jsonOf(g.work.Sections))
+	must(t, match(`^<p>A brand strategist(?:&#39;|')s site with cinematic transitions\. We spotlighted this site in Love Letter #97\.</p>$`, g.html), "the body is the review in full: %s", g.html)
+	must(t, jsonOf(g.work.Sections) == jsonOf([]Shot{{Name: "Pete Sena Mobile Preview", Image: ptr("https://assets.example/w=560/phone.png")}, {Name: "Hero Banner", Image: ptr(cdn("21;0;23339;0", 1280))}}),
+		"the phone view first; the widest srcset candidate, commas in the address intact; the sliver is left out: %s", jsonOf(g.work.Sections))
 	w := g.work
 	w.Facts, w.Sections = nil, nil
 	must(t, jsonOf(w) == jsonOf(Work{Name: "Pete Sena", Designer: ptr("Digital Surgeons"), Site: ptr("https://site.example"), Host: ptr("site.example"), BuiltWith: ptr("Webflow"),
@@ -346,7 +386,7 @@ func TestGalleryEntryWork(t *testing.T) {
 	must(t, !strings.Contains(g.html, "Sliver"), "a section too thin to show anything is left out")
 	must(t, galleryPage(parseDocument(`<article><p>An ordinary post.</p></article>`), "") == nil, "an ordinary post read as a work")
 	p := ExtractPage(galleryEntry, "https://onepagelove.example/pete-sena", true)
-	must(t, p.Status == "ready" && p.Work != nil && len(p.Work.Sections) == 1 && *p.Work.Video == "https://onepagelove.example/rec/full.mp4", "%+v", p)
+	must(t, p.Status == "ready" && p.Work != nil && len(p.Work.Sections) == 2 && *p.Work.Video == "https://onepagelove.example/rec/full.mp4", "%+v", p)
 }
 
 func TestTeaser(t *testing.T) {
@@ -356,6 +396,8 @@ func TestTeaser(t *testing.T) {
 	must(t, !IsTeaser(`<p>A short note with a <a href="/y">link</a> in it.</p>`), "short posts without a read-more link stay bodies")
 	must(t, IsTeaser(`<p>今天的短讯。<a href="/z">阅读全文</a></p>`), "阅读全文")
 	must(t, ExtractFeedBody(teaser, "https://g.example/x", "body").Status == "summary", "a teaser body")
+	middle := `<p><a href="https://x.example/spec">Read more about the specification</a> for context.</p><p>This is the entire post; the author ends by explaining the solution.</p>`
+	must(t, !IsTeaser(middle) && ExtractFeedBody(middle, "https://x.example/a", "body").Status == "ready", "a read-more link the post goes on after")
 }
 
 // TestFeedLeadInPageIsWork is the extraction half of "a cached feed lead-in is read again from the page behind it": the
@@ -408,6 +450,10 @@ var awardPage = `<html><head><meta property="og:description" content="An immersi
   <div class="layout-overall__type">Design<strong>40%</strong></div><div class="layout-overall__type">Usability<strong>30%</strong></div><div class="layout-overall__type">Creativity<strong>20%</strong></div><div class="layout-overall__type">Content<strong>10%</strong></div>
   <div class="layout-overall__score"><strong>7.4 / 10</strong></div><div class="layout-overall__score"><strong>7.29 / 10</strong></div><div class="layout-overall__score"><strong>7.23 / 10</strong></div><div class="layout-overall__score"><strong>7.4 / 10</strong></div>
 </div><div class="layout-overall"><div class="layout-overall__type">Accessibility</div><div class="layout-overall__score"><strong>7.60 / 10</strong></div></div></div>
+<div class="block"><div class="c-heading-score"><h2 class="heading-2"> DEV AWARD <span class="c-heading-score__note">→ 7.56<sup>/ 10</sup></span></h2></div>
+<div class="layout-overall layout-overall--dev"><div class="layout-overall__type">Semantics / SEO</div><div class="layout-overall__type">WPO</div>
+<div class="layout-overall__chart"><div class="layout-overall__progressbar js-chart-bar" data-note="7.20"></div></div><div class="layout-overall__chart"><div class="layout-overall__progressbar js-chart-bar" data-note="8.60"></div></div></div></div>
+<div id="details"><div class="c-heading__middle"><h3 class="heading-6">An immersive web journey through Agrumea Farm, its citrus groves and its kitchen.</h3></div></div>
 </body></html>`
 
 const awardURL = "https://www.awwwards.com/sites/agrumea-farm"
@@ -423,11 +469,12 @@ func TestAwwwardsAdapter(t *testing.T) {
 	w.Facts, w.Sections = nil, nil
 	must(t, jsonOf(w) == jsonOf(Work{Name: "Agrumea Farm", Designer: ptr("Studio K95、Ada"), Site: ptr("https://agrumea.example/en?lang=it"), Host: ptr("agrumea.example"),
 		Poster: ptr("https://assets.awwwards.example/awards/submissions/2026/09/agrumea.jpg")}), "no recording of its own: the lazy screenshot, not the placeholder or og:image: %s", jsonOf(w))
-	want := []Fact{{"荣誉", []string{"Site of the Day · 2026-11-05"}}, {"评分", []string{"总分 7.33", "设计 7.4", "可用性 7.29", "创意 7.23", "内容 7.4"}},
+	want := []Fact{{"荣誉", []string{"Site of the Day · 2026-11-05", "DEV Award 7.56 / 10", "DEV Award · Semantics / SEO 7.20", "DEV Award · WPO 8.60"}}, {"评分", []string{"总分 7.33", "设计 7.4", "可用性 7.29", "创意 7.23", "内容 7.4"}},
 		{"类别", []string{"Food & Drink"}}, {"标签", []string{"Animation", "3D"}}, {"技术", []string{"GSAP", "Three.js"}}, {"配色", []string{"#762530"}}}
 	must(t, jsonOf(facts) == jsonOf(want), "%s", jsonOf(facts))
-	must(t, g.html == "<p>An immersive web journey through Agrumea Farm.</p>", "%s", g.html)
-	must(t, jsonOf(sections) == jsonOf([]Shot{{"Hero - Home", ptr(shot("hero_static.jpeg"))}, {"Mobile thumbnail", ptr(shot("mobile.jpg"))}}), "element frames, then screenshots; empty lazy slots are skipped: %s", jsonOf(sections))
+	must(t, g.html == "<p>An immersive web journey through Agrumea Farm, its citrus groves and its kitchen.</p>", "the description in full, not the meta's: %s", g.html)
+	must(t, jsonOf(sections) == jsonOf([]Shot{{Name: "Hero - Home", Image: ptr(shot("hero_static.jpeg")), Film: ptr(shot("hero.mp4"))}, {Name: "Mobile thumbnail", Image: ptr(shot("mobile.jpg"))}}),
+		"element frames with their clips' addresses, then screenshots; empty lazy slots are skipped: %s", jsonOf(sections))
 	must(t, galleryPage(parseDocument(`<html><body><h1>Winning websites</h1><ul class="list-tags"><li>GSAP</li></ul></body></html>`), "https://www.awwwards.com/websites/") == nil, "a list page read as a work")
 	other := galleryPage(parseDocument(awardPage), "")
 	must(t, other == nil || other.work.Name == "", "other hosts keep the One Page Love reading")
@@ -438,6 +485,42 @@ func TestAwwwardsAdapter(t *testing.T) {
 func TestAwwwardsEntryPage(t *testing.T) {
 	p := ExtractPage(awardPage, awardURL, true)
 	must(t, p.Status == "ready" && p.Work != nil && p.Work.Facts[0].Values[0] == "Site of the Day · 2026-11-05" && *p.Work.Poster == "https://assets.awwwards.example/awards/submissions/2026/09/agrumea.jpg" && p.Work.Video == nil, "%+v", p.Work)
+}
+
+// A developer award's marks are values of their own, so that long criteria keep the work within what the library keeps
+// of one (check.go) and it is there when the library is opened again; whatever a gallery gives, a work's facts are cut
+// to fit: 16 facts of at most 64 values, labels of 64 characters and values of 128.
+func TestWorkFactsFitTheLibrary(t *testing.T) {
+	long := "Performance review across desktop and mobile (including load time and interaction responsiveness)"
+	page := `<div class="head-site"><h1>Studio Sample</h1></div><div class="layout-overall layout-overall--dev">` +
+		`<div class="c-heading-score"><h2>DEV Award <span class="c-heading-score__note">8.3</span></h2></div>` +
+		`<div class="layout-overall__type">` + long + `</div><div class="layout-overall__type">` + long + ` again</div>` +
+		`<div class="js-chart-bar" data-note="8"></div><div class="js-chart-bar" data-note="8.1"></div></div>`
+	p := ExtractPage(page, awardURL, true)
+	must(t, p.Work != nil && jsonOf(p.Work.Facts) == jsonOf([]Fact{{"荣誉", []string{"DEV Award 8.3 / 10", "DEV Award · " + long + " 8", "DEV Award · " + long + " again 8.1"}}}), "%+v", p.Work)
+	s, err := library.Open(filepath.Join(t.TempDir(), "library.sqlite"), formatSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveContent(library.ArticleContent{ArticleID: "article", Status: "ready", HTML: p.HTML, Links: []string{}, SourceURL: awardURL, SourceKind: "page",
+		Work: json.RawMessage(jsonOf(p.Work))}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Content("article")
+	must(t, err == nil && c != nil && len(c.Work) > 0, "the library did not keep the work: %v", err)
+
+	values := make([]string, 70)
+	for i := range values {
+		values[i] = strings.Repeat("a", 127) + "😀"
+	}
+	facts := make([]Fact, 20)
+	for i := range facts {
+		facts[i] = Fact{Label: strings.Repeat("l", 70), Values: values}
+	}
+	fitted := fitFacts(facts)
+	must(t, len(fitted) == 16 && len(fitted[15].Values) == 64 && web.JSLen(fitted[15].Label) == 64 && web.JSLen(fitted[15].Values[63]) <= 128,
+		"%d facts, %d values", len(fitted), len(fitted[15].Values))
 }
 
 // The intended difference: a single <article> holding little of the page (a note box) is not the root, and the page is
@@ -577,6 +660,29 @@ func TestPicturesAheadOfWords(t *testing.T) {
 	must(t, slides.Status == "ready" && len(slides.Images) == 12, "%v", slides.Images)
 	must(t, strings.Index(slides.HTML, "useful public article") < strings.Index(slides.HTML, "slide-0") &&
 		strings.Index(slides.HTML, "slide-0") < strings.Index(slides.HTML, "slide-11"), "%s", slides.HTML)
+}
+
+// Pictures Readability leaves out from between the blocks it keeps (a gallery of figures in the page's one article)
+// are put back where the page has them.
+func TestPicturesBetweenBlocks(t *testing.T) {
+	gallery := `<div class="gallery"><figure><img src="https://cdn.example/one.jpg" width="1600" height="1000"></figure><figure><img src="https://cdn.example/two.jpg" width="1600" height="1000"></figure></div>`
+	page := `<html><body><article><h1>A useful story</h1><p>` + prose3 + `</p>` + gallery + `<p>The words after the gallery. ` + prose3 + `</p></article></body></html>`
+	rulesOff = map[string]bool{"pictures": true}
+	before := ExtractPage(page, tsBase, true)
+	rulesOff = nil
+	must(t, before.Status == "ready" && len(before.Images) == 0, "Readability keeps the gallery by itself now: %v", before.Images)
+	r := ExtractPage(page, tsBase, true)
+	one, two := strings.Index(r.HTML, "one.jpg"), strings.Index(r.HTML, "two.jpg")
+	must(t, len(r.Images) == 2 && strings.Index(r.HTML, "useful public article") < one && one < two && two < strings.Index(r.HTML, "The words after"), "%v in %s", r.Images, r.HTML)
+}
+
+// Pictures are told apart by the address each is read from: given by srcset alone, or lazy ones sharing a placeholder,
+// each is put back, a copy of one only once.
+func TestPicturesByTheirAddress(t *testing.T) {
+	images := `<img srcset="/a-800.jpg 800w, /a-1600.jpg 1600w"><img srcset="/b-800.jpg 800w, /b-1600.jpg 1600w"><img srcset="/b-800.jpg 800w, /b-1600.jpg 1600w">` +
+		`<img class="lazyload" src="/blank.gif" data-srcset="/c-1600.jpg 1600w"><img class="lazyload" src="/blank.gif" data-srcset="/d-1600.jpg 1600w">`
+	r := ExtractPage(`<html><body><div class="talk"><div class="images">`+images+`</div><div class="text"><p>`+prose3+`</p><p>`+prose3+`</p></div></div></body></html>`, tsBase, true)
+	must(t, slices.Equal(r.Images, []string{"https://example.com/a-1600.jpg", "https://example.com/b-1600.jpg", "https://example.com/c-1600.jpg", "https://example.com/d-1600.jpg"}), "%v", r.Images)
 }
 
 // A page's copy of a part for narrow screens alone goes, the wide screens' copy stays; so does a heading for narrow
