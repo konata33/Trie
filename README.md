@@ -43,7 +43,7 @@ Just the text, with code, tables and images intact. Adjustable size and width, w
 
 ### Agents
 
-Connect your coding agent once, and it uses your favorites in full: text, original images, film stills and palettes. Trie prepares each favorite when your agent asks for it and keeps no copy, so leave Trie open while you work. Trie never calls an AI itself.
+Connect your coding agent once, and it uses your favorites in full: text, original images, film stills and palettes. Trie prepares each favorite when your agent asks for it and keeps no copy, so leave Trie open while you work. Trie has no AI of its own; it works with the agent you connect.
 
 Claude Code and Codex connect in one click from Settings › Integrations. For other MCP clients, add Trie as a server:
 
@@ -57,6 +57,12 @@ Claude Code and Codex connect in one click from Settings › Integrations. For o
   }
 }
 ```
+
+### Directions
+
+Ask your agent for a design with favorites as references, and watch it take shape on a board inside Trie. Finalized directions are ready for other projects to use.
+
+![Directions: directions in progress and finalized, beside the board of the one selected](docs/images/directions-en.jpg)
 
 ## Install
 
@@ -74,6 +80,7 @@ The app is built to `apps/mygo/build/darwin-arm64/Trie.app`. Move it to Applicat
 
 - All data stays on your Mac, in `~/Library/Application Support/Trie`. No account, no analytics.
 - Network access is limited to feeds, articles and images, and to public addresses only.
+- Directions runs your agent and its drawing board on your Mac; they go online on their own, not through Trie.
 - Explore loads a digest from Trie's website, refreshed every three hours, and falls back to the sites themselves.
 - The reader renders extracted text only and never runs page scripts.
 
