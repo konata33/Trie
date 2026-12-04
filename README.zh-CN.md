@@ -13,7 +13,7 @@
 
 Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的设计博客与作品画廊，完整呈现文章和作品，并把收藏交给 agent 直接取用。
 
-![Trie 首页：今日画廊精选铺满页面上方，下方是读到一半的文章](docs/images/home-zh.jpg)
+![Trie，为设计而做的 Mac RSS 阅读器：阅读器叠在首页和方向页前面](docs/images/hero-zh.jpg)
 
 ## 特性
 
@@ -21,25 +21,25 @@ Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的
 
 50 余个中英文设计博客、作者与作品画廊，均经实测可读全文。
 
-![探索页：画廊精选与五个设计分类](docs/images/explore-zh.jpg)
+![五十多个设计来源，篇篇可读全文：探索页的画廊新作与五个设计分类](docs/images/explore-zh.jpg)
 
 ### 首页
 
 今日画廊精选、读到一半的文章、Hacker News 等聚合站的热门，以及订阅作者的更新，汇于一页。
 
-![首页下方：读到一半的文章、聚合站热门与订阅更新](docs/images/home-lists-zh.jpg)
+![今日精选，和读到一半的那篇：首页顶部铺满今日画廊精选](docs/images/home-zh.jpg)
 
 ### 收藏
 
 作品按类型、文章按作者自动归类，一张地图总览全部收藏。
 
-![收藏页：作品按类型分块，文章按作者归集](docs/images/favorites-zh.jpg)
+![所有收藏，一张地图看全：收藏页的作品按类型分块，文章按作者归集](docs/images/favorites-zh.jpg)
 
 ### 阅读器
 
 只保留正文，代码、表格与图片原样呈现；字号、栏宽可调，自动记住阅读位置。
 
-![阅读器：带小标题、正文与配图的中文文章](docs/images/reader-zh.jpg)
+![只留正文，排成好读的样子：阅读器里一篇讲美术馆新标识的文章](docs/images/reader-zh.jpg)
 
 ### 交给 AI
 
@@ -62,7 +62,7 @@ Claude Code 与 Codex 可在「设置 › 集成」一键连接。其他支持 M
 
 以收藏为参考，让 agent 在 Trie 内的画板上把设计画出来；定稿的方向可直接交给其他项目使用。
 
-![方向页：进行中与已定稿的方向，旁边是选中方向的画板](docs/images/directions-zh.jpg)
+![从收藏，到定稿：方向页和选中方向的画板](docs/images/directions-zh.jpg)
 
 ## 安装
 

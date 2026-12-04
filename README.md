@@ -13,7 +13,7 @@
 
 Trie is an open-source RSS reader for the Mac, built for design. It ships with hand-picked design blogs and galleries, shows articles and work in full, and hands your favorites to your coding agent to build from.
 
-![Trie's Home page: today's gallery pick across the top, with articles left halfway below](docs/images/home-en.jpg)
+![Trie, the RSS reader for the Mac, built for design: the reader in front of Home and Directions](docs/images/hero-en.jpg)
 
 ## Features
 
@@ -21,25 +21,25 @@ Trie is an open-source RSS reader for the Mac, built for design. It ships with h
 
 50+ design blogs, writers and galleries in English and Chinese, each tested to open in full.
 
-![Explore: gallery picks and five design categories](docs/images/explore-en.jpg)
+![Fifty design sources, open in full: Explore with the newest gallery picks and five design categories](docs/images/explore-en.jpg)
 
 ### Home
 
 Today's gallery pick, articles left halfway, top stories from Hacker News and other aggregators, and new posts from followed writers, on one page.
 
-![Further down Home: articles left halfway, top stories and new posts](docs/images/home-lists-en.jpg)
+![Today's pick, and where you left off: Home with the day's gallery pick across the top](docs/images/home-en.jpg)
 
 ### Favorites
 
 Work sorted by type and articles by writer, on one map of everything you keep.
 
-![Favorites: work in blocks by type, articles grouped by writer](docs/images/favorites-en.jpg)
+![Everything you kept, on one map: Favorites with work in blocks by type and articles grouped by writer](docs/images/favorites-en.jpg)
 
 ### Reader
 
 Just the text, with code, tables and images intact. Adjustable size and width, with your place remembered.
 
-![The reader: an article with a section heading and highlighted code](docs/images/reader-en.jpg)
+![Just the words, set for reading: an article on a new gallery identity in the reader](docs/images/reader-en.jpg)
 
 ### Agents
 
@@ -62,7 +62,7 @@ Claude Code and Codex connect in one click from Settings › Integrations. For o
 
 Ask your agent for a design with favorites as references, and watch it take shape on a board inside Trie. Finalized directions are ready for other projects to use.
 
-![Directions: directions in progress and finalized, beside the board of the one selected](docs/images/directions-en.jpg)
+![From favorites to a finished design: Directions with the board of the one selected](docs/images/directions-en.jpg)
 
 ## Install
 
