@@ -45,6 +45,8 @@ Just the text, with code, tables and images intact. Adjustable size and width, w
 
 Connect your coding agent once, and it uses your favorites in full: text, original images, film stills and palettes. Trie prepares each favorite when your agent asks for it and keeps no copy, so leave Trie open while you work. Trie has no AI of its own; it works with the agent you connect.
 
+![Your favorites, in your agent's hands: Settings › Integrations with Claude Code and Codex detected, ready to connect](docs/images/agents-en.jpg)
+
 Claude Code and Codex connect in one click from Settings › Integrations. For other MCP clients, add Trie as a server:
 
 ```json

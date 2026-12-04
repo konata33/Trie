@@ -45,6 +45,8 @@ Trie 是一款开源的 Mac RSS 阅读器，专为设计而做。内置精选的
 
 连接一次 agent，即可在项目中完整取用收藏：正文、原图、录屏关键帧与配色。Trie 在 agent 取用时当场准备，不另存副本，使用期间请保持 Trie 打开。Trie 不自带 AI，只与你连接的 agent 协作。
 
+![收藏，直接交给 agent：设置 › 集成里检测到 Claude Code 与 Codex，一键连接](docs/images/agents-zh.jpg)
+
 Claude Code 与 Codex 可在「设置 › 集成」一键连接。其他支持 MCP 的程序，添加以下配置：
 
 ```json
