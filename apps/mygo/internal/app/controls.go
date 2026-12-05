@@ -211,6 +211,8 @@ type iconOpt struct {
 	small, active, lit, glow bool
 	disabled, beside         bool
 	turn                     float32
+	// swap: the icon changes in place as the button's state does, the old fading out as the new fades in (swapWords).
+	swap bool
 }
 
 // iconButton is ui/controls IconButton: 32 square (24 small), text-2 and the
@@ -245,7 +247,15 @@ func (a *App) iconBtn(c *ui.Context, key any, o iconOpt) ui.Element {
 	if o.disabled {
 		in = ui.Element{}
 	}
-	b.Children(func() { a.dotIcon(c, in, o.icon, 16, iconLook{lit: o.lit, turn: o.turn, ink: fg}) })
+	b.Children(func() {
+		if !o.swap {
+			a.dotIcon(c, in, o.icon, 16, iconLook{lit: o.lit, turn: o.turn, ink: fg})
+			return
+		}
+		ui.Box(c.Key("icon:"+o.icon)).Size(16, 16).Transition(a.swapWords(c)).Children(func() {
+			a.dotIcon(c, in, o.icon, 16, iconLook{lit: o.lit, turn: o.turn, ink: fg})
+		})
+	})
 	if o.tip != "" && !o.disabled {
 		a.tip(c, b, o.tip, o.beside)
 	}

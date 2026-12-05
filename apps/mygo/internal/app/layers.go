@@ -516,15 +516,25 @@ type toastItem struct {
 	undo   library.LibraryAction
 	err    bool
 	onUndo func() // as 撤销 is pressed, before what it saves is saved; alone, all 撤销 does
+	onEnd  func() // offering 撤销, once 撤销 is gone, pressed or not: the notice closed, or changed into another
 }
 
 type toastState struct {
 	queue   []toastItem
 	undo    func()
-	closing bool // its undo ran by the keys or a named press: the notice closes in the next build
+	closing bool   // its undo ran by the keys or a named press: the notice closes in the next build
+	end     func() // the onEnd of the notice showing, until it runs
 }
 
 func (t *toastState) add(it toastItem) { t.queue = append(t.queue, it) }
+
+// ended runs the onEnd of the notice showing, once.
+func (t *toastState) ended() {
+	if end := t.end; end != nil {
+		t.end = nil
+		end()
+	}
+}
 
 const (
 	noticeFoot = 24 // the notices over the window's foot
@@ -674,6 +684,8 @@ func (a *App) toasts(c *ui.Context) {
 			t.Type, t.Timeout = "error", -1
 		}
 		a.toast.undo = nil
+		a.toast.ended() // the notice showing changes into this one, its 撤销 gone
+		a.toast.end = it.onEnd
 		if it.undo != nil || it.onUndo != nil {
 			undo, onUndo := it.undo, it.onUndo
 			t.Action, t.Timeout = locales.CommonUndo(), motion.UndoFor
@@ -696,7 +708,10 @@ func (a *App) toasts(c *ui.Context) {
 			t.OnAction, a.toast.undo = run, run
 			// The notice gone (its time, its ×, its 撤销), ⌘Z undoes nothing more. A notice changed into a new one does
 			// not close: the new one's undo stays.
-			t.OnClose = func() { a.toast.undo = nil }
+			t.OnClose = func() {
+				a.toast.undo = nil
+				a.toast.ended()
+			}
 		}
 		c.AddToast(t)
 	}

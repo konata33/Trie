@@ -169,6 +169,7 @@ func (s *filmShelf) room(large bool) bool {
 func (a *App) WindowClosed() {
 	a.keepPlaces()     // no frame comes to save them on time
 	a.toast.undo = nil // the notice that offered it went with the window
+	a.toast.ended()
 	a.forgetSettingsReadings()
 	s := &a.films
 	s.large.close()

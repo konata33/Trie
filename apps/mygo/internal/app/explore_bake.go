@@ -118,6 +118,35 @@ var (
 	coverFade = fade.Effect(shader.Options{Uniforms: map[string]any{"From": 0.4, "To": 0.95}})
 )
 
+// edgeFade draws an element fading out at two opposite edges, its top and
+// foot, or across its left and right edges: down to 1-Start at the first and
+// to 1-End at the other, each over Reach of its length, as a mask of a linear
+// gradient did; but on the GPU from the element's own bitmap, so that a list
+// fading at its edges moves with its page, as the sidebar folds or the page
+// crosses, without a mask drawn again on the CPU at every step.
+var edgeFade = shader.MustCompile(`package main
+
+var Start float
+var End float
+var Reach float
+var Across float
+
+func ColorEffect(pos vec2, color vec4) vec4 {
+	size := rectSize()
+	f := mix(pos.y/size.y, pos.x/size.x, Across)
+	k := min(mix(1-Start, 1, clamp(f/Reach, 0, 1)), mix(1-End, 1, clamp((1-f)/Reach, 0, 1)))
+	return color * k
+}
+`)
+
+// fadeOut has el fade out at its edges (edgeFade): by start at its top and
+// end at its foot, or across, at its left and its right, each over reach of
+// its length.
+func fadeOut(el ui.Element, start, end, reach float32, across bool) ui.Element {
+	return el.Effect(edgeFade.Effect(shader.Options{Uniforms: map[string]any{"Start": start, "End": end, "Reach": reach,
+		"Across": map[bool]float32{true: 1}[across]}}))
+}
+
 // groundKind is where a writer's picture is sunk (ground).
 type groundKind uint8
 

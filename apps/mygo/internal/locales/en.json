@@ -1000,6 +1000,22 @@
   "@sidebarTabs": {
     "description": "Accessible name of the row of tabs at the sidebar's head."
   },
+  "sidebarCollapse": "Collapse Sidebar",
+  "@sidebarCollapse": {
+    "description": "Accessible name of the button right of the window's traffic lights that folds the sidebar away."
+  },
+  "sidebarExpand": "Expand Sidebar",
+  "@sidebarExpand": {
+    "description": "Accessible name of the button right of the window's traffic lights that brings the folded sidebar back."
+  },
+  "sidebarCollapseTip": "Collapse Sidebar · ⌃⌘S",
+  "@sidebarCollapseTip": {
+    "description": "Tooltip of the button that folds the sidebar away, with its shortcut."
+  },
+  "sidebarExpandTip": "Expand Sidebar · ⌃⌘S",
+  "@sidebarExpandTip": {
+    "description": "Tooltip of the button that brings the folded sidebar back, with its shortcut."
+  },
   "sidebarFollowBlog": "Follow a Blog…",
   "@sidebarFollowBlog": {
     "description": "The + button at the sidebar's foot and its tooltip: opens the Follow a Blog dialog."
@@ -2356,9 +2372,61 @@
       }
     }
   },
-  "directionRecommended": "Recommended",
+  "directionRecommended": "Suggested",
   "@directionRecommended": {
-    "description": "A direction's sheet: at the end of a board's row, among those a round drew, the one Claude Code recommends."
+    "description": "A direction's sheet: a small tag after the name of the option the AI recommends, in the card of a choice a round drew. Keep it short: the name before it gives way to it."
+  },
+  "directionOptionRecommended": "{name}, suggested",
+  "@directionOptionRecommended": {
+    "description": "A direction's sheet: in the card of a choice a round drew, the screen reader's name of the option the AI recommends.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "A · Paper magazine"
+      }
+    }
+  },
+  "directionChooseKeys": "Press {keys}",
+  "@directionChooseKeys": {
+    "description": "A direction's sheet: at the foot of the card of a choice a round drew, the letter keys that choose an option while the card has the focus.",
+    "placeholders": {
+      "keys": {
+        "type": "String",
+        "example": "A, B, C"
+      }
+    }
+  },
+  "directionChooseOne": "Choose a Direction",
+  "@directionChooseOne": {
+    "description": "A direction's sheet: the dimmed button at the foot of the card of a choice a round drew, while no option is chosen."
+  },
+  "directionGoOn": "Continue with {tag}",
+  "@directionGoOn": {
+    "description": "A direction's sheet: the button at the foot of the card of a choice a round drew; it submits the choice on the board, and the AI draws the next round from that option. tag is the option's letter.",
+    "placeholders": {
+      "tag": {
+        "type": "String",
+        "example": "A"
+      }
+    }
+  },
+  "directionWentOn": "Continued with {tag}",
+  "@directionWentOn": {
+    "description": "A direction's sheet: in place of the button at the foot of the card of a choice, once the choice was submitted; tag is the option's letter.",
+    "placeholders": {
+      "tag": {
+        "type": "String",
+        "example": "A"
+      }
+    }
+  },
+  "directionSubmitted": "Submitted",
+  "@directionSubmitted": {
+    "description": "A direction's sheet: at the foot of the card of a choice, once the board's round was submitted with no option chosen in it."
+  },
+  "directionBoardRefused": "The board couldn't record the choice",
+  "@directionBoardRefused": {
+    "description": "Notice: choosing an option, or submitting the choice, from the card of a choice did not reach the board."
   },
   "directionShowVersion": "Show on Board",
   "@directionShowVersion": {
@@ -2387,5 +2455,37 @@
   "directionShowingLatest": "Showing the latest version",
   "@directionShowingLatest": {
     "description": "Notice: the board shows the latest version again, chosen from the sheet. It offers Undo."
+  },
+  "directionDelete": "Delete",
+  "@directionDelete": {
+    "description": "Menu item of a direction, on its row in the Directions index (right-click) and under ··· in its top band: deletes it at once; the notice that follows offers Undo."
+  },
+  "directionDeleteDrawing": "Drawing now. Stop it first.",
+  "@directionDeleteDrawing": {
+    "description": "Tooltip and accessible description of a direction's Delete while its round is drawn, which keeps it from being deleted."
+  },
+  "directionDeleted": "Deleted “{name}”",
+  "@directionDeleted": {
+    "description": "Notice once a direction was deleted; offers Undo.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Settings page"
+      }
+    }
+  },
+  "directionActions": "Actions for “{name}”",
+  "@directionActions": {
+    "description": "A direction's top band: accessible name of its ··· button, which opens Rename and Delete.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Settings page"
+      }
+    }
+  },
+  "directionRenameItem": "Rename",
+  "@directionRenameItem": {
+    "description": "Menu item under ··· in a direction's top band: changes its name in place, as a click on the name does."
   }
 }

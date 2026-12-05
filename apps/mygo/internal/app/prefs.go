@@ -33,6 +33,8 @@ type prefs struct {
 	Seen map[string]string `json:"seen,omitempty"`
 	// Tools: the reader's AIs as last found (rememberTools); nil before they ever were.
 	Tools *toolsSeen `json:"tools,omitempty"`
+	// SideHidden: the sidebar is folded away, as the reader last left it (foldSide).
+	SideHidden bool `json:"sideHidden,omitempty"`
 }
 
 // toolsSeen is what a look for the reader's tools found of their AIs: where each is on this Mac, "" for not there;
@@ -134,13 +136,18 @@ func writePrefs(dataDir string, p prefs) error {
 	if err := json.Unmarshal(ours, &known); err != nil {
 		return err
 	}
-	for name, v := range known {
-		// encoding/json reads a key in any case as the field of its name: the others go, so that one is read.
+	// The keys of the fields this version knows go, in any case, as encoding/json reads a key in any case as the field
+	// of its name; then what p holds goes in. A field p holds empty, and leaves out, is no longer kept as it was.
+	t := reflect.TypeFor[prefs]()
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
 		for k := range kept {
 			if strings.EqualFold(k, name) {
 				delete(kept, k)
 			}
 		}
+	}
+	for name, v := range known {
 		kept[name] = v
 	}
 	data, err := json.MarshalIndent(kept, "", "  ")

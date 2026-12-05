@@ -26,6 +26,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	xdraw "golang.org/x/image/draw"
 
 	"trie/internal/directions"
 	"trie/internal/explore"
@@ -61,7 +62,11 @@ type dirs struct {
 	wordsH  float32              // how tall the words under the shown board were, with the room above them (previewWords)
 	paneW   float32              // how wide the shown board's pane is, for its words' size (titleSize)
 
-	boards map[dirRound][]directions.Drawn // what each kept round drew anew, as read (roundBoards)
+	gone *directions.Direction // the direction deleted on its own page, which goes as it showed (deleteDirection)
+
+	boards   map[dirRound][]directions.Drawn // what each kept round drew anew, as read (roundBoards)
+	thumbs   map[string]*dirThumb            // the pictures of the boards they drew, by file (boardThumb)
+	foldLook boardFoldLook                   // the latest live board frame, given to the page as it leaves
 
 	laid     uint64     // the crossing sending 新建方向 started, on which the direction's sheet is laid down (directionSheet)
 	loaded   string     // the board link the web view's page has loaded (boardLoaded)
@@ -163,14 +168,34 @@ type dirPage struct {
 	quiet    bool      // the round under way has said nothing for a while
 	fail     dirFail   // what went wrong; zero for nothing
 	held     *dirJob   // a round its board did not start for, which trying again sends
-	seen     time.Time // the board's change last looked at
+	seen     time.Time // the board's change last looked at for the AI
 	nextLook time.Time
 	looking  bool
-	final    bool      // the finalize panel is open
-	came     uint64    // the crossing the page was last come to on (directionPage)
-	renaming bool      // the name in the top band is being changed
-	name     string    // the name written in the finalize panel, or in the top band
-	stood    time.Time // when its cover last stopped standing in for its board (standsIn); zero while it stands
+	// board is what the reader chose on the board, as Artideck last told it, kept in the direction's folder for when it
+	// cannot be asked (boardChoices); boardRead that the kept ones were read; boardAt when what it shows was asked for;
+	// boardSeen the board's change it was read at (lookAtBoard); keeping the last of them being kept in its folder, which
+	// the next waits for. picking are the choices being made from the replies, a group's board until Artideck has it
+	// (chooseBoard), picks how many were made in each group, choosing the last on its way to Artideck, which the next
+	// waits for; handing the board's round being submitted from them (handOver), submitting while it goes to Artideck,
+	// until what Artideck tells from handedAt on shows it. rowFocus is the row of a reply's card, group/board, to take the
+	// focus in the next build, reached from the keys.
+	board      directions.Choices
+	boardRead  bool
+	boardAt    time.Time
+	boardSeen  time.Time
+	keeping    chan struct{}
+	picking    map[string]string
+	picks      map[string]int
+	choosing   chan struct{}
+	handing    string
+	submitting bool
+	handedAt   time.Time
+	rowFocus   string
+	final      bool      // the finalize panel is open
+	came       uint64    // the crossing the page was last come to on (directionPage)
+	renaming   bool      // the name in the top band is being changed
+	name       string    // the name written in the finalize panel, or in the top band
+	stood      time.Time // when its cover last stopped standing in for its board (standsIn); zero while it stands
 	// written is that the board has its canvas (directions.BoardWritten): once seen, kept, as a round shown again
 	// moves the canvas aside a moment as it puts the round's in its place; going back to before a first round (dropCut)
 	// takes it away.
@@ -283,6 +308,55 @@ func (a *App) roundBoards(id string, n int) []directions.Drawn {
 	b := directions.RoundBoards(a.dirStore().Folder(id), n)
 	a.dirs.boards[k] = b
 	return b
+}
+
+// dirThumb is the picture of a board a round drew, as read (boardThumb): nil bitmap until it is, and for none; was the
+// one read before, which it comes in over from the frame it first shows in (came). at is its file's time as read,
+// checked when the file was last looked at.
+type dirThumb struct {
+	bmp, was    *ui.Bitmap
+	came        time.Time
+	at, checked time.Time
+	reading     bool
+}
+
+// boardThumb is the picture of board on direction id's board, taken with its cover (boardThumbs): read in the
+// background the first time it is wanted, and again once its file changes, which is looked at once a second at most;
+// nil for a board whose id names no file.
+func (a *App) boardThumb(c *ui.Context, id, board string) *dirThumb {
+	path := directions.Thumb(a.dirStore().Folder(id), board)
+	if path == "" {
+		return nil
+	}
+	if a.dirs.thumbs == nil {
+		a.dirs.thumbs = map[string]*dirThumb{}
+	}
+	th := a.dirs.thumbs[path]
+	if th == nil {
+		th = &dirThumb{}
+		a.dirs.thumbs[path] = th
+	}
+	if now := c.Now(); !th.reading && now.Sub(th.checked) >= time.Second {
+		th.checked = now
+		if fi, err := os.Stat(path); err == nil && !fi.ModTime().Equal(th.at) {
+			th.reading = true
+			at := fi.ModTime()
+			go func() {
+				data, err := os.ReadFile(path)
+				var bmp *ui.Bitmap
+				if err == nil {
+					bmp, _ = ui.DecodeBitmap(data)
+				}
+				a.post(func() {
+					th.reading, th.at = false, at
+					if bmp != nil {
+						th.was, th.bmp, th.came = th.bmp, bmp, time.Time{}
+					}
+				})
+			}()
+		}
+	}
+	return th
 }
 
 // dirForm is 新建方向's dialog (PAGES.md 方向 新建): the new direction's references and the reader's first words.
@@ -405,6 +479,10 @@ func (a *App) dirStore() *directions.Store {
 	if a.dirs.store == nil {
 		a.dirs.store = directions.Open(a.opt.DataDir)
 		a.dirs.pages, a.dirs.covers = map[string]*dirPage{}, map[string]*dirCover{}
+		// What the bin holds was deleted as Trie last ran, its notice gone with it (deleteDirection).
+		// ponytail: emptied on the window's thread, as the directions are first wanted: no more than was deleted within a
+		// notice's time of quitting; in the background should that grow.
+		a.dirs.store.PurgeAll()
 	}
 	return a.dirs.store
 }
@@ -1257,8 +1335,30 @@ func boardPageW(room ui.Rect) float32 { return boardRect(room, spineW).W }
 // boardCut is how much of the board's page lies past its card's left edge beside the sheet w wide (boardPageW).
 func boardCut(w float32) float32 { return max(0, w-spineW) }
 
-// restCut is boardCut beside direction id's sheet at rest.
-func (a *App) restCut(id string) float32 { return boardCut(a.sheetRest(id)) }
+// restCut is how much of the board's page lies past its card's left edge at rest: beside direction id's sheet at rest
+// (boardCut), and the sidebar's room at rest, as the page is as wide as it lies with the sidebar folded away (boardRoom).
+func (a *App) restCut(id string) float32 { return boardCut(a.sheetRest(id)) + a.sideRest() }
+
+// sideRest is the room the sidebar takes at rest: its width, none folded away.
+func (a *App) sideRest() float32 {
+	if a.prefs.SideHidden {
+		return 0
+	}
+	return sideW
+}
+
+// boardRoom is a direction's room, room as the content area lays it out, as wide as it is with the sidebar folded away:
+// the board's page is as wide as its card lies there (boardPageW), whatever the sidebar does, so that folding or
+// bringing back the sidebar moves the card's edge over the page as the sheet does, rather than laying the page out anew
+// at every step. The room and the content area's left are both as the frame before laid them out.
+func (a *App) boardRoom(room ui.Rect) ui.Rect {
+	room.W += a.area.X
+	return room
+}
+
+// boardArea is the content area as the board's page is sized from it (boardRoom): what a still taken of the page
+// (boardStill) is kept for.
+func (a *App) boardArea() ui.Rect { return ui.Rect{W: a.area.X + a.area.W, H: a.area.H} }
 
 // fitBoard tells the board's page how much of it lies past its card's left edge beside the sheet at rest (cut,
 // boardCut), when that changed since the page last heard (tellBoard): the page stands its canvas and tools in from the
@@ -1327,10 +1427,11 @@ type sheetTurn struct {
 }
 
 // boardStill is the board's page as it showed, taken in the background ahead of the sheet folding or opening
-// (takeStill), with what it was taken of: the board's link and load, the cut it lay at, the content area's size, and how
-// many times the board had been touched (dirs.touches). It is fresh while all of them are still so: anything else, as
-// the reader working on the board, a round drawing on it, its page loading again, the sheet resting elsewhere or the
-// window resized, may have changed what shows, and it is not used (boardStillFresh).
+// (takeStill), with what it was taken of: the board's link and load, the cut it lay at, the content area as the page is
+// sized from it (boardArea, the same whatever the sidebar does), and how many times the board had been touched
+// (dirs.touches). It is fresh while all of them are still so: anything else, as the reader working on the board, a round
+// drawing on it, its page loading again, the sheet or the sidebar resting elsewhere or the window resized, may have
+// changed what shows, and it is not used (boardStillFresh).
 type boardStill struct {
 	bmp     *ui.Bitmap
 	link    string
@@ -1343,7 +1444,7 @@ type boardStill struct {
 // boardStillFresh tells whether the still taken ahead (dirs.pre) shows the board as it shows now.
 func (a *App) boardStillFresh() bool {
 	s := a.dirs.pre
-	return s.bmp != nil && s.link == a.dirs.webOf && s.loads == a.dirs.loads && s.cut == a.dirs.cut && s.area == a.area &&
+	return s.bmp != nil && s.link == a.dirs.webOf && s.loads == a.dirs.loads && s.cut == a.dirs.cut && s.area == a.boardArea() &&
 		s.touches == a.dirs.touches
 }
 
@@ -1355,7 +1456,7 @@ func (a *App) boardStillFresh() bool {
 // nothing touched the board meanwhile.
 func (a *App) takeStill() {
 	v := a.dirs.web
-	want := boardStill{link: a.dirs.webOf, loads: a.dirs.loads, cut: a.dirs.cut, area: a.area, touches: a.dirs.touches}
+	want := boardStill{link: a.dirs.webOf, loads: a.dirs.loads, cut: a.dirs.cut, area: a.boardArea(), touches: a.dirs.touches}
 	if v == nil || v.IsDestroyed() || a.dirs.taking == a.dirs.touches+1 || a.boardStillFresh() || a.dirs.cut < 0 ||
 		a.dirs.missed == want {
 		return
@@ -1388,7 +1489,7 @@ func (a *App) takeStill() {
 			if bmp == nil {
 				a.dirs.missed = want
 			}
-			if bmp != nil && got.link == a.dirs.webOf && got.loads == a.dirs.loads && got.cut == a.dirs.cut && got.area == a.area &&
+			if bmp != nil && got.link == a.dirs.webOf && got.loads == a.dirs.loads && got.cut == a.dirs.cut && got.area == a.boardArea() &&
 				got.touches == a.dirs.touches {
 				a.dirs.pre = got
 			}
@@ -1485,8 +1586,8 @@ func (a *App) boardShows(c *ui.Context, cut, w, rest float32) bool {
 		return true
 	}
 	laid := a.dirs.cut == cut && a.dirs.heard == a.dirs.told
-	if a.dirs.held != nil { // the page shows under its still, which gives way once the sheet rests
-		if laid && abs32(w-rest) < 0.5 {
+	if a.dirs.held != nil { // the page shows under its still, which gives way once the sheet and the sidebar rest
+		if laid && abs32(w-rest) < 0.5 && !a.side.moving {
 			a.dirs.hide, a.dirs.letGo = time.Time{}, c.Now()
 		}
 		return true
@@ -1650,13 +1751,17 @@ func (a *App) lightBoard(id string) {
 	}
 	a.dirs.lit = id
 	a.dirs.touches++ // its edge shows on the page: a still taken before is not the board as it shows
+	// The edge follows its board every frame while it is lit, as the board pans or zooms (goToBoard moves it right after a
+	// row is chosen); let go, it fades where it last was.
 	js := fmt.Sprintf(`(() => { let lit = document.getElementById('trie-lit'); if (!lit) { lit = document.createElement('div'); `+
 		`lit.id = 'trie-lit'; lit.style.cssText = 'position: fixed; pointer-events: none; z-index: 2147483647; border-radius: %dpx; `+
 		`box-shadow: 0 0 0 2px %s; opacity: 0; transition: opacity %dms %s'; document.documentElement.append(lit); } `+
-		`const b = %q && document.querySelector('[data-board="' + CSS.escape(%q) + '"]'); if (!b) { lit.style.opacity = '0'; return; } `+
-		`const r = b.getBoundingClientRect(); Object.assign(lit.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', `+
-		`width: r.width + 8 + 'px', height: r.height + 8 + 'px', opacity: '1' }); })();`,
-		motion.GroundRadius-4, cssRGBA(theme.Text.Alpha(0.6)), motion.FadeIn.Milliseconds(), motion.EaseCSS(), id, id)
+		`cancelAnimationFrame(lit.trieFollow); lit.dataset.board = %q; `+
+		`const follow = () => { const id = lit.dataset.board, b = id && document.querySelector('[data-board="' + CSS.escape(id) + '"]'); `+
+		`if (!b) { lit.style.opacity = '0'; return; } const r = b.getBoundingClientRect(); `+
+		`Object.assign(lit.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', width: r.width + 8 + 'px', height: r.height + 8 + 'px', opacity: '1' }); `+
+		`lit.trieFollow = requestAnimationFrame(follow); }; follow(); })();`,
+		motion.GroundRadius-4, cssRGBA(theme.Text.Alpha(0.6)), motion.FadeIn.Milliseconds(), motion.EaseCSS(), id)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), coverMost)
 		defer cancel()
@@ -2035,8 +2140,10 @@ func (a *App) coverDue(d *directions.Direction) bool {
 	// board as it shows now: taken again once.
 	moved := place != nil && place.Frame[2] > 0 &&
 		place.Inset != [4]float32{boardOwn.left, boardOwn.top, boardOwn.right, boardOwn.bottom}
+	_, unpictured := os.Stat(filepath.Join(folder, "thumbs"))
 	switch {
-	case err != nil || unplaced != nil || moved: // a cover from before its place and page were kept, taken again once
+	case err != nil || unplaced != nil || moved || unpictured != nil:
+		// A cover from before its place, page and boards' pictures were kept, taken again once.
 		return true
 	case settled(d):
 		return fi.ModTime().Before(d.Final)
@@ -2540,8 +2647,9 @@ func (a *App) captureCover(id string) {
 			return
 		}
 		place, whole := coverPlace{}, shot
+		var thumbs map[string][]byte
 		if herr == nil {
-			shot = coverCrop(shot, laid)
+			shot, thumbs = coverCrop(shot, laid), boardThumbs(whole, laid)
 			if m, ok := readLaid(laid); ok && m.High > 0 && m.Drawn != nil && m.Page > cut {
 				f := m.frame()
 				place = coverPlace{Page: [2]float32{m.Page - cut, m.High}, Inset: [4]float32{room.left, room.top, room.right, room.bottom},
@@ -2559,6 +2667,15 @@ func (a *App) captureCover(id string) {
 				// again for its place (coverDue). Each written whole, or not at all.
 				if place.Frame[2] > 0 {
 					writeWhole(filepath.Join(filepath.Dir(path), "board.png"), whole)
+				}
+				// The boards' pictures, for what the rounds drew (boardPicture); their folder made with none, so that the
+				// cover is not taken again for them (coverDue).
+				if dir := filepath.Dir(path); os.MkdirAll(filepath.Join(dir, "thumbs"), 0o755) == nil {
+					for board, pic := range thumbs {
+						if to := directions.Thumb(dir, board); to != "" {
+							writeWhole(to, pic)
+						}
+					}
 				}
 				raw, _ := json.Marshal(place)
 				writeWhole(strings.TrimSuffix(path, ".png")+".json", raw)
@@ -2728,8 +2845,8 @@ const coverHold = 120 * time.Millisecond
 // bars, panels, toasts and Claude Code's cursor, all but the names of the boards and of their groups; and the words
 // the canvas cuts off at its edge, a note or a name half in view. Once the page shows that, it gives, in the page's
 // points, the page's width, the canvas, which is the room the page fits what is drawn in (boardStyle), and what is
-// drawn on it: what shows of the boards, and the notes and names whole in view. Null for a page not laid out as
-// Artideck's canvas is.
+// drawn on it: what shows of the boards, and the notes and names whole in view; and where each board on the page is,
+// for its picture (boardThumbs). Null for a page not laid out as Artideck's canvas is.
 const coverHide = `
 const world = document.querySelector('[data-canvas-world]');
 const w = innerWidth, h = innerHeight;
@@ -2753,7 +2870,11 @@ s.textContent = '[data-chrome]' + keep + ', [data-canvas-world] > [role="status"
 document.head.append(s);
 await new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 200); });
 if (!world) return null;
-return {page: w, high: h, canvas: [L, T, R - L, B - T], drawn: x0 < x1 ? [x0, y0, x1 - x0, y1 - y0] : null};
+const boards = [...world.querySelectorAll('[data-board]')].map(b => {
+	const r = b.getBoundingClientRect();
+	return {id: b.getAttribute('data-board'), rect: [r.left, r.top, r.width, r.height]};
+});
+return {page: w, high: h, canvas: [L, T, R - L, B - T], drawn: x0 < x1 ? [x0, y0, x1 - x0, y1 - y0] : null, boards};
 `
 
 // coverShow brings back what coverHide hid, once the page shows it.
@@ -2787,12 +2908,52 @@ func coverCrop(shot []byte, laid any) []byte {
 }
 
 // coverLaid is what coverHide measured in a board's page, in its points: its width and height, its canvas and what is
-// drawn on it, nil for nothing.
+// drawn on it, nil for nothing; and each board, by its id, where it is on the page.
 type coverLaid struct {
 	Page   float32     `json:"page"`
 	High   float32     `json:"high"`
 	Canvas [4]float32  `json:"canvas"`
 	Drawn  *[4]float32 `json:"drawn"`
+	Boards []struct {
+		ID   string     `json:"id"`
+		Rect [4]float32 `json:"rect"`
+	} `json:"boards"`
+}
+
+// thumbW and thumbH are a board's picture in what a round drew (boardPicture); it is kept at twice that, for a
+// screen of two pixels a point.
+const thumbW, thumbH = 48, 64
+
+// boardThumbs are the pictures of the boards on a board's page, shot a capture of it as coverHide measured it (laid),
+// by their ids, as PNG: each the top of its board as wide as the board, or as tall where it is wider than thumbW to
+// thumbH, about its middle, at twice the picture's size at most. A board whose top does not show whole on the canvas,
+// or shows smaller than the picture, has none.
+func boardThumbs(shot []byte, laid any) map[string][]byte {
+	m, ok := readLaid(laid)
+	img := decodeAny(shot)
+	if !ok || img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	k := float32(b.Dx()) / m.Page // the capture's pixels to the page's points
+	cv := m.Canvas
+	room := image.Rect(int(cv[0]*k), int(cv[1]*k), int((cv[0]+cv[2])*k), int((cv[1]+cv[3])*k)).Add(b.Min).Intersect(b)
+	out := map[string][]byte{}
+	for _, bd := range m.Boards {
+		x, y, w, h := bd.Rect[0], bd.Rect[1], bd.Rect[2], bd.Rect[3]
+		cw := min(w, h*thumbW/thumbH)
+		at := image.Rect(int((x+(w-cw)/2)*k), int(y*k), int((x+(w+cw)/2)*k), int((y+cw*thumbH/thumbW)*k)).Add(b.Min)
+		if bd.ID == "" || at.Dx() < thumbW || !at.In(room) {
+			continue
+		}
+		pic := image.NewRGBA(image.Rect(0, 0, min(at.Dx(), 2*thumbW), min(at.Dy(), 2*thumbH)))
+		xdraw.CatmullRom.Scale(pic, pic.Bounds(), img, at, xdraw.Src, nil)
+		var buf bytes.Buffer
+		if png.Encode(&buf, pic) == nil {
+			out[bd.ID] = buf.Bytes()
+		}
+	}
+	return out
 }
 
 // readLaid is what coverHide gave, as it measured a page laid out as Artideck's canvas.
@@ -2833,39 +2994,268 @@ func coverFrame(canvas, drawn ui.Rect) ui.Rect {
 	return r
 }
 
-// lookAtBoard asks Artideck, when the board of direction id changed since it last looked, whether the reader left
-// comments or choices for the AI, and tells it in a round when they did. It looks at most every 3 seconds, while the
-// page shows, no round of it runs and the AI it goes to is ready.
+// lookAtBoard asks Artideck, when the board of direction id changed since it last looked, what the reader chose there,
+// which the replies show (keepChoices); and whether they left comments or choices for the AI, told in a round when they
+// did (heardBoard). It looks at most every second while the page shows; for the AI only while no round of it runs and
+// the AI it goes to is ready.
 func (a *App) lookAtBoard(c *ui.Context, id string) {
 	p := a.dirPage(id)
 	now := c.Now()
-	c.After(3 * time.Second)
-	if p.link == "" || p.looking || a.running(id) || now.Before(p.nextLook) || !a.dirs.checked ||
-		a.dirs.tools.Problem(a.agentFor(id)) != directions.Ready {
+	c.After(time.Second)
+	if p.link == "" || p.looking || now.Before(p.nextLook) || !a.dirs.checked || !boardReady(a.dirs.tools) {
 		return
 	}
-	p.nextLook = now.Add(3 * time.Second)
-	folder := a.dirStore().Folder(id)
+	p.nextLook = now.Add(time.Second)
+	folder, tools := a.dirStore().Folder(id), a.dirs.tools
 	changed := directions.BoardChanged(folder)
-	if !changed.After(p.seen) {
+	// Its rounds change with what is drawn, a round drawn under another closing it: looked at once a round of it is not
+	// drawing on it, rather than at each of its writes.
+	drawn := changed
+	if fi, err := os.Stat(filepath.Join(directions.BoardFolder(folder), "canvas.json")); err == nil && fi.ModTime().After(drawn) &&
+		!a.running(id) {
+		drawn = fi.ModTime()
+	}
+	tell := changed.After(p.seen) && a.tellsAI(id)
+	if !tell && !drawn.After(p.boardSeen) {
 		return
 	}
 	p.looking = true
-	tools := a.dirs.tools
 	go func() {
-		mark, err := directions.Feedback(context.Background(), tools, folder)
+		ch, asked, cerr := readChoices(tools, folder)
+		mark, err := "", error(nil)
+		if tell {
+			mark, err = directions.Feedback(context.Background(), tools, folder)
+		}
 		a.post(func() {
 			p.looking = false
-			d, gerr := a.dirStore().Get(id)
-			// Not read, or a round of it began meanwhile, or a note about one stands: the change is looked at again.
-			if err != nil || gerr != nil || a.running(id) || p.fail.title != "" || !d.Cut.IsZero() || a.waitingFor(id) {
+			if cerr == nil {
+				p.boardSeen = drawn
+				a.keepChoices(id, ch, asked)
+			}
+			if tell {
+				a.heardBoard(id, changed, mark, err)
+			}
+		})
+	}()
+}
+
+// tellsAI tells whether what the reader left on direction id's board may go to the AI now: no round of it runs, and the
+// AI it goes to is ready.
+func (a *App) tellsAI(id string) bool {
+	return !a.running(id) && a.dirs.checked && a.dirs.tools.Problem(a.agentFor(id)) == directions.Ready
+}
+
+// heardBoard tells direction id's AI in a round what the reader left for it on the board, as Artideck marked it (mark,
+// read as the board changed at changed; err when it could not be read): comments or choices not told before.
+func (a *App) heardBoard(id string, changed time.Time, mark string, err error) {
+	p := a.dirPage(id)
+	d, gerr := a.dirStore().Get(id)
+	// Not read, or a round of it began meanwhile, or a note about one stands: the change is looked at again.
+	if err != nil || gerr != nil || changed.Before(p.seen) || a.running(id) || p.fail.title != "" || !d.Cut.IsZero() || a.waitingFor(id) {
+		return
+	}
+	p.seen = changed
+	if mark == "" || mark == d.Told {
+		return
+	}
+	a.enqueue(dirJob{id: id, message: directions.FeedbackRound(), kind: feedbackJob, mark: mark})
+}
+
+// readChoices asks Artideck, off the window's thread, what the reader chose on the board in folder, and gives when it
+// asked.
+func readChoices(tools directions.Tools, folder string) (directions.Choices, time.Time, error) {
+	asked := time.Now()
+	ch, err := directions.ReadChoices(context.Background(), tools, folder)
+	return ch, asked, err
+}
+
+// boardChoices are what the reader chose on direction id's board, as last told: read from its folder the first time
+// they are wanted, before Artideck is asked.
+func (a *App) boardChoices(id string) directions.Choices {
+	p := a.dirPage(id)
+	if !p.boardRead {
+		p.board, p.boardRead = directions.KeptChoices(a.dirStore().Folder(id)), true
+	}
+	return p.board
+}
+
+// keepChoices has the replies show the choices on direction id's board as Artideck told them (read), asked at asked,
+// unless they show what it told since; kept in its folder when that changes what is kept (Merge).
+func (a *App) keepChoices(id string, read directions.Choices, asked time.Time) {
+	p := a.dirPage(id)
+	was := a.boardChoices(id)
+	if asked.Before(p.boardAt) {
+		return
+	}
+	p.boardAt = asked
+	if p.handing != "" && !p.submitting && !p.handedAt.IsZero() && !asked.Before(p.handedAt) && !read.Rounds[p.handing].Submitted.IsZero() {
+		p.handing = "" // submitted: what Artideck tells shows it
+	}
+	now := was.Merge(read)
+	before, _ := json.Marshal(was)
+	after, _ := json.Marshal(now)
+	if bytes.Equal(before, after) {
+		return
+	}
+	p.board = now
+	// Kept one after another, as they were told: an older one never lands over a newer one.
+	folder, prev, done := a.dirStore().Folder(id), p.keeping, make(chan struct{})
+	p.keeping = done
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		directions.KeepChoices(folder, now)
+	}()
+}
+
+// chooseBoard chooses board in choice group group of direction id's board, as the reader does on the board itself:
+// shown chosen at once (picking), until Artideck has it. It is the reader's click on the board's own radio for it, in
+// the board's page, so that Artideck keeps it as the reader's choice, as it keeps one made there; with the page not
+// showing this direction's board, the command line chooses it, which Artideck keeps as the agent's. The choices made
+// go to Artideck one after another, in the order they were made, and each counts as made once Artideck tells it as the
+// reader's choice, not as the board it recommends. Artideck not taking one, or not telling it, the reply shows the
+// choice as it was, the bottom notice says so, and a round to be handed over with it is not.
+func (a *App) chooseBoard(id, group, board string) {
+	p := a.dirPage(id)
+	if p.picking == nil {
+		p.picking, p.picks = map[string]string{}, map[string]int{}
+	}
+	p.picking[group] = board
+	p.picks[group]++
+	pick := p.picks[group]
+	tools, folder := a.dirs.tools, a.dirStore().Folder(id)
+	var view *mygo.WebView
+	link := p.link
+	if v := a.dirs.web; v != nil && !v.IsDestroyed() && link != "" && a.dirs.webOf == link {
+		view = v
+	}
+	prev, done := p.choosing, make(chan struct{})
+	p.choosing = done
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev // the one made before it, gone to Artideck first
+		}
+		kept := func(ch directions.Choices) bool { g := ch.Groups[group]; return g.Board == board && !g.Recommended }
+		var inPage bool
+		var err error
+		if view != nil && directions.BoardInChoiceGroup(folder, group, board) {
+			inPage, err = chooseInPage(view, boardEmbed(link), board)
+		}
+		// Fall back only if the page reports that it did not click. If the call failed, the click may have reached it.
+		if !inPage && err == nil {
+			err = directions.Choose(context.Background(), tools, folder, group, board)
+		}
+		ch, asked, cerr := readChoices(tools, folder)
+		for i := 0; inPage && i < 6 && (cerr != nil || !kept(ch)); i++ {
+			time.Sleep(250 * time.Millisecond)
+			ch, asked, cerr = readChoices(tools, folder)
+		}
+		switch {
+		case cerr == nil && kept(ch):
+			err = nil // The choice was confirmed even if the click's reply did not reach us.
+		case err == nil && cerr != nil:
+			err = cerr
+		case err == nil:
+			err = errors.New("the board did not confirm the choice")
+		}
+		a.post(func() {
+			latest := p.picks[group] == pick
+			if latest {
+				delete(p.picking, group)
+			}
+			if cerr == nil {
+				a.keepChoices(id, ch, asked)
+			}
+			if err != nil && !latest {
+				return // another chosen since: that one says how it went
+			}
+			if err != nil {
+				log.Printf("direction %s: choose %s in %s: %v", id, board, group, err)
+				a.notify(locales.DirectionBoardRefused(), nil, nil)
+				if !p.submitting {
+					p.handing = ""
+				}
 				return
 			}
-			p.seen = changed
-			if mark == "" || mark == d.Told {
+			a.submitChosen(id)
+		})
+	}()
+}
+
+// chooseInPage clicks the radio in the expected embed. The web view can still be showing the previous direction.
+// An Eval error leaves the outcome uncertain, so the caller can confirm it without issuing another write.
+func chooseInPage(v *mygo.WebView, embed, board string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), coverMost)
+	defer cancel()
+	got, err := v.Page().EvalContext(ctx, chooseRadio(embed, board))
+	clicked, _ := got.(bool)
+	return clicked || err != nil, err
+}
+
+func chooseRadio(embed, board string) string {
+	wanted, _ := json.Marshal(embed)
+	label, _ := json.Marshal(board)
+	return fmt.Sprintf(`(() => {
+		const wanted = new URL(%s), current = new URL(location.href), at = wanted.searchParams.get('at');
+		// Artideck redirects the named embed to the board's canonical ID.
+		if (!at || current.origin !== wanted.origin || current.searchParams.get('at') !== at ||
+			(current.pathname !== wanted.pathname && current.pathname !== '/embed' + at)) return false;
+		const r = document.querySelector('[data-choice-radio="' + CSS.escape(%s) + '"]');
+		if (!r || r.disabled) return false;
+		if (r.getAttribute('aria-checked') !== 'true') r.click();
+		return true;
+	})();`, wanted, label)
+}
+
+// handOver submits round of direction id's board, as its 提交 bar does: what the reader chose there goes to the AI, which
+// draws the next round, as for a round submitted on the board. The reply shows it handed over at once (handing); it
+// goes once the choices made from the replies have (submitChosen).
+func (a *App) handOver(id, round string) {
+	p := a.dirPage(id)
+	if round == "" || p.handing != "" {
+		return
+	}
+	p.handing, p.handedAt = round, time.Time{}
+	a.submitChosen(id)
+}
+
+// submitChosen submits the round of direction id's board being handed over from its replies (handing), once no choice
+// made from them is on its way to Artideck: what goes is what was chosen. Submitted, the AI is told in a round
+// (heardBoard); Artideck not taking it, the reply shows the round as it was, and the bottom notice says so.
+func (a *App) submitChosen(id string) {
+	p := a.dirPage(id)
+	if p.handing == "" || p.submitting || len(p.picking) > 0 {
+		return
+	}
+	p.submitting = true
+	round, tools, folder := p.handing, a.dirs.tools, a.dirStore().Folder(id)
+	go func() {
+		err := directions.Submit(context.Background(), tools, folder, round)
+		changed := directions.BoardChanged(folder)
+		ch, asked, cerr := readChoices(tools, folder)
+		a.post(func() {
+			p.submitting, p.handedAt = false, asked
+			if err != nil {
+				log.Printf("direction %s: submit %s: %v", id, round, err)
+				p.handing = ""
+				a.notify(locales.DirectionBoardRefused(), nil, nil)
 				return
 			}
-			a.enqueue(dirJob{id: id, message: directions.FeedbackRound(), kind: feedbackJob, mark: mark})
+			if cerr == nil {
+				a.keepChoices(id, ch, asked)
+			}
+			if !a.tellsAI(id) {
+				return
+			}
+			// The AI is told now, whatever the page does meanwhile: a look at the board begun before it was submitted
+			// read it as it was, and the page left looks no more (lookAtBoard). Told twice, it goes once (heardBoard).
+			go func() {
+				mark, err := directions.Feedback(context.Background(), tools, folder)
+				a.post(func() { a.heardBoard(id, changed, mark, err) })
+			}()
 		})
 	}()
 }
@@ -2897,6 +3287,142 @@ func (a *App) renameDirection(id, name string) {
 		return
 	}
 	a.reloadDirs()
+}
+
+// drawing tells whether direction id is being drawn: its round under way, or the version that round drew being kept
+// (keepRound). It cannot be deleted meanwhile (deleteDirection).
+func (a *App) drawing(id string) bool {
+	if r := a.dirs.run; r != nil && r.job.id == id {
+		return true
+	}
+	p := a.dirs.pages[id]
+	return p != nil && p.ended != nil
+}
+
+// jobAt is a round waiting, with its place in a snapshot of its line.
+type jobAt struct {
+	job           dirJob
+	before, after []dirJob
+}
+
+func takeJobs(q *[]dirJob, id string) (out []jobAt) {
+	var order []dirJob
+	for i, j := range *q {
+		if j.id == id {
+			if order == nil {
+				order = slices.Clone(*q)
+			}
+			out = append(out, jobAt{j, order[:i], order[i+1:]})
+		}
+	}
+	*q = slices.DeleteFunc(*q, func(j dirJob) bool { return j.id == id })
+	return out
+}
+
+// putJobs restores the order relative to jobs still waiting, ahead of jobs added meanwhile.
+func putJobs(q *[]dirJob, js []jobAt) {
+	for _, j := range js {
+		at := 0
+		for _, earlier := range j.before {
+			at = max(at, slices.Index(*q, earlier)+1)
+		}
+		for _, next := range j.after {
+			if i := slices.Index(*q, next); i >= 0 {
+				at = i
+				break
+			}
+		}
+		*q = slices.Insert(*q, at, j.job)
+	}
+}
+
+// deleteDirection deletes direction id at once, unasked (PAGES.md 方向 删除): its folder goes to the bin
+// (directions.Store.Delete), its rounds waiting leave their lines, and the index closes up over its row (listMove), the
+// row after it, else the one before, shown in its place when it was the one shown. Deleted on its own page, the page
+// goes back to the 方向 tab, going as it showed (gone). Its notice offers 撤销, which puts it back where it stood with its
+// rounds waiting, shown again when it was, wherever the reader is; once 撤销 is gone, ⌘Z with it, its folder is removed
+// for good. Being drawn, it stays (drawing).
+func (a *App) deleteDirection(c *ui.Context, id string) {
+	d := a.direction(id)
+	if d == nil || a.drawing(id) {
+		return
+	}
+	store := a.dirStore()
+	if err := store.Delete(id); err != nil {
+		a.fail(err.Error())
+		return
+	}
+	going, done := a.dirGroups() // as the index has them, before it changes
+	order := slices.Concat(going, done)
+	inside := a.page == (page{kind: "direction", id: id})
+	shown := inside || a.peekDirection(order) == d
+	queued, held := takeJobs(&a.dirs.queue, id), takeJobs(&a.dirs.waiting, id)
+	if a.dirs.openFor == id {
+		a.dirs.openFor = ""
+	}
+	a.reloadDirs()
+	if shown {
+		next := ""
+		if at := slices.Index(order, d); at+1 < len(order) {
+			next = order[at+1].ID
+		} else if at > 0 {
+			next = order[at-1].ID
+		}
+		a.dirs.peek = next
+		if a.kbd {
+			a.dirs.focus = next
+		}
+	}
+	if inside {
+		a.dirs.gone = d
+		a.goTo(c, page{kind: "directions"}, motion.Back, nil)
+	}
+	kept := false // put back, or not to be removed for good
+	a.toast.add(toastItem{text: locales.DirectionDeleted(d.Name), onUndo: func() {
+		kept = true // one not put back stays in the bin until Trie opens again
+		if err := store.Restore(id); err != nil {
+			a.fail(err.Error())
+			return
+		}
+		putJobs(&a.dirs.queue, queued)
+		putJobs(&a.dirs.waiting, held)
+		a.reloadDirs()
+		if shown {
+			a.dirs.peek = id
+			if a.kbd {
+				a.dirs.focus = id
+			}
+		}
+		a.nextRound()
+	}, onEnd: func() {
+		if a.dirs.gone == d {
+			a.dirs.gone = nil
+		}
+		if !kept {
+			delete(a.dirs.pages, id)
+			delete(a.dirs.covers, id)
+			prefix := filepath.Join(store.Folder(id), "thumbs") + string(filepath.Separator)
+			maps.DeleteFunc(a.dirs.thumbs, func(path string, _ *dirThumb) bool { return strings.HasPrefix(path, prefix) })
+			go store.Purge(id)
+		}
+	}})
+}
+
+// deleteItem is 删除 in a menu of direction id's (DESIGN.md 菜单), in the danger colour as 取消订阅 is: it deletes the
+// direction at once (deleteDirection). While it is drawn it cannot, and says why where it is pointed at and read out:
+// the tip on what holds it, as MyGo gives a disabled element none.
+func (a *App) deleteItem(c *ui.Context, m ui.MenuParts, id string) {
+	if !a.drawing(id) {
+		if a.menuItem(c, m.Item(), locales.DirectionDelete(), true, "").Clicked() {
+			a.deleteDirection(c, id)
+		}
+		return
+	}
+	hold := ui.Column(c.Key("delete")).FillWidth()
+	hold.Children(func() {
+		a.menuItem(c, m.Item(), locales.DirectionDelete(), true, "").Disabled(true).Description(locales.DirectionDeleteDrawing())
+	})
+	a.tip(c, hold, locales.DirectionDeleteDrawing(), false)
 }
 
 // directionKeys: ⌘\ folds or unfolds the sheet; Esc stops the round under way, else leaves.

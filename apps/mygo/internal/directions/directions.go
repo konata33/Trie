@@ -227,7 +227,8 @@ func (s *Store) Get(id string) (*Direction, error) {
 	return &d, nil
 }
 
-// List is every direction, the last changed first. A folder without a record it can read is passed over.
+// List is every direction, the last changed first. A folder without a record it can read is passed over, as is the bin
+// the deleted wait in.
 func (s *Store) List() ([]*Direction, error) {
 	ents, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -249,10 +250,43 @@ func (s *Store) List() ([]*Direction, error) {
 	return out, nil
 }
 
-// Delete removes direction id and its folder.
+// bin is the folder among the directions' that a deleted direction waits in, whole, until it is put back (Restore) or
+// removed for good (Purge): named as no direction can be, so that List and Get pass it over.
+const bin = ".deleted"
+
+// Delete puts direction id's folder in the bin.
 func (s *Store) Delete(id string) error {
 	if !validID(id) {
 		return ErrNoDirection
 	}
-	return os.RemoveAll(s.Folder(id))
+	if err := os.MkdirAll(filepath.Join(s.dir, bin), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(s.Folder(id), filepath.Join(s.dir, bin, id))
 }
+
+// Restore puts direction id back from the bin, as it was deleted. A folder made at its place since, without its
+// record, as Artideck starting for it as it was deleted makes one (Mark), is no direction: it gives way.
+func (s *Store) Restore(id string) error {
+	if !validID(id) {
+		return ErrNoDirection
+	}
+	if _, err := s.Get(id); errors.Is(err, ErrNoDirection) {
+		os.RemoveAll(s.Folder(id))
+	}
+	return os.Rename(filepath.Join(s.dir, bin, id), s.Folder(id))
+}
+
+// Purge removes direction id from the bin for good, and any folder made at its place since without its record.
+func (s *Store) Purge(id string) error {
+	if !validID(id) {
+		return ErrNoDirection
+	}
+	if _, err := s.Get(id); errors.Is(err, ErrNoDirection) {
+		os.RemoveAll(s.Folder(id))
+	}
+	return os.RemoveAll(filepath.Join(s.dir, bin, id))
+}
+
+// PurgeAll empties the bin: what is left in it was deleted as Trie last ran, never put back.
+func (s *Store) PurgeAll() error { return os.RemoveAll(filepath.Join(s.dir, bin)) }

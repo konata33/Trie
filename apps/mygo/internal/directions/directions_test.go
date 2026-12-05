@@ -58,9 +58,71 @@ func TestStore(t *testing.T) {
 	if _, err := os.Stat(s.Folder(a.ID)); !os.IsNotExist(err) {
 		t.Errorf("folder left: %v", err)
 	}
-	// A folder without a record it can read is passed over.
+	// A folder without a record it can read is passed over, as is the bin the one deleted waits in.
 	os.MkdirAll(filepath.Join(filepath.Dir(s.Folder(b.ID)), "0badc0de"), 0o755)
 	if list, _ := s.List(); len(list) != 1 || list[0].ID != b.ID {
 		t.Errorf("list %v", list)
+	}
+}
+
+// A direction deleted waits in the bin, out of List and Get, until it is put back whole, a folder made at its place
+// meanwhile giving way, or removed for good; Trie opening again empties the bin.
+func TestDeleteRestore(t *testing.T) {
+	s := Open(t.TempDir())
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	a, _ := s.New("设置页", []Ref{{ID: "art-1", Added: at}}, at)
+	b, _ := s.New("首页", nil, at.Add(time.Minute))
+	ids := func() (out []string) {
+		list, err := s.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range list {
+			out = append(out, d.ID)
+		}
+		return out
+	}
+	if err := s.Delete(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); len(got) != 1 || got[0] != b.ID {
+		t.Errorf("deleted, listed %v", got)
+	}
+	if _, err := s.Get(a.ID); !errors.Is(err, ErrNoDirection) {
+		t.Errorf("deleted, read back: %v", err)
+	}
+	// Artideck starting for it as it went makes its folder again; put back, it is as it was, the last changed after b.
+	if err := Mark(s.Folder(a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restore(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); len(got) != 2 || got[0] != b.ID || got[1] != a.ID {
+		t.Errorf("put back, listed %v", got)
+	}
+	if got, err := s.Get(a.ID); err != nil || got.Name != "设置页" || len(got.Refs) != 1 {
+		t.Errorf("put back %+v, %v", got, err)
+	}
+	// Removed for good, it cannot be put back; the rest stay.
+	s.Delete(b.ID)
+	if err := s.Purge(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restore(b.ID); err == nil {
+		t.Error("put back once removed for good")
+	}
+	if got := ids(); len(got) != 1 || got[0] != a.ID {
+		t.Errorf("one removed for good, listed %v", got)
+	}
+	s.Delete(a.ID)
+	if err := s.PurgeAll(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(s.Folder(a.ID)), bin)); !os.IsNotExist(err) {
+		t.Errorf("bin left: %v", err)
+	}
+	if got := ids(); len(got) != 0 {
+		t.Errorf("bin emptied, listed %v", got)
 	}
 }

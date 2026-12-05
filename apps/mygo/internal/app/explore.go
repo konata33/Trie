@@ -96,6 +96,8 @@ type exPic struct {
 	// The list (exploreState.lists) it was last asked for under: one that could not be had is asked for again under
 	// the next, the service answering as its own retry has it.
 	list int
+	// was: a ground baked before at another size, shown in its place until it is baked (ground).
+	was *exPic
 }
 
 // roomMove is the rooms on their spring, from where they were toward room
@@ -150,12 +152,14 @@ type exploreState struct {
 
 	room   int
 	scroll ui.ScrollState
-	shown  [2]int
-	endY   [2]float32 // where each stream's end was when its last batch came
-	move   *roomMove
-	pull   float32 // how far the fingers pull the rooms
-	sw     swipe
-	x      float32 // where the track is (the frame before)
+	// rest is the page's measures as the sidebar last rested: a stream out of view keeps them while it moves (room).
+	rest  exGeometry
+	shown [2]int
+	endY  [2]float32 // where each stream's end was when its last batch came
+	move  *roomMove
+	pull  float32 // how far the fingers pull the rooms
+	sw    swipe
+	x     float32 // where the track is (the frame before)
 
 	lead     int
 	leadLeft time.Duration // the lead's work: how long it has held
@@ -753,24 +757,35 @@ func (a *App) fullShot(e *explore.Entry) *exPic {
 // off the window's thread for its size, in steps of 16 so that a window
 // being resized does not bake one at every step; nil until it is. Each kind
 // of a writer's ground is kept at one size: baked for the next, it lets go
-// of the last. One that could not be baked is baked again under the next
+// of the last, which shows in its place, stretched to the box, until it is
+// baked, as it does where it cannot be; baked, it comes in over it (under).
+// While the sidebar moves, the content area changing width in every frame,
+// the ground there is stands in for every size: baked for the box once the
+// sidebar rests. One that could not be baked is baked again under the next
 // list, as a picture is asked for again (picture).
 func (a *App) ground(e *explore.Entry, kind groundKind, w, h float32) *exPic {
 	ex, svc, id, post := a.ex, a.opt.Explore, e.ID, shotPost(e)
 	w, h = float32(math.Ceil(float64(w)/16)*16), float32(math.Ceil(float64(h)/16)*16)
 	of := "ground:" + strconv.Itoa(int(kind)) + ":" + shotKey(e)
 	key := of + ":" + strconv.Itoa(int(w)) + "x" + strconv.Itoa(int(h))
+	if cur := ex.pics[ex.grounds[of]]; a.side.moving && cur != nil {
+		return cur.shown()
+	}
 	p := ex.pics[key]
 	if p != nil && !(failed(p) && p.list != ex.lists) || a.warming {
-		return p
+		return p.shown()
 	}
 	if p == nil {
 		if ex.grounds == nil {
 			ex.grounds = map[string]string{}
 		}
+		was := ex.pics[ex.grounds[of]].shown()
+		if was != nil && was.bmp != nil {
+			was = &exPic{bmp: was.bmp, at: was.at} // Only the picture drawn under the next one is needed.
+		}
 		delete(ex.pics, ex.grounds[of])
 		ex.grounds[of] = key
-		p = &exPic{}
+		p = &exPic{was: was}
 		ex.pics[key] = p
 	}
 	p.list = ex.lists
@@ -782,9 +797,35 @@ func (a *App) ground(e *explore.Entry, kind groundKind, w, h float32) *exPic {
 				got.bmp = ui.NewBitmap(bakeGround(img, kind, w, h))
 			}
 		}
-		return func() { *p = *got }
+		return func() {
+			if was := p.was; was != nil && was.bmp != nil {
+				got.was = was // under it as it comes in (under), or in its place if it could not be baked
+			}
+			*p = *got
+		}
 	})
+	return p.shown()
+}
+
+// shown is p, or while it is being baked, or could not be, the ground baked before it at another size (ground).
+func (p *exPic) shown() *exPic {
+	if p != nil && p.bmp == nil && p.was != nil {
+		return p.was
+	}
 	return p
+}
+
+// under is the ground baked before p at another size (ground), shown under p while p comes in over it, k of the way:
+// the one picture turns into the other where it stands. nil once p has come in, or with none.
+func (p *exPic) under(k float32) *exPic {
+	if p.bmp == nil || p.was == nil || p.was.bmp == nil {
+		return nil
+	}
+	if k >= 1 {
+		p.was = nil
+		return nil
+	}
+	return p.was
 }
 
 // groundOf is the key of the picture a ground's key (ground) is baked from, ""
@@ -889,17 +930,23 @@ type exGeometry struct {
 	cw, w, front, picks, doors float32
 }
 
+// exGeometry is the page's measures in this frame's window, its content area as wide as the window less the sidebar's
+// room in this frame: as the sidebar moves, and as it goes or comes at once, the page is laid out for the width the
+// content area takes in the same frame, not for the one it had in the frame before.
 func (a *App) exGeometry(c *ui.Context) exGeometry {
 	_, winH := c.Size()
-	return a.geometryAt(winH)
+	return a.geometryOf(a.contentW(c), winH)
 }
 
-// geometryAt is the page's measures in a window winH high. With doors, the
+// geometryAt is the page's measures in a window winH high, the content area as wide as it was laid out (geometryOf).
+func (a *App) geometryAt(winH float32) exGeometry { return a.geometryOf(a.area.W, winH) }
+
+// geometryOf is the page's measures with a content area areaW wide in a window winH high. With doors, the
 // design room's front page is the first screen: its picks, no lower than
 // 480, and its doors under them, 130 to 180 high, fill the window to exSill
 // above its foot; the writing room's is as high.
-func (a *App) geometryAt(winH float32) exGeometry {
-	cw := a.area.W - 2*exPad
+func (a *App) geometryOf(areaW, winH float32) exGeometry {
+	cw := areaW - 2*exPad
 	g := exGeometry{cw: cw, w: cw - exShift, front: max(600, min(winH-130, 920))}
 	g.picks = g.front
 	if n := len(a.doorKinds()); n > 0 {
@@ -937,6 +984,9 @@ func (a *App) explorePage(c *ui.Context, live bool) {
 		return
 	}
 	g := a.exGeometry(c)
+	if !a.side.moving {
+		ex.rest = g
+	}
 	if live && ex.enter {
 		if ex.enterAt.IsZero() {
 			ex.enterAt = c.Now()
@@ -1165,7 +1215,7 @@ func (a *App) room(c *ui.Context, g exGeometry, room int, live, both bool, p flo
 			if room == design {
 				a.designFront(c, g, on, live)
 			} else {
-				a.frontPaper(c, g, on)
+				a.frontPaper(c, g, on, a.side.moving && !on && !both)
 			}
 			dim(c, o)
 		})
@@ -1188,11 +1238,19 @@ func (a *App) room(c *ui.Context, g exGeometry, room int, live, both bool, p flo
 		case both && !on:
 			part.Translate(away, 0)
 		}
+		// While the sidebar moves, the content area widening or narrowing in every frame, a stream out of view keeps
+		// the measures it had at rest: the room away cut back to its front page, or the stream below the window's foot,
+		// as the frame before laid it out. Laid out anew at every step, as what shows is, its words would hold up every
+		// frame for nothing; it takes the new measures once the sidebar rests.
+		sg := g
+		if b := part.LayoutBounds(); a.side.moving && ex.rest.w > 0 && (!on && !both || b.H > 0 && b.Y >= a.area.Y+a.area.H) {
+			sg = ex.rest
+		}
 		part.Children(func() {
 			if room == design {
-				a.siteStream(c, g, live && on)
+				a.siteStream(c, sg, live && on)
 			} else {
-				a.coverStream(c, g, live && on)
+				a.coverStream(c, sg, live && on)
 			}
 			dim(c, o)
 		})

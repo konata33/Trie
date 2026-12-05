@@ -163,9 +163,10 @@ func containsArticle(arts []*library.Article, id string) bool {
 }
 
 // band is the 52 band every page starts with (ui/page PageBand): something
-// on the left, controls on the right; 32 under it.
+// on the left, clear of the sidebar's button, controls on the right; 32 under it.
 func (a *App) band(c *ui.Context, left, right func()) {
-	ui.Row(c.Key("band")).MinHeight(52).FillWidth().Padding(14, 0, 6, 0).Margin(0, 0, 32, 0).Gap(8).AlignItems(ui.Center).ZIndex(3).Children(func() {
+	row := ui.Row(c.Key("band")).MinHeight(52).FillWidth().Padding(14, 0, 6, 0)
+	a.clearOfSide(c, row).Margin(0, 0, 32, 0).Gap(8).AlignItems(ui.Center).ZIndex(3).Children(func() {
 		left()
 		ui.Box(c).Grow(1)
 		right()

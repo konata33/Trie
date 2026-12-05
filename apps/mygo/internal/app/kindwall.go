@@ -195,7 +195,7 @@ func (a *App) kindPage(c *ui.Context, k string, from []page, live bool) {
 	if !ok {
 		l = wallLooks["portfolio"]
 	}
-	w := min(1200, a.area.W) - 64
+	w := min(1200, a.contentW(c)) - 64
 	cols := l.cols
 	batch := cols * 4
 	sc := ui.Scroll(c.Key("scroll")).TrackScroll(&kw.scroll).Grow(1).FillWidth().Scrollbars(false)
@@ -417,9 +417,7 @@ func (a *App) kindIndex(c *ui.Context, kw *kindWall, w float32, live bool, run u
 		a.control(strip) // held at the page's top, under the window's drag strip
 		// Scrolling sideways, it fades over 32 at an edge with more past it, as much as there is up to 32.
 		if s := kw.strip; s.MaxX > 0 {
-			l, r, e := min(1, s.X/32), min(1, (s.MaxX-s.X)/32), 32/(w+16)
-			strip.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{{Color: theme.Text.Alpha(1 - l), At: 0},
-				{Color: theme.Text, At: e}, {Color: theme.Text, At: 1 - e}, {Color: theme.Text.Alpha(1 - r), At: 1}}})
+			fadeOut(strip, min(1, s.X/32), min(1, (s.MaxX-s.X)/32), 32/(w+16), true)
 		}
 		// One picked, or come to from the keys, within 32 of the strip's edges comes to its middle, clear of the fade.
 		reveal := func(b ui.Element, glide bool) {

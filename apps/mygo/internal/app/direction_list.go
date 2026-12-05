@@ -60,10 +60,19 @@ func (a *App) peekDirection(order []*directions.Direction) *directions.Direction
 // dirIndex is the index: the paper a direction's sheet is on, as wide, as tall as its rows and no taller than tall,
 // the page's room. The directions in progress, then those finalized, each kind under its name in small type and a list
 // of its own. Past its height it scrolls, fading at an edge with more past it. The selected light rests under the row
-// shown beside it and slides to the next one shown (slideGround).
+// shown beside it and slides to the next one shown (slideGround). A row deleted, or a kind's last, shrinks and fades
+// where it stood as the rest close up; put back, it grows out of its place as they make room (listMove); the paper's
+// height goes with them, at once as the window changes size.
 func (a *App) dirIndex(c *ui.Context, going, done []*directions.Direction, shown string, tall float32, live bool) {
 	sheet := ui.Column(c.Key("index")).Width(sheetW).MaxHeight(tall).AlignSelf(ui.Start).Shrink(0).Radius(12).Background(theme.Surface).
 		InsetShadow(0, 0, 0, 1, theme.LineSoft).ClipX().ClipY()
+	was := ui.Local(sheet, "tall", func() float32 { return tall })
+	grows := ui.ElementTransition{Animation: &motion.Carry, Height: true}
+	if a.kbd || *was != tall {
+		grows = motion.Instant(grows)
+	}
+	*was = tall
+	sheet.Transition(a.tr(c, grows))
 	// The pointer moved over the sheet, rather than the rows scrolling under it where it rests.
 	px, py, over := sheet.PointerPosition()
 	moved := over && [2]float32{px, py} != a.dirs.pointer
@@ -72,15 +81,17 @@ func (a *App) dirIndex(c *ui.Context, going, done []*directions.Direction, shown
 	}
 	sheet.Children(func() {
 		a.aura(c)
-		sc := ui.Scroll(c.Key("rows")).TrackScroll(&a.dirs.scroll).Shrink(1).MinHeight(0).FillWidth().Scrollbars(false)
+		// Filling the paper as its height goes to the rows', so that a row on its way is not cut short of it.
+		sc := ui.Scroll(c.Key("rows")).TrackScroll(&a.dirs.scroll).Grow(1).Shrink(1).MinHeight(0).FillWidth().Scrollbars(false)
 		fadeEdges(sc, a.dirs.scroll)
 		sc.Children(func() {
 			col := ui.Column(c.Key("groups")).FillWidth().Padding(8, 8, 12, 8)
 			col.Children(func() {
 				var at ui.Rect
+				moves := a.listMove(c, a.kbd)
 				group := func(key, name string, list []*directions.Direction, final bool, top float32) {
 					rows := func() {
-						ui.Column(c.Key(key)).FillWidth().Role(ui.RoleList).Label(name).Children(func() {
+						ui.Column(c.Key(key)).FillWidth().Role(ui.RoleList).Label(name).Transition(moves).Children(func() {
 							for _, d := range list {
 								if r := a.indexRow(c, d, final, d.ID == shown, moved, live); d.ID == shown {
 									at = r
@@ -92,14 +103,15 @@ func (a *App) dirIndex(c *ui.Context, going, done []*directions.Direction, shown
 						return d.ID == a.dirs.run.job.id
 					})
 					// The kind's name heads its rows with how many there are, the loading mark after while one is drawn.
-					ui.Row(c.Key(key+":head")).Gap(8).Margin(top+2, 0, 8, 10).AlignItems(ui.Center).AccessHidden(true).Children(func() {
-						ui.Text(c, name).FontSize(theme.Item).LineHeight(22.0 / 15).FontWeight(600).TextColor(theme.Text)
-						ui.Text(c, strconv.Itoa(len(list))).FontSize(theme.Item).LineHeight(22.0 / 15).TextColor(theme.Muted).
-							FontFeatures(theme.Numbers)
-						if drawing {
-							a.loading(c, 12).TextColor(theme.Text2)
-						}
-					})
+					ui.Row(c.Key(key+":head")).Gap(8).Margin(top+2, 0, 8, 10).AlignItems(ui.Center).AccessHidden(true).Transition(moves).
+						Children(func() {
+							ui.Text(c, name).FontSize(theme.Item).LineHeight(22.0 / 15).FontWeight(600).TextColor(theme.Text)
+							ui.Text(c, strconv.Itoa(len(list))).FontSize(theme.Item).LineHeight(22.0 / 15).TextColor(theme.Muted).
+								FontFeatures(theme.Numbers)
+							if drawing {
+								a.loading(c, 12).TextColor(theme.Text2)
+							}
+						})
 					rows()
 				}
 				if len(going) > 0 {
@@ -118,12 +130,11 @@ func (a *App) dirIndex(c *ui.Context, going, done []*directions.Direction, shown
 	})
 }
 
-// fadeEdges fades sc, what scrolls on a sheet, scrolled as st says, over indexFade at an edge with more past it.
+// fadeEdges fades sc, what scrolls on a sheet, scrolled as st says, over indexFade at an edge with more past it, as
+// much as there is past it up to indexFade (fadeOut).
 func fadeEdges(sc ui.Element, st ui.ScrollState) {
 	if vh := sc.LayoutBounds().H; st.MaxY > 0 && vh > 0 {
-		t, b, e := min(1, st.Y/indexFade), min(1, (st.MaxY-st.Y)/indexFade), indexFade/vh
-		sc.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: theme.Text.Alpha(1 - t), At: 0},
-			{Color: theme.Text, At: e}, {Color: theme.Text, At: 1 - e}, {Color: theme.Text.Alpha(1 - b), At: 1}}})
+		fadeOut(sc, min(1, st.Y/indexFade), min(1, (st.MaxY-st.Y)/indexFade), indexFade/vh, false)
 	}
 }
 
@@ -133,15 +144,20 @@ type dirIndexGround struct{}
 // indexRow is a direction on the index, an item of its kind's list round the button that opens it: its board's
 // picture, small, standing as another's page does; what was first asked (its name, once renamed) and under it where it
 // stands, the loading mark before a round under way's. Pointed at, or reached from the keys, it is the one the board
-// beside the index shows; the whole row opens it. It returns where it was laid out, for the light under the one shown.
+// beside the index shows; the whole row opens it. Right-clicked, its menu has 删除 alone (deleteItem). It returns where it
+// was laid out, for the light under the one shown.
 func (a *App) indexRow(c *ui.Context, d *directions.Direction, final, shown, moved, live bool) (at ui.Rect) {
-	ui.Box(c.Key("dir:" + d.ID)).FillWidth().Role(ui.RoleListItem).Children(func() {
+	ui.Box(c.Key("dir:" + d.ID)).FillWidth().Role(ui.RoleListItem).Transition(a.listMove(c, a.kbd)).Children(func() {
 		b := ui.ButtonBase(c.Key("open")).Label(d.Name).FillWidth().Row().Gap(12).Padding(8, 10).Radius(6).AlignItems(ui.Center).
 			FocusRing(false).AccessSelected(shown)
 		if b.FocusVisible() {
 			b.FocusRing(true).FocusRingOffset(-2)
 		}
 		if live {
+			if a.layers.dialog == nil && a.dirs.form == nil && !a.layers.sheet && a.layers.menu == "" && (b.Shortcut(0, ui.KeyBackspace) || b.Shortcut(0, ui.KeyDelete)) && !c.ShortcutRepeated() {
+				a.deleteDirection(c, d.ID)
+				return
+			}
 			if a.dirs.focus == d.ID {
 				b.Focus()
 				a.dirs.focus = ""
@@ -165,6 +181,20 @@ func (a *App) indexRow(c *ui.Context, d *directions.Direction, final, shown, mov
 				open = a.dirs.peek
 			}
 			a.openDirection(c, open)
+		}
+		if live {
+			slot := "dir-row:" + d.ID
+			open := a.layers.menu == slot
+			m := ui.ContextMenuBase(c, b, &open)
+			m.Popup(func(panel ui.Element) {
+				a.menuPanel(c, panel)
+				// One Esc closes it, before the tip on a 删除 that cannot be chosen, the layer on top, would take it.
+				if panel.Shortcut(0, ui.KeyEscape) {
+					open = false
+				}
+				a.deleteItem(c, m, d.ID)
+			})
+			a.layers.menu = keepOpen(a.layers.menu, slot, open)
 		}
 		state, doing := a.standing(d, final)
 		when := ago(d.Updated)
@@ -706,7 +736,7 @@ func (a *App) dirCode(c *ui.Context, id string) {
 }
 
 // directionsKeys: J and ↓, K and ↑ walk the index, the board beside it following; Enter opens the direction shown, a
-// row with the focus taking it through its button.
+// row with the focus taking it through its button. Row deletion is scoped to that button (indexRow).
 func (a *App) directionsKeys(c *ui.Context) {
 	step, enter := 0, false
 	switch {
@@ -723,7 +753,8 @@ func (a *App) directionsKeys(c *ui.Context) {
 		return
 	}
 	shown := a.peekDirection(order)
-	if enter {
+	switch {
+	case enter:
 		a.openDirection(c, shown.ID)
 		return
 	}

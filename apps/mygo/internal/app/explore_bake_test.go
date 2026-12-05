@@ -106,9 +106,55 @@ func TestBakesDrawAsMasksDid(t *testing.T) {
 	})
 	ex := newExploreState()
 	baked = draw(func(c *ui.Context) {
-		ui.Image(c, ex.aura(colors, inkCover, w, h)).Fit(ui.FillBox).Absolute().Fill()
+		ui.Image(c, ex.aura(colors, inkCover, w, h, false)).Fit(ui.FillBox).Absolute().Fill()
 	})
 	if d := worst(old, baked, image.Rect(0, 0, w, h)); d > 6 {
 		t.Errorf("the halos differ by %d", d)
+	}
+}
+
+// The edge fade draws what the mask of a linear gradient it replaces drew: down to 1-start at the top and to 1-end at
+// the foot, each over reach of the height, whole between; across, at the left and the right.
+func TestEdgeFadeDrawsAsMaskDid(t *testing.T) {
+	bmp := ui.NewBitmap(bakeSample())
+	const w, h = 320, 220
+	draw := func(view func(c *ui.Context)) *image.RGBA {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Size(w, h).Background(theme.Surface).Children(func() { view(c) })
+		}, w, h)
+		tt.Frame()
+		return tt.Image()
+	}
+	start, end, reach := float32(1), float32(0.4), float32(0.2)
+	for _, across := range []bool{false, true} {
+		angle := float32(180)
+		if across {
+			angle = 90
+		}
+		old := draw(func(c *ui.Context) {
+			ui.Box(c).Absolute().Fill().MaskLinearGradient(ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{
+				{Color: theme.Text.Alpha(1 - start), At: 0}, {Color: theme.Text, At: reach}, {Color: theme.Text, At: 1 - reach},
+				{Color: theme.Text.Alpha(1 - end), At: 1}}}).Children(func() { ui.Image(c, bmp).Fit(ui.FillBox).Fill() })
+		})
+		faded := draw(func(c *ui.Context) {
+			fadeOut(ui.Box(c).Absolute().Fill(), start, end, reach, across).Children(func() { ui.Image(c, bmp).Fit(ui.FillBox).Fill() })
+		})
+		if d := worst(old, faded, old.Bounds()); d > 4 {
+			t.Errorf("across %v: the fade differs from the mask's by %d", across, d)
+		}
+	}
+}
+
+// While its box changes size in every frame, as the sidebar folds, an aura is the one baked last for its colours,
+// stretched; at rest it is baked for its box.
+func TestAuraHeldWhileMoving(t *testing.T) {
+	ex := newExploreState()
+	colors := [2]ui.Color{ui.RGB(200, 120, 60), ui.RGB(60, 120, 200)}
+	rest := ex.aura(colors, inkCover, 300, 200, false)
+	if ex.aura(colors, inkCover, 312, 200, true) != rest {
+		t.Error("moving, the aura was baked again")
+	}
+	if ex.aura(colors, inkCover, 312, 200, false) == rest {
+		t.Error("at rest, the aura was not baked for its new box")
 	}
 }

@@ -49,11 +49,12 @@ var atRest = pageLook{shows: 1, scale: 1}
 // how it showed as it was left, was; its look is how it showed as it was
 // last built.
 type leaving struct {
-	page page
-	from []page
-	move *move
-	at   time.Time
-	was  pageLook
+	page  page
+	from  []page
+	move  *move
+	at    time.Time
+	was   pageLook
+	board boardFoldLook
 	pageLook
 }
 
@@ -251,7 +252,7 @@ func (a *App) openAuthor(c *ui.Context, id string) {
 	a.chipFly[id] = false // the chip stays where it is as the face leaves it
 	a.hoverAuthor = ""
 	m := a.goTo(c, page{"author", id}, motion.Deep, []page{{kind: "home"}})
-	if m != nil && !m.kbd && !a.still(c) {
+	if m != nil && !m.kbd && !a.still(c) && a.sideSeen() {
 		m.row = true
 		a.fly("name:"+id, page{}, m.to, motion.Deep)
 	}
@@ -357,8 +358,8 @@ func (a *App) back(c *ui.Context) {
 			m.door = left.id
 		}
 	case "author":
-		// Back to the sidebar the name goes home to its row; elsewhere the page just crosses.
-		if !still && to.kind == "home" && a.exPersonOf(left.id) == nil {
+		// Back to the sidebar the name goes home to its row, the sidebar showing; elsewhere the page just crosses.
+		if !still && to.kind == "home" && a.exPersonOf(left.id) == nil && a.sideSeen() {
 			if au := a.writer(left.id); au != nil {
 				m.chip = left.id
 				a.fly("name:"+left.id, left, page{}, motion.Back)
@@ -705,11 +706,11 @@ func (a *App) flightProxies(c *ui.Context) {
 }
 
 // inSight reports whether the middle of b shows: in the content area for a page's text, in the sidebar for the
-// sidebar's.
+// sidebar's, as far as it shows in the window (side.go).
 func (a *App) inSight(where page, b ui.Rect) bool {
 	view := a.area
 	if where == (page{}) {
-		view = ui.Rect{W: a.area.X, H: a.area.Y + a.area.H}
+		view = ui.Rect{W: max(0, a.side.x+sideW), H: a.area.Y + a.area.H}
 	}
 	return centredIn(b, view)
 }

@@ -566,7 +566,10 @@ func (a *App) breathing(c *ui.Context, color ui.Color) {
 // --- The writing room's front page: a lead story, two seconds and a column
 // of briefs, all in type, each with the opening of its post (Paper).
 
-func (a *App) frontPaper(c *ui.Context, g exGeometry, on bool) {
+// frontPaper is the writing room's front page. held, the room is away past the design room's right, which shows no
+// more than the start of its lead story, as the sidebar moves: the columns past the lead keep the measures they had at
+// rest (exploreState.rest), laid out anew once the sidebar rests, as a stream out of view does (room).
+func (a *App) frontPaper(c *ui.Context, g exGeometry, on, held bool) {
 	ex := a.ex
 	items := ex.fresh
 	if len(items) == 0 {
@@ -575,6 +578,10 @@ func (a *App) frontPaper(c *ui.Context, g exGeometry, on bool) {
 	}
 	unit := (g.w - 32) / 3.3
 	widths := [3]float32{unit * 1.35, unit, unit * 0.95}
+	if held && ex.rest.w > 0 {
+		u := (ex.rest.w - 32) / 3.3
+		widths[1], widths[2] = u, u*0.95
+	}
 	ui.Row(c.Key("paper")).Height(g.front).Gap(16).Role(ui.RoleRegion).Label(locales.ExploreWritersLatest()).Children(func() {
 		cols := [3][]exFresh{items[:1], items[min(1, len(items)):min(3, len(items))], items[min(3, len(items)):min(8, len(items))]}
 		sizes := [3]string{"top", "second", "brief"}
@@ -621,7 +628,9 @@ func (a *App) story(c *ui.Context, it exFresh, size string, w, h float32, g exGe
 		switch size {
 		case "top":
 			ts, tl, lines, ex, el = 32, 1.25, 4, 17, 1.85
-			if g.cw >= 1180 {
+			// Larger in a window with room for it beside the sidebar shown, whether the sidebar shows or not: folded away,
+			// it gives the paper room, not a larger title, which does not change size as the sidebar goes or comes.
+			if g.cw+a.side.room-sideW >= 1180 {
 				ts, tl = 40, 1.15
 			}
 		case "second":
@@ -749,8 +758,18 @@ func (a *App) ink(c *ui.Context, e *explore.Entry, full *exPic, kind inkKind, w,
 			if hover {
 				o = 0.36
 			}
-			img := ui.Image(c.Key("site"), ground.bmp).Fit(ui.FillBox).Absolute().Left(0).Right(0).Bottom(0).Height(h / 2)
-			img.Opacity(img.AnimateTo("o", o, a.ease(motion.FadeIn)) * a.arrived(c, ground, motion.PictureIn))
+			at := func(img ui.Element) ui.Element {
+				return img.Fit(ui.FillBox).Absolute().Left(0).Right(0).Bottom(0).Height(h / 2)
+			}
+			k := a.arrived(c, ground, motion.PictureIn)
+			was := ground.under(k)
+			// Match the new image's fade with the old one so their combined opacity stays bounded.
+			if was != nil {
+				w := at(ui.Image(c.Key("site-was"), was.bmp))
+				w.Opacity(w.AnimateTo("o", o, a.ease(motion.FadeIn)) * (1 - k))
+			}
+			img := at(ui.Image(c.Key("site"), ground.bmp))
+			img.Opacity(img.AnimateTo("o", o, a.ease(motion.FadeIn)) * k)
 			ui.Box(c).Absolute().Fill().LinearGradient(ui.LinearGradient{Angle: 0, Stops: []ui.GradientStop{
 				{Color: theme.Scrim, At: 48 / h}, {Color: theme.Scrim.Alpha(0.85), At: 58 / h}, {Color: theme.Scrim.Alpha(0.45), At: 74 / h},
 				{Color: theme.Scrim.Alpha(0.12), At: 92 / h}, {Color: theme.Scrim.Alpha(0), At: 112 / h}}})
@@ -762,7 +781,7 @@ func (a *App) ink(c *ui.Context, e *explore.Entry, full *exPic, kind inkKind, w,
 		// The two halos, baked into one picture for the box (bakeHalos): two
 		// gradients each larger than the card cost the GPU more than the rest
 		// of it in every frame of a scroll.
-		ui.Image(c, a.ex.aura(colors, kind, w, h)).Fit(ui.FillBox).Absolute().Left(0).Top(0).Width(w).Height(h)
+		ui.Image(c, a.ex.aura(colors, kind, w, h, a.side.moving)).Fit(ui.FillBox).Absolute().Left(0).Top(0).Width(w).Height(h)
 	})
 }
 
@@ -791,10 +810,15 @@ type auraKey struct {
 }
 
 // aura is the halos of a box w×h, baked (bakeHalos) once for its colours and
-// size.
-func (ex *exploreState) aura(colors [2]ui.Color, kind inkKind, w, h float32) *ui.Bitmap {
-	k := auraKey{colors, kind, w, h}
+// size. While its box changes size in every frame (moving), as the sidebar
+// folding has it, the one baked last for its colours stands in, stretched:
+// baked again at every step, it would hold up every frame.
+func (ex *exploreState) aura(colors [2]ui.Color, kind inkKind, w, h float32, moving bool) *ui.Bitmap {
+	k, last := auraKey{colors, kind, w, h}, auraKey{colors: colors, kind: kind}
 	if b := ex.auras[k]; b != nil {
+		return b
+	}
+	if b := ex.auras[last]; moving && b != nil {
 		return b
 	}
 	// ponytail: the auras of every card shown are kept, a few kilobytes each,
@@ -803,7 +827,7 @@ func (ex *exploreState) aura(colors [2]ui.Color, kind inkKind, w, h float32) *ui
 		ex.auras = map[auraKey]*ui.Bitmap{}
 	}
 	b := ui.NewBitmap(bakeHalos(halos(colors, kind, w, h), w, h))
-	ex.auras[k] = b
+	ex.auras[k], ex.auras[last] = b, b
 	return b
 }
 
@@ -1246,8 +1270,15 @@ func (a *App) plate(c *ui.Context, e *explore.Entry, o plateOpt) ui.Element {
 			// baked for the plate's size (bakeGround).
 			if g := a.ground(e, groundCover, o.w, o.h*0.52); g != nil && g.bmp != nil {
 				gh := o.h * 0.52
-				img := ui.Image(c.Key("sharp"), g.bmp).Fit(ui.FillBox).Absolute().Opacity(a.arrived(c, g, motion.PictureIn))
-				img.Left(-o.w * (o.zoom - 1) / 2).Bottom(-gh * (o.zoom - 1) / 2).Width(o.w * o.zoom).Height(gh * o.zoom)
+				at := func(img ui.Element) ui.Element {
+					return img.Fit(ui.FillBox).Absolute().Left(-o.w * (o.zoom - 1) / 2).Bottom(-gh * (o.zoom - 1) / 2).
+						Width(o.w * o.zoom).Height(gh * o.zoom)
+				}
+				k := a.arrived(c, g, motion.PictureIn)
+				if was := g.under(k); was != nil {
+					at(ui.Image(c.Key("sharp-was"), was.bmp)).Opacity(1 - k)
+				}
+				at(ui.Image(c.Key("sharp"), g.bmp)).Opacity(k)
 			}
 			return
 		}

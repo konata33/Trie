@@ -21,12 +21,7 @@ import (
 
 var magColors = [5]ui.Color{theme.Text2, theme.Mag1, theme.Mag2, theme.Mag3, theme.Mag4}
 
-func (a *App) sidebar(c *ui.Context) {
-	side := ui.Column(c.Key("side")).Width(232).Shrink(0).FillHeight().Background(theme.Sidebar).BorderWidth(0, 1, 0, 0).
-		BorderColor(theme.LineSoft).Padding(46, 12, 12, 12).ClipX().Role(ui.RoleNavigation).Label(locales.SidebarRegion())
-	side.Children(func() { a.sideParts(c, side) })
-}
-
+// sideParts are what the sidebar holds (sidebar, side.go).
 func (a *App) sideParts(c *ui.Context, side ui.Element) {
 	cur, tab := a.current(), a.tabOf()
 	authorOn := ""

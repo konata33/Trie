@@ -59,8 +59,8 @@ func (a *App) sheetFolded(id string) bool {
 // are as they left them, the one 新建方向 just started included.
 func (a *App) foldSheet(on bool) { a.dirs.fold, a.dirs.openFor = dirFold{set: true, on: on}, "" }
 
-// directionBand is a direction's top band: the way back, its name and where it stands, and, once drawn, 定稿…, which
-// opens the finalize panel under it and closes it again.
+// directionBand is a direction's top band: the way back, its name and where it stands, ··· (bandMore), and, once drawn,
+// 定稿…, which opens the finalize panel under it and closes it again.
 func (a *App) directionBand(c *ui.Context, id string, d *directions.Direction, p *dirPage, running, live bool) {
 	if running || d.Rounds == 0 {
 		p.final = false
@@ -72,19 +72,20 @@ func (a *App) directionBand(c *ui.Context, id string, d *directions.Direction, p
 			back = l.from[n-1]
 		}
 	}
-	ui.Row(c.Key("band")).MinHeight(52).FillWidth().Padding(14, 0, 6, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+	a.clearOfSide(c, ui.Row(c.Key("band")).MinHeight(52).FillWidth().Padding(14, 0, 6, 0)).Gap(12).AlignItems(ui.Center).Children(func() {
 		a.foldToggle(c, id, live)
 		a.backLink(c, backLabel(a, back))
 		a.nameInBand(c, id, d, p, live)
 		a.bandState(c, d)
 		ui.Box(c).Grow(1)
+		a.bandMore(c, id, d, p, live)
 		if d.Rounds == 0 {
 			return
 		}
 		// It opens a panel: secondary, as the one primary is 发送 (DESIGN.md Buttons); a check before its words, as 新建方向…
-		// has its plus.
+		// has its plus. 8 after ···, rather than the band's 12.
 		fin := a.control(a.button(c, locales.DirectionFinalize(), btnOpt{kind: secondary, small: true, key: "finalize",
-			disabled: running, lead: "check", open: p.final}))
+			disabled: running, lead: "check", open: p.final})).Margin(0, 0, 0, 8-12)
 		if fin.Clicked() && live {
 			p.final, p.name = !p.final, d.Name
 		}
@@ -294,7 +295,9 @@ func (a *App) sheet(c *ui.Context, id string, d *directions.Direction, p *dirPag
 		if followEnd(t, held, eased) {
 			p.caught = now.Add(motion.FollowFor) // the light down the scale waits for it (rounds)
 		}
-		talkFade(sc.TrackScroll(&t.st), t.st)
+		// Faded at an edge with more past it, as the index's rows are; at its top under the way to fold the sheet as well,
+		// what scrolls there gone by that button's foot.
+		fadeEdges(sc.TrackScroll(&t.st), t.st)
 		sc.Children(func() { a.talk(c, id, d, p, running, live) })
 		if note != "" {
 			p.noteH, p.noteGone = a.dirNote(c, note, id, d, p, live), time.Time{}
@@ -327,18 +330,6 @@ func (a *App) noteRoom(c *ui.Context, p *dirPage) {
 	}
 	ui.Box(c.Key("note-room")).FillWidth().Height(p.noteH * (1 - min(k, 1)))
 	c.AnimationFrame()
-}
-
-// talkFade fades the conversation at an edge with more past it, as the index's rows do; at its top under the way to
-// fold the sheet as well, what scrolls there gone by that button's foot.
-func talkFade(sc ui.Element, st ui.ScrollState) {
-	vh := sc.LayoutBounds().H
-	if st.MaxY <= 0 || vh <= 0 {
-		return
-	}
-	t, b := min(1, st.Y/indexFade), min(1, (st.MaxY-st.Y)/indexFade)
-	sc.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: theme.Text.Alpha(1 - t), At: 0},
-		{Color: theme.Text, At: indexFade / vh}, {Color: theme.Text, At: 1 - indexFade/vh}, {Color: theme.Text.Alpha(1 - b), At: 1}}})
 }
 
 // comeUp has el, the i-th of what a direction's conversation shows from its top, come up into place as its page comes
@@ -972,7 +963,7 @@ func (a *App) roundTurn(c *ui.Context, id string, d *directions.Direction, p *di
 					ui.Text(c.Key("said"), n.Said).FontSize(theme.Body).LineHeight(lineH / theme.Body).TextColor(theme.Text)
 				}
 				if drawn := a.roundBoards(id, n.Round); len(drawn) > 0 {
-					a.drawnList(c, p, drawn, live)
+					a.drawnList(c, id, d, p, n.Round, drawn, live)
 				}
 				if final {
 					a.sheetColophon(c, id, a.recipe(id))
@@ -1204,70 +1195,297 @@ func took(n directions.Note) string {
 	return locales.DirectionTook(stopwatch(n.At.Sub(n.Began)))
 }
 
-// drawnList is what a round drew anew, by the question the boards answer, as a quiet index with no frame and no rules:
-// the question 12px and muted over its rows; a board a row, 24 tall: its letter on a tag 18 tall with a fine edge, its
-// name 13px, and on the one its group recommends 推荐 right after the name, 12px and muted. Pointed at, a row brightens
-// and lights its board on the board (p.pointed, lightBoard); chosen, the board moves to it as Artideck moves itself
-// (goToBoard).
-func (a *App) drawnList(c *ui.Context, p *dirPage, drawn []directions.Drawn, live bool) {
+// drawnList is what round n of direction d drew anew (PAGES.md 方向 回复): a card for each question its boards answer
+// (drawnCard).
+func (a *App) drawnList(c *ui.Context, id string, d *directions.Direction, p *dirPage, n int, drawn []directions.Drawn, live bool) {
 	ui.Column(c.Key("drawn")).FillWidth().Gap(partGap).Children(func() {
 		for i, q := range drawn {
-			list := ui.Column(c.Key(i)).FillWidth().Role(ui.RoleList)
-			if q.Question != "" {
-				list.Label(q.Question)
-			}
-			list.Children(func() {
-				if q.Question != "" {
-					ui.Text(c, q.Question).FontSize(theme.Label).LineHeight(16.0/12).TextColor(theme.Muted).AccessHidden(true).
-						Margin(0, 0, 2, 0)
-				}
-				for j, b := range q.Boards {
-					tag, name := boardTag(b.Title, j)
-					row := ui.ButtonBase(c.Key(j)).Label(locales.DirectionShowBoard(b.Title)).FillWidth().Height(24).Row().Gap(8).
-						AlignItems(ui.Center).Justify(ui.Start).Padding(0, 6).Margin(0, -6, 0, -6).Radius(6).FocusRing(false).Role(ui.RoleListItem)
-					if row.FocusVisible() {
-						row.FocusRing(true)
-					}
-					a.give(row, motion.Pressed)
-					lit := row.Hovered() || row.FocusVisible()
-					if lit && b.ID != "" {
-						p.pointed = b.ID
-					}
-					if row.Clicked() && live && b.ID != "" {
-						a.goToBoard(b.ID)
-					}
-					ground, edge := ui.Transparent, theme.Line
-					if lit {
-						ground, edge = theme.Hover, theme.Muted
-					}
-					row.Background(row.AnimateColor("ground", ground, a.ease(motion.FadeIn))).Children(func() {
-						ui.Box(c.Key("tag")).Height(18).MinWidth(18).Padding(0, 5).Radius(4).Shrink(0).Center().
-							InsetShadow(0, 0, 0, 1, row.AnimateColor("edge", edge, a.ease(motion.FadeIn))).Children(func() {
-							ui.Text(c, tag).FontSize(theme.Label).LineHeight(16.0 / 12).FontFeatures(theme.Numbers).TextColor(theme.Text2).NoWrap()
-						})
-						ui.Text(c, name).FontSize(theme.Body).LineHeight(lineH / theme.Body).TextColor(theme.Text).SingleLine().
-							Ellipsis("…").Shrink(1).MinWidth(0)
-						if b.Recommended {
-							ui.Text(c, locales.DirectionRecommended()).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).
-								NoWrap().Shrink(0)
-						}
-					})
-				}
-			})
+			a.drawnCard(c, id, d, p, n, i, q, live)
 		}
 	})
 }
 
+// cardState is where a card of what a round drew stands, as the board tells it (cardOf): the board chosen in it, ""
+// for none; the board's round it is in, "" until Artideck has told; open while the reader can choose in it and hand it
+// over; handed once that round was submitted, or is being submitted from the card.
+type cardState struct {
+	chosen, round string
+	open, handed  bool
+}
+
+// cardOf is where the card of question q, of round n of direction d, stands: its group's choice on the board, the one
+// being made from the card meanwhile (picking); once handed over, what was handed, the board the group recommends where
+// the reader chose none. Not yet told by Artideck, the latest round's card is open, those before it are not.
+func (a *App) cardOf(d *directions.Direction, p *dirPage, n int, q directions.Drawn) cardState {
+	if !q.Choose || q.Group == "" {
+		return cardState{}
+	}
+	ch := a.boardChoices(d.ID)
+	g, told := ch.Groups[q.Group]
+	if !told {
+		return cardState{open: n == d.Rounds}
+	}
+	submitted := !ch.Rounds[g.Round].Submitted.IsZero()
+	s := cardState{round: g.Round, chosen: g.Board, handed: submitted || p.handing != "" && p.handing == g.Round}
+	if g.Recommended && !submitted {
+		s.chosen = ""
+	}
+	if pick, ok := p.picking[q.Group]; ok && !submitted {
+		s.chosen = pick
+	}
+	s.open = ch.Rounds[g.Round].Open && !s.handed
+	return s
+}
+
+// drawnCard is question q of round n's boards as a card of options, as agents offer a choice: a fine edge, 12 in; the
+// question, 13px and heavier; 8 under it the boards, a row each, 4 apart (drawnRow). A question the reader chooses in
+// on the board has its foot under them (cardFoot). While it is open on the board's latest version, a click on a row,
+// or its letter with the focus in the card, chooses it there (pickBoard).
+func (a *App) drawnCard(c *ui.Context, id string, d *directions.Direction, p *dirPage, n, key int, q directions.Drawn, live bool) {
+	s := a.cardOf(d, p, n, q)
+	choose := s.open && s.round != "" && live && p.link != "" && d.Shown == d.Rounds
+	card := ui.Column(c.Key(key)).FillWidth().Padding(12).Radius(10).InsetShadow(0, 0, 0, 1, theme.LineSoft).Role(ui.RoleList)
+	if q.Choose {
+		card.Role(ui.RoleRadioGroup)
+	}
+	if q.Question != "" {
+		card.Label(q.Question)
+	}
+	card.Children(func() {
+		if q.Question != "" {
+			ui.Text(c, q.Question).FontSize(theme.Body).FontWeight(600).LineHeight(lineH/theme.Body).TextColor(theme.Text).
+				AccessHidden(true).Margin(0, 0, 8, 0)
+		}
+		ui.Column(c.Key("rows")).FillWidth().Gap(4).Children(func() {
+			for j, b := range q.Boards {
+				a.drawnRow(c, id, p, q, s, j, b, choose, live)
+			}
+		})
+		if q.Choose && (s.open || s.handed) {
+			a.cardFoot(c, id, p, q, s, choose, live)
+		}
+	})
+	if !choose {
+		return
+	}
+	for j, b := range q.Boards {
+		if tag, _ := boardTag(b.Title, j); len(tag) == 1 && b.ID != "" {
+			card.OnShortcut(0, ui.KeyA+ui.Key(tag[0]-'A'), func() {
+				if !c.ShortcutRepeated() { // held, it chooses once
+					a.pickBoard(id, p, q.Group, b.ID, true)
+				}
+			})
+		}
+	}
+}
+
+// drawnRow is board b, the j-th of card q, a row 6 by 10 in: its picture (boardPicture); 10 after it its letter on a tag
+// 18 square with a fine edge, 8 after that its name, 13px, and on the one its group recommends, 8 after the name, 推荐 in
+// a pill; in a choice, a radio at its end. Pointed at or reached by the keys it is lit, and lights its board on the
+// board (p.pointed, lightBoard). Chosen, it lies on a ground of amber with an amber line inside its edge, its tag amber
+// and its radio filled; the card no longer open, the other rows are faint. A click chooses it where the card is open,
+// and moves the board to it (pickBoard, goToBoard). Its colours change over FadeIn, back over FadeOut.
+func (a *App) drawnRow(c *ui.Context, id string, p *dirPage, q directions.Drawn, s cardState, j int, b directions.DrawnBoard, choose, live bool) {
+	tag, name := boardTag(b.Title, j)
+	on := q.Choose && b.ID != "" && b.ID == s.chosen
+	label := locales.DirectionShowBoard(b.Title)
+	if q.Choose {
+		label = b.Title
+		if b.Recommended {
+			label = locales.DirectionOptionRecommended(b.Title)
+		}
+	}
+	row := ui.ButtonBase(c.Key(j)).Label(label).FillWidth().Row().Gap(10).AlignItems(ui.Center).Padding(6, 10).Radius(6).
+		FocusRing(false).Role(ui.RoleListItem)
+	if q.Choose {
+		row.Role(ui.RoleRadio).Checked(on)
+	}
+	if row.FocusVisible() {
+		row.FocusRing(true)
+	}
+	if live && p.rowFocus != "" && p.rowFocus == q.Group+"/"+b.ID {
+		row.Focus()
+		p.rowFocus = ""
+	}
+	a.give(row, motion.Pressed)
+	lit := row.Hovered() || row.FocusVisible()
+	if lit && b.ID != "" {
+		p.pointed = b.ID
+	}
+	if row.Clicked() && live && b.ID != "" {
+		if choose {
+			a.pickBoard(id, p, q.Group, b.ID, false)
+		} else {
+			a.goToBoard(b.ID)
+		}
+	}
+	ease := a.ease(motion.FadeIn)
+	if !on && !lit {
+		ease = a.ease(motion.FadeOut)
+	}
+	ground, line, fill, edge, ink, weight := ui.Transparent, ui.Transparent, ui.Transparent, theme.Line, theme.Text2, 400
+	switch {
+	case on:
+		ground, line, fill, edge, ink, weight = theme.Accent.Alpha(0.07), theme.Accent, theme.Accent, theme.Accent, theme.OnAccent, 600
+	case lit:
+		ground, edge = theme.Hover, theme.Muted
+	}
+	shown := float32(1)
+	if q.Choose && !s.open && s.chosen != "" && !on {
+		shown = 0.4
+	}
+	row.Background(row.AnimateColor("ground", ground, ease)).InsetShadow(0, 0, 0, 1.5, row.AnimateColor("line", line, ease)).
+		Opacity(row.AnimateTo("shown", shown, ease)).Children(func() {
+		a.boardPicture(c, id, b.ID)
+		ui.Row(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c.Key("tag")).Height(18).MinWidth(18).Padding(0, 4).Radius(6).Shrink(0).Center().
+				Background(row.AnimateColor("fill", fill, ease)).InsetShadow(0, 0, 0, 1, row.AnimateColor("edge", edge, ease)).
+				Children(func() {
+					ui.Text(c, tag).FontSize(theme.Label).LineHeight(16.0 / 12).FontFeatures(theme.Numbers).FontWeight(weight).
+						TextColor(row.AnimateColor("ink", ink, ease)).NoWrap()
+				})
+			ui.Text(c, name).FontSize(theme.Body).FontWeight(500).LineHeight(lineH / theme.Body).TextColor(theme.Text).SingleLine().
+				Ellipsis("…").Shrink(1).MinWidth(0)
+			if b.Recommended {
+				ui.Text(c, locales.DirectionRecommended()).FontSize(theme.Label).LineHeight(16.0/12).TextColor(theme.Text2).NoWrap().Shrink(0).
+					Padding(0, 6).Radius(8).InsetShadow(0, 0, 0, 1, theme.Line)
+			}
+		})
+		if !q.Choose {
+			return
+		}
+		// The radio: a ring 1.5 wide, brighter lit; chosen, filled amber round a dot of the amber's ink.
+		ring, dot := theme.Faint, ui.Transparent
+		switch {
+		case on:
+			ring, dot = theme.Accent, theme.OnAccent
+		case lit:
+			ring = theme.Muted
+		}
+		ui.Box(c.Key("radio")).Size(16, 16).Radius(8).Shrink(0).Center().AccessHidden(true).
+			Background(row.AnimateColor("disc", fill, ease)).InsetShadow(0, 0, 0, 1.5, row.AnimateColor("ring", ring, ease)).
+			Children(func() { ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(row.AnimateColor("dot", dot, ease)) })
+	})
+}
+
+// boardPicture is board's picture in its row, thumbW × thumbH from its top (boardThumbs), with a fine edge: the surface
+// until it is read, then the picture coming in over it (PictureIn), over the one before when it changed.
+func (a *App) boardPicture(c *ui.Context, id, board string) {
+	th := a.boardThumb(c, id, board)
+	ui.Box(c.Key("pic")).Size(thumbW, thumbH).Radius(6).Background(theme.Surface).ClipX().ClipY().Shrink(0).AccessHidden(true).
+		Children(func() {
+			if th != nil && th.bmp != nil {
+				if th.came.IsZero() {
+					th.came = c.Now()
+				}
+				k := clamp32(float32(c.Now().Sub(th.came)) / float32(motion.PictureIn))
+				if k < 1 && th.was != nil {
+					ui.Image(c.Key("was"), th.was).Fit(ui.Cover).ObjectPosition(0.5, 0).Absolute().Fill()
+				} else if k >= 1 {
+					th.was = nil
+				}
+				pic := ui.Image(c.Key("now"), th.bmp).Fit(ui.Cover).ObjectPosition(0.5, 0).Absolute().Fill()
+				if k < 1 {
+					pic.Opacity(motion.Ease(k))
+					c.AnimationFrame()
+				}
+			}
+			ui.Box(c.Key("edge")).Absolute().Fill().Radius(6).IgnoreInput(true).InsetShadow(0, 0, 0, 1, theme.LineSoft)
+		})
+}
+
+// cardFoot is the foot of card q, a choice on the board, 10 under a rule 10 under its rows: a line 24 tall. While the
+// card is open, the keys that choose (按 A、B、C 选), 12px and muted, and at its end the way to hand the choice to the AI,
+// a small primary pill, 按 A 接着画, its words changing in place with the choice and its width following them; it cannot
+// be pressed with none chosen (选一个方向), nor while a round of the direction is drawn or waits. Handed over, what was
+// handed takes their place, 已按 A 接着画, 12px and muted.
+func (a *App) cardFoot(c *ui.Context, id string, p *dirPage, q directions.Drawn, s cardState, choose, live bool) {
+	ui.Box(c.Key("rule")).FillWidth().Height(1).Margin(10, 0, 10, 0).Background(theme.LineSoft).AccessHidden(true)
+	tagOf := func(board string) string {
+		for j, b := range q.Boards {
+			if b.ID == board {
+				tag, _ := boardTag(b.Title, j)
+				return tag
+			}
+		}
+		return ""
+	}
+	ui.Row(c.Key("foot")).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
+		if s.handed {
+			said := locales.DirectionSubmitted()
+			if tag := tagOf(s.chosen); tag != "" {
+				said = locales.DirectionWentOn(tag)
+			}
+			ui.Text(c.Key("went"), said).FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).NoWrap().
+				Transition(a.fades(c))
+			return
+		}
+		var keys []string
+		for j, b := range q.Boards {
+			if tag, _ := boardTag(b.Title, j); len(tag) == 1 && b.ID != "" {
+				keys = append(keys, tag)
+			}
+		}
+		if len(keys) > 0 {
+			ui.Text(c.Key("keys"), locales.DirectionChooseKeys(strings.Join(keys, locales.CommonListSeparator()))).
+				FontSize(theme.Label).LineHeight(16.0 / 12).TextColor(theme.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
+				Transition(a.fades(c))
+		}
+		ui.Box(c).Grow(1)
+		tag := tagOf(s.chosen)
+		label := locales.DirectionChooseOne()
+		if tag != "" {
+			label = locales.DirectionGoOn(tag)
+		}
+		ready := choose && tag != "" && !a.running(id)
+		b := a.button(c, label, btnOpt{kind: primary, small: true, key: "go", disabled: !ready, words: func(ink ui.Color, weight int) {
+			ui.Text(c.Key(label), label).TextColor(ink).FontWeight(weight).NoWrap().Transition(a.swapWords(c))
+		}}).
+			Transition(a.tr(c, ui.ElementTransition{Animation: &motion.Follow, Size: true, Colors: true, Exit: &ui.Motion{},
+				ExitDuration: motion.FadeOut, ExitEase: motion.Ease}))
+		if b.Clicked() && ready && live {
+			if b.FocusVisible() {
+				p.rowFocus = q.Group + "/" + s.chosen // the pill goes: the focus to what it handed over
+			}
+			a.handOver(id, s.round)
+		}
+	})
+}
+
+// pickBoard chooses board in group on direction id's board from a card of what a round drew (chooseBoard), unless it
+// is chosen, and moves the board to it; from the keys, the focus comes to its row.
+func (a *App) pickBoard(id string, p *dirPage, group, board string, keys bool) {
+	cur, picking := p.picking[group]
+	if g := a.boardChoices(id).Groups[group]; !picking && !g.Recommended {
+		cur = g.Board
+	}
+	if cur != board {
+		a.chooseBoard(id, group, board)
+	}
+	if keys {
+		p.rowFocus = group + "/" + board
+	}
+	a.goToBoard(board)
+}
+
 // boardTag splits a board's title into the letter it goes by on the board and its name, as rounds title them
-// ("A · 纸本杂志"); a title without one goes by its place in its group, A for the first.
+// ("A · 纸本杂志", or "A 安静墨色" where the letter is the board's own by its place, so that an English name opening with
+// "A", as "A quiet room", keeps it); a title without one goes by its place in its group, A for the first.
 func boardTag(title string, at int) (tag, name string) {
+	own := string(rune('A' + at%26))
 	if m := tagged.FindStringSubmatch(title); m != nil {
 		return m[1], m[2]
 	}
-	return string(rune('A' + at%26)), title
+	if m := spaced.FindStringSubmatch(title); m != nil && m[1] == own && (m[2][0] < 'a' || m[2][0] > 'z') {
+		return m[1], m[2]
+	}
+	return own, title
 }
 
-var tagged = regexp.MustCompile(`^\s*([A-Z][0-9]{0,2})\s*[·.:：、|-]\s*(.+)$`)
+var (
+	tagged = regexp.MustCompile(`^\s*([A-Z][0-9]{0,2})\s*[·.:：、|-]\s*(.+)$`)
+	spaced = regexp.MustCompile(`^\s*([A-Z])\s+(\S.*)$`)
+)
 
 // sheetColophon is finalized direction id's colophon on its sheet, r its recipe, small as the reply's words are: its
 // colours (sheetPalette); its typefaces a line each, the name and a sample set in the face itself at 15px; the code

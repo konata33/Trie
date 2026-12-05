@@ -2546,6 +2546,68 @@ func (msgs Messages) SidebarTabs() string {
 	return Catalog.Format(msgs.locale, "sidebarTabs", nil)
 }
 
+// SidebarCollapse says "Collapse Sidebar"
+// in the language the app shows.
+//
+// Accessible name of the button right of the window's traffic lights that
+// folds the sidebar away.
+func SidebarCollapse() string { return In(i18n.Locale()).SidebarCollapse() }
+
+// SidebarCollapse says "Collapse Sidebar"
+// in the language of msgs.
+//
+// Accessible name of the button right of the window's traffic lights that
+// folds the sidebar away.
+func (msgs Messages) SidebarCollapse() string {
+	return Catalog.Format(msgs.locale, "sidebarCollapse", nil)
+}
+
+// SidebarExpand says "Expand Sidebar"
+// in the language the app shows.
+//
+// Accessible name of the button right of the window's traffic lights that
+// brings the folded sidebar back.
+func SidebarExpand() string { return In(i18n.Locale()).SidebarExpand() }
+
+// SidebarExpand says "Expand Sidebar"
+// in the language of msgs.
+//
+// Accessible name of the button right of the window's traffic lights that
+// brings the folded sidebar back.
+func (msgs Messages) SidebarExpand() string {
+	return Catalog.Format(msgs.locale, "sidebarExpand", nil)
+}
+
+// SidebarCollapseTip says "Collapse Sidebar · ⌃⌘S"
+// in the language the app shows.
+//
+// Tooltip of the button that folds the sidebar away, with its shortcut.
+func SidebarCollapseTip() string { return In(i18n.Locale()).SidebarCollapseTip() }
+
+// SidebarCollapseTip says "Collapse Sidebar · ⌃⌘S"
+// in the language of msgs.
+//
+// Tooltip of the button that folds the sidebar away, with its shortcut.
+func (msgs Messages) SidebarCollapseTip() string {
+	return Catalog.Format(msgs.locale, "sidebarCollapseTip", nil)
+}
+
+// SidebarExpandTip says "Expand Sidebar · ⌃⌘S"
+// in the language the app shows.
+//
+// Tooltip of the button that brings the folded sidebar back, with its
+// shortcut.
+func SidebarExpandTip() string { return In(i18n.Locale()).SidebarExpandTip() }
+
+// SidebarExpandTip says "Expand Sidebar · ⌃⌘S"
+// in the language of msgs.
+//
+// Tooltip of the button that brings the folded sidebar back, with its
+// shortcut.
+func (msgs Messages) SidebarExpandTip() string {
+	return Catalog.Format(msgs.locale, "sidebarExpandTip", nil)
+}
+
 // SidebarFollowBlog says "Follow a Blog…"
 // in the language the app shows.
 //
@@ -6366,20 +6428,138 @@ func (msgs Messages) DirectionTook(time_ string) string {
 	return Catalog.Format(msgs.locale, "directionTook", map[string]any{"time": time_})
 }
 
-// DirectionRecommended says "Recommended"
+// DirectionRecommended says "Suggested"
 // in the language the app shows.
 //
-// A direction's sheet: at the end of a board's row, among those a round
-// drew, the one Claude Code recommends.
+// A direction's sheet: a small tag after the name of the option the AI
+// recommends, in the card of a choice a round drew. Keep it short: the name
+// before it gives way to it.
 func DirectionRecommended() string { return In(i18n.Locale()).DirectionRecommended() }
 
-// DirectionRecommended says "Recommended"
+// DirectionRecommended says "Suggested"
 // in the language of msgs.
 //
-// A direction's sheet: at the end of a board's row, among those a round
-// drew, the one Claude Code recommends.
+// A direction's sheet: a small tag after the name of the option the AI
+// recommends, in the card of a choice a round drew. Keep it short: the name
+// before it gives way to it.
 func (msgs Messages) DirectionRecommended() string {
 	return Catalog.Format(msgs.locale, "directionRecommended", nil)
+}
+
+// DirectionOptionRecommended says "{name}, suggested"
+// in the language the app shows.
+//
+// A direction's sheet: in the card of a choice a round drew, the screen
+// reader's name of the option the AI recommends.
+func DirectionOptionRecommended(name string) string {
+	return In(i18n.Locale()).DirectionOptionRecommended(name)
+}
+
+// DirectionOptionRecommended says "{name}, suggested"
+// in the language of msgs.
+//
+// A direction's sheet: in the card of a choice a round drew, the screen
+// reader's name of the option the AI recommends.
+func (msgs Messages) DirectionOptionRecommended(name string) string {
+	return Catalog.Format(msgs.locale, "directionOptionRecommended", map[string]any{"name": name})
+}
+
+// DirectionChooseKeys says "Press {keys}"
+// in the language the app shows.
+//
+// A direction's sheet: at the foot of the card of a choice a round drew,
+// the letter keys that choose an option while the card has the focus.
+func DirectionChooseKeys(keys string) string { return In(i18n.Locale()).DirectionChooseKeys(keys) }
+
+// DirectionChooseKeys says "Press {keys}"
+// in the language of msgs.
+//
+// A direction's sheet: at the foot of the card of a choice a round drew,
+// the letter keys that choose an option while the card has the focus.
+func (msgs Messages) DirectionChooseKeys(keys string) string {
+	return Catalog.Format(msgs.locale, "directionChooseKeys", map[string]any{"keys": keys})
+}
+
+// DirectionChooseOne says "Choose a Direction"
+// in the language the app shows.
+//
+// A direction's sheet: the dimmed button at the foot of the card of a
+// choice a round drew, while no option is chosen.
+func DirectionChooseOne() string { return In(i18n.Locale()).DirectionChooseOne() }
+
+// DirectionChooseOne says "Choose a Direction"
+// in the language of msgs.
+//
+// A direction's sheet: the dimmed button at the foot of the card of a
+// choice a round drew, while no option is chosen.
+func (msgs Messages) DirectionChooseOne() string {
+	return Catalog.Format(msgs.locale, "directionChooseOne", nil)
+}
+
+// DirectionGoOn says "Continue with {tag}"
+// in the language the app shows.
+//
+// A direction's sheet: the button at the foot of the card of a choice a
+// round drew; it submits the choice on the board, and the AI draws the next
+// round from that option. tag is the option's letter.
+func DirectionGoOn(tag string) string { return In(i18n.Locale()).DirectionGoOn(tag) }
+
+// DirectionGoOn says "Continue with {tag}"
+// in the language of msgs.
+//
+// A direction's sheet: the button at the foot of the card of a choice a
+// round drew; it submits the choice on the board, and the AI draws the next
+// round from that option. tag is the option's letter.
+func (msgs Messages) DirectionGoOn(tag string) string {
+	return Catalog.Format(msgs.locale, "directionGoOn", map[string]any{"tag": tag})
+}
+
+// DirectionWentOn says "Continued with {tag}"
+// in the language the app shows.
+//
+// A direction's sheet: in place of the button at the foot of the card of a
+// choice, once the choice was submitted; tag is the option's letter.
+func DirectionWentOn(tag string) string { return In(i18n.Locale()).DirectionWentOn(tag) }
+
+// DirectionWentOn says "Continued with {tag}"
+// in the language of msgs.
+//
+// A direction's sheet: in place of the button at the foot of the card of a
+// choice, once the choice was submitted; tag is the option's letter.
+func (msgs Messages) DirectionWentOn(tag string) string {
+	return Catalog.Format(msgs.locale, "directionWentOn", map[string]any{"tag": tag})
+}
+
+// DirectionSubmitted says "Submitted"
+// in the language the app shows.
+//
+// A direction's sheet: at the foot of the card of a choice, once the
+// board's round was submitted with no option chosen in it.
+func DirectionSubmitted() string { return In(i18n.Locale()).DirectionSubmitted() }
+
+// DirectionSubmitted says "Submitted"
+// in the language of msgs.
+//
+// A direction's sheet: at the foot of the card of a choice, once the
+// board's round was submitted with no option chosen in it.
+func (msgs Messages) DirectionSubmitted() string {
+	return Catalog.Format(msgs.locale, "directionSubmitted", nil)
+}
+
+// DirectionBoardRefused says "The board couldn't record the choice"
+// in the language the app shows.
+//
+// Notice: choosing an option, or submitting the choice, from the card of a
+// choice did not reach the board.
+func DirectionBoardRefused() string { return In(i18n.Locale()).DirectionBoardRefused() }
+
+// DirectionBoardRefused says "The board couldn't record the choice"
+// in the language of msgs.
+//
+// Notice: choosing an option, or submitting the choice, from the card of a
+// choice did not reach the board.
+func (msgs Messages) DirectionBoardRefused() string {
+	return Catalog.Format(msgs.locale, "directionBoardRefused", nil)
 }
 
 // DirectionShowVersion says "Show on Board"
@@ -6450,4 +6630,84 @@ func DirectionShowingLatest() string { return In(i18n.Locale()).DirectionShowing
 // It offers Undo.
 func (msgs Messages) DirectionShowingLatest() string {
 	return Catalog.Format(msgs.locale, "directionShowingLatest", nil)
+}
+
+// DirectionDelete says "Delete"
+// in the language the app shows.
+//
+// Menu item of a direction, on its row in the Directions index
+// (right-click) and under ··· in its top band: deletes it at once; the
+// notice that follows offers Undo.
+func DirectionDelete() string { return In(i18n.Locale()).DirectionDelete() }
+
+// DirectionDelete says "Delete"
+// in the language of msgs.
+//
+// Menu item of a direction, on its row in the Directions index
+// (right-click) and under ··· in its top band: deletes it at once; the
+// notice that follows offers Undo.
+func (msgs Messages) DirectionDelete() string {
+	return Catalog.Format(msgs.locale, "directionDelete", nil)
+}
+
+// DirectionDeleteDrawing says "Drawing now. Stop it first."
+// in the language the app shows.
+//
+// Tooltip and accessible description of a direction's Delete while its
+// round is drawn, which keeps it from being deleted.
+func DirectionDeleteDrawing() string { return In(i18n.Locale()).DirectionDeleteDrawing() }
+
+// DirectionDeleteDrawing says "Drawing now. Stop it first."
+// in the language of msgs.
+//
+// Tooltip and accessible description of a direction's Delete while its
+// round is drawn, which keeps it from being deleted.
+func (msgs Messages) DirectionDeleteDrawing() string {
+	return Catalog.Format(msgs.locale, "directionDeleteDrawing", nil)
+}
+
+// DirectionDeleted says "Deleted “{name}”"
+// in the language the app shows.
+//
+// Notice once a direction was deleted; offers Undo.
+func DirectionDeleted(name string) string { return In(i18n.Locale()).DirectionDeleted(name) }
+
+// DirectionDeleted says "Deleted “{name}”"
+// in the language of msgs.
+//
+// Notice once a direction was deleted; offers Undo.
+func (msgs Messages) DirectionDeleted(name string) string {
+	return Catalog.Format(msgs.locale, "directionDeleted", map[string]any{"name": name})
+}
+
+// DirectionActions says "Actions for “{name}”"
+// in the language the app shows.
+//
+// A direction's top band: accessible name of its ··· button, which opens
+// Rename and Delete.
+func DirectionActions(name string) string { return In(i18n.Locale()).DirectionActions(name) }
+
+// DirectionActions says "Actions for “{name}”"
+// in the language of msgs.
+//
+// A direction's top band: accessible name of its ··· button, which opens
+// Rename and Delete.
+func (msgs Messages) DirectionActions(name string) string {
+	return Catalog.Format(msgs.locale, "directionActions", map[string]any{"name": name})
+}
+
+// DirectionRenameItem says "Rename"
+// in the language the app shows.
+//
+// Menu item under ··· in a direction's top band: changes its name in
+// place, as a click on the name does.
+func DirectionRenameItem() string { return In(i18n.Locale()).DirectionRenameItem() }
+
+// DirectionRenameItem says "Rename"
+// in the language of msgs.
+//
+// Menu item under ··· in a direction's top band: changes its name in
+// place, as a click on the name does.
+func (msgs Messages) DirectionRenameItem() string {
+	return Catalog.Format(msgs.locale, "directionRenameItem", nil)
 }

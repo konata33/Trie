@@ -229,3 +229,33 @@ func TestDirectionStillMasksTools(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectionExitKeepsFoldStill(t *testing.T) {
+	a := &App{opt: Options{DataDir: t.TempDir()}}
+	d, err := a.dirStore().New("Board", nil, time.Now())
+	must(t, err)
+	p := a.dirPage(d.ID)
+	p.link = "http://127.0.0.1:9/board"
+	room := ui.Rect{W: 160, H: 120}
+	card := boardRect(room, spineW)
+	red := color.RGBA{220, 30, 30, 255}
+	img := image.NewRGBA(image.Rect(0, 0, int(card.W), int(card.H)))
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			img.SetRGBA(x, y, red)
+		}
+	}
+	a.dirs.held, a.dirs.heldOf = ui.NewBitmap(img), p.link
+	live := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() { a.boardStage(c, d, p, live, boardOwn, card, card.W) })
+	}, int(room.W), int(room.H))
+	tt.Frame()
+	a.left = &leaving{page: page{kind: "direction", id: d.ID}, board: a.dirs.foldLook}
+	a.dirs.held = nil // The live board is no longer available to the outgoing page.
+	live = false
+	tt.Frame()
+	if got := tt.Image().RGBAAt(int(card.X+card.W/2), int(card.Y+card.H/2)); got != red {
+		t.Fatalf("outgoing card changed from the held still to %v", got)
+	}
+}

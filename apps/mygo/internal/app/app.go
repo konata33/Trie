@@ -60,6 +60,9 @@ type Options struct {
 	Raise func()
 	// Play is a run TRIE_PLAY presses through: the first-run panel stays shut, over none of its steps.
 	Play bool
+	// SideChanged is called as the sidebar is folded away or brought back (SideHidden), for the menu bar's item that
+	// does it to name what it does next.
+	SideChanged func()
 }
 
 // page is what the content area shows: a sidebar tab (home, favorites,
@@ -101,7 +104,10 @@ type App struct {
 	kbd    bool       // the last input was a key: what it does shows at once
 	kbdAt  [2]float32 // where the pointer was as the keys took over, which moving it from gives back to it (keysOrPointer)
 	kbdSet bool
-	Reduce bool // the app's own switch for less motion (tests)
+	// keyFocus: the keys moved the focus last, or pressed what has it, as a focus ring shows, until the pointer presses.
+	keyFocus bool
+	side     sideFold // the sidebar folded away (side.go)
+	Reduce   bool     // the app's own switch for less motion (tests)
 	// lessMotion is still(c) as this frame began, for what is drawn without the context (give).
 	lessMotion bool
 
@@ -363,12 +369,18 @@ func (a *App) glow() ui.Animation {
 // the keyboard, the pointer moving clears it.
 func (a *App) observe(ev ui.InputEvent) {
 	switch ev.Kind {
-	case ui.InputKeyDown:
-		if ev.Key != ui.KeyUnknown {
+	case ui.InputKeyDown, ui.InputKeyUp:
+		if ev.Kind == ui.InputKeyDown && ev.Key != ui.KeyUnknown {
 			a.kbd = true
+		}
+		// The keys that move the focus, or press what has it, show it (a Tab into the window comes up where it went).
+		switch ev.Key {
+		case ui.KeyTab, ui.KeyEnter, ui.KeySpace, ui.KeyUp, ui.KeyDown, ui.KeyLeft, ui.KeyRight:
+			a.keyFocus = true
 		}
 	case ui.InputPointerDown, ui.InputPointerMove:
 		a.kbd, a.pinned = false, false
+		a.keyFocus = a.keyFocus && ev.Kind == ui.InputPointerMove
 	}
 }
 
@@ -427,6 +439,9 @@ func (a *App) View(c *ui.Context) {
 			m.start = l.pageLook
 		}
 		a.left = &leaving{page: a.page, from: a.from, move: m, at: c.Now(), was: a.showing}
+		if a.page.kind == "direction" {
+			a.left.board, a.dirs.foldLook = a.dirs.foldLook, boardFoldLook{}
+		}
 		a.leaveReader(a.page, m.to)
 		a.next, a.page, a.from, a.came = nil, m.to, m.from, m
 		if m.kbd {

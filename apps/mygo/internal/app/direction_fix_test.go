@@ -319,6 +319,9 @@ func TestDirectionCoverAfterFinalDrawnOn(t *testing.T) {
 	if err := os.Chtimes(cover, final.Add(time.Minute), final.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(folder, "thumbs"), 0o755); err != nil { // its boards' pictures taken with it
+		t.Fatal(err)
+	}
 	if !a.coverDue(d) {
 		t.Fatal("the cover from before its second round stands")
 	}

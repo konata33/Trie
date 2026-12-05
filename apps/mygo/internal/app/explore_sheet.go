@@ -296,7 +296,8 @@ func (a *App) toggleFollow(c *ui.Context, e *explore.Entry, pill string) {
 	if p := ex.pics["icon:"+e.ID]; p != nil && p.bmp != nil {
 		icon = p
 	}
-	moving := icon != nil && !a.still(c) && !a.kbd
+	// The face flies between the pill and its sidebar row while the sidebar shows; folded away, the row does not.
+	moving := icon != nil && !a.still(c) && !a.kbd && a.sideSeen()
 	store, subs := a.opt.Store, a.opt.Subscriptions
 	if cur := a.subscribedSource(e); cur != "" {
 		from := a.chipAt[cur]

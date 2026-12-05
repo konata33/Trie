@@ -37,6 +37,13 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.toggleSheet(ui.Rect{})
 		return
 	}
+	// ⌃⌘S folds the sidebar away or brings it back, as Mac apps' Hide Sidebar; held, once.
+	if c.Shortcut(ui.Ctrl|ui.Cmd, ui.KeyS) {
+		if !c.ShortcutRepeated() {
+			a.foldSide()
+		}
+		return
+	}
 	for i, t := range tabs { // ⌘1 to ⌘4, in the sidebar's order
 		if c.Shortcut(ui.Cmd, []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}[i]) {
 			a.tab(c, t.kind)

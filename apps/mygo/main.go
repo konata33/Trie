@@ -257,6 +257,20 @@ func main() {
 	// What Explore keeps is trimmed as the app opens, before Explore reads or writes a picture.
 	ex.Trim(explore.CacheLimit)
 	steps := os.Getenv("TRIE_PLAY")
+	// The View menu's way to fold the sidebar away or bring it back, ⌃⌘S, as Mac apps' Hide Sidebar, named for what it
+	// does next, in the interface's language; the rest of the menu bar is MyGo's own.
+	var side *mygo.MenuItem
+	sideLabel := func() string {
+		if a.SideHidden() {
+			return locales.SidebarExpand()
+		}
+		return locales.SidebarCollapse()
+	}
+	nameSide := func() {
+		if side != nil {
+			side.SetLabel(sideLabel())
+		}
+	}
 	a, err = app.New(app.Options{
 		DataDir:       dir,
 		Store:         store,
@@ -266,7 +280,8 @@ func main() {
 		LinkIcons:     linkIcons,
 		Post:          post,
 		Refresh:       os.Getenv("TRIE_NO_REFRESH") == "",
-		SetLocale:     mygo.App.SetLocale,
+		SetLocale:     func(tag string) { mygo.App.SetLocale(tag); nameSide() },
+		SideChanged:   nameSide,
 		Play:          steps != "",
 		NewWebView: func(o mygo.WebViewOptions) (*mygo.WebView, error) {
 			if w := win.Load(); w != nil {
@@ -288,6 +303,27 @@ func main() {
 		log.Fatal("trie: ", err)
 	}
 	mygo.App.SetName("Trie")
+	side = &mygo.MenuItem{ID: "sidebar", Label: sideLabel(), Accelerator: "Ctrl+Cmd+S",
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.FoldSidebar(menuKeyEvent()) }}
+	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Role: mygo.RoleFileMenu},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{
+			side,
+			mygo.Separator(),
+			{Role: mygo.RoleReload},
+			{Role: mygo.RoleForceReload},
+			{Role: mygo.RoleToggleDevTools},
+			mygo.Separator(),
+			{Role: mygo.RoleResetZoom},
+			{Role: mygo.RoleZoomIn},
+			{Role: mygo.RoleZoomOut},
+			mygo.Separator(),
+			{Role: mygo.RoleToggleFullScreen},
+		}},
+		{Role: mygo.RoleWindowMenu},
+	}))
 	mygo.App.WhenReady(func() {
 		if !mygo.App.IsPackaged() {
 			if err := mygo.App.Dock.SetIcon(icon); err != nil {
@@ -298,9 +334,10 @@ func main() {
 			w := mygo.NewWindow(mygo.WindowOptions{
 				Title: "Trie", Width: 1280, Height: 850, MinWidth: 1100, MinHeight: 700,
 				BackgroundColor: "#141414",
-				// The page fills the window under the traffic lights.
+				// The page fills the window under the traffic lights, which keep the line through the middle of the
+				// pages' top bands, 30 down, as the sidebar's button does (internal/app/side.go).
 				TitleBarStyle:        mygo.TitleBarHiddenInset,
-				TrafficLightPosition: &mygo.Point{X: 16, Y: 13},
+				TrafficLightPosition: &mygo.Point{X: 16, Y: 22},
 				Content:              ui.View(a.View),
 				// Played through, the window shows without taking the focus.
 				Hidden: steps != "",

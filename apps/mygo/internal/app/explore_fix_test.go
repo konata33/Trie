@@ -676,6 +676,46 @@ func TestExploreGroundKeptAtOneSize(t *testing.T) {
 	}
 }
 
+// While the sidebar moves, a writer's ground is the one baked last, whatever size its box asks for: baked at every
+// step, it would hold up the frames. At rest it is baked for its box, the last showing in its place until it is.
+func TestExploreGroundHeldWhileSidebarMoves(t *testing.T) {
+	a, _, _ := fixApp(t, []explore.Entry{{ID: "writer", Kind: "blog", Name: "Writer",
+		Posts: []explore.Post{{Title: "Post", URL: "https://writer.example/post"}}}}, page{kind: "explore"})
+	e := &a.ex.entries[0]
+	grounds := func() []string {
+		var out []string
+		for k := range maps.Keys(a.ex.pics) {
+			if strings.HasPrefix(k, "ground:0:") { // a cover's: the page shows a story's too
+				out = append(out, k)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	first := a.ground(e, groundCover, 300, 200)
+	a.side.moving = true
+	if g := a.ground(e, groundCover, 340, 200); g != first {
+		t.Error("moving, the ground asked for another size is not the one baked last")
+	}
+	if got := grounds(); len(got) != 1 || !strings.HasSuffix(got[0], ":304x208") {
+		t.Errorf("moving, grounds kept: %v", got)
+	}
+	a.side.moving = false
+	a.ground(e, groundCover, 340, 200)
+	if got := grounds(); len(got) != 1 || !strings.HasSuffix(got[0], ":352x208") {
+		t.Errorf("at rest, grounds kept: %v", got)
+	}
+	// One baked over the last comes in over it: the last under it until it has, then let go.
+	was := &exPic{done: true, bmp: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))}
+	p := &exPic{done: true, bmp: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1))), was: was}
+	if p.under(0.5) != was || p.under(1) != nil || p.was != nil {
+		t.Error("the ground baked before is not under the new one only while it comes in")
+	}
+	if baking := (&exPic{was: was}); baking.shown() != was {
+		t.Error("while it is baked, the ground baked before does not stand in for it")
+	}
+}
+
 // A door's pass starts over as the pointer comes back onto it, even midway; resting on it, it runs once.
 func TestDoorPassStartsOverOnReturn(t *testing.T) {
 	a := &App{}

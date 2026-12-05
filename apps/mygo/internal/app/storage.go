@@ -75,13 +75,15 @@ func libraryUse(dir string) storageUse {
 
 // pictured tells whether a file, at rel under the library folder's entry top (both in
 // lower case), is a picture or a recording kept for the pages: one in a picture folder,
-// or a direction's cover and the board it was taken from (captureCover).
+// or a direction's cover, the board it was taken from (captureCover) and the pictures of
+// its boards cut from it (boardThumbs).
 func pictured(top, rel string) bool {
 	if slices.Contains(pictureDirs, top) {
 		return true
 	}
 	_, file, _ := strings.Cut(rel, "/") // directions/<id>/<file>
-	return top == "directions" && (file == "cover.png" || file == "board.png")
+	return top == "directions" && (file == "cover.png" || file == "board.png" ||
+		strings.HasPrefix(file, "thumbs/") && strings.HasSuffix(file, ".png"))
 }
 
 // explored tells a name in the library's folder, in lower case, of what Explore downloaded (explore.Cached), or of one

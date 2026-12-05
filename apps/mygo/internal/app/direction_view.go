@@ -38,11 +38,15 @@ func (a *App) directionsPage(c *ui.Context, live bool) {
 				a.newDirection(b.Bounds(), nil, nil)
 			}
 		})
+		// The last direction deleted, the index and the board beside it fade out as the empty state fades in; one put back,
+		// the other way round.
 		if shown == nil {
-			a.emptyState(c, "directions", locales.DirectionsEmpty(), "", nil)
+			ui.Column(c.Key("none")).FillWidth().Transition(a.fades(c)).Children(func() {
+				a.emptyState(c, "directions", locales.DirectionsEmpty(), "", nil)
+			})
 			return
 		}
-		body := ui.Row(c.Key("body")).Grow(1).FillWidth().Gap(24).Margin(12, 0, 0, 0).AlignItems(ui.Stretch)
+		body := ui.Row(c.Key("body")).Grow(1).FillWidth().Gap(24).Margin(12, 0, 0, 0).AlignItems(ui.Stretch).Transition(a.fades(c))
 		tall := body.LayoutBounds().H
 		if tall <= 0 {
 			tall = 1e4 // laid out in the next frame
@@ -118,6 +122,9 @@ func (a *App) standing(d *directions.Direction, final bool) (state dirState, doi
 func (a *App) directionPage(c *ui.Context, id string, live bool) {
 	a.dirs.svc = c.Services()
 	d := a.direction(id)
+	if g := a.dirs.gone; d == nil && !live && g != nil && g.ID == id {
+		d = g // deleted here, the page goes as it showed
+	}
 	if d == nil {
 		return // gone
 	}
@@ -171,12 +178,12 @@ func (a *App) directionPage(c *ui.Context, id string, live bool) {
 				p.pointed = ""
 				a.directionSheet(c, id, d, p, running, live, w)
 			})
-			a.boardStage(c, d, p, live, boardOwn, boardRect(size, w), boardPageW(size))
+			a.boardStage(c, d, p, live, boardOwn, boardRect(size, w), boardPageW(a.boardRoom(size)))
 		})
 		if live {
-			rest := a.sheetRest(id)
-			a.fitBoard(c, boardCut(rest))
-			a.boardShows(c, boardCut(rest), w, rest)
+			rest, cut := a.sheetRest(id), a.restCut(id)
+			a.fitBoard(c, cut)
+			a.boardShows(c, cut, w, rest)
 			a.sayOnBoard(id)
 			a.lightBoard(p.pointed)
 			a.drawingOnBoard(id)
@@ -240,6 +247,49 @@ func (a *App) nameInBand(c *ui.Context, id string, d *directions.Direction, p *d
 	})
 }
 
+// bandMore is ··· in a direction's top band, 8 before 定稿…, as an author's page has it (sourceMenu): 24 square, muted,
+// on the hover ground and in text while pointed at, its middle dot amber while its menu is open. The menu, under it and
+// in line with its right edge, has 重命名, which changes the name in place as a click on it does (nameInBand), and 删除
+// (deleteItem), the page going back to the 方向 tab.
+func (a *App) bandMore(c *ui.Context, id string, d *directions.Direction, p *dirPage, live bool) {
+	slot := "dir-band:" + id
+	open := a.layers.menu == slot
+	m := ui.MenuBase(c.Key("more"), &open)
+	t := m.Trigger.Label(locales.DirectionActions(d.Name)).Size(24, 24).Radius(6).Center().Shrink(0).FocusRing(false)
+	if t.FocusVisible() {
+		t.FocusRing(true).FocusRingOffset(-2)
+	}
+	ink := theme.Muted
+	if t.Hovered() {
+		ink = theme.Text
+		t.Background(theme.Hover)
+	}
+	a.control(t)
+	t.Children(func() { a.dotIcon(c, t, "more", 16, iconLook{lit: open, ink: ink}) })
+	m.Popup(func(panel ui.Element) {
+		a.menuPanel(c, panel)
+		panel.AttachTo(m.Trigger, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(8, 0, 0, 0)
+		if panel.Shortcut(0, ui.KeyEscape) { // one Esc closes it, the tip of a 删除 that cannot be chosen showing or not
+			open = false
+		}
+		if a.menuItem(c, m.Item(), locales.DirectionRenameItem(), false, "").Clicked() && live {
+			p.renaming, p.name = true, d.Name
+		}
+		ui.Box(c).Height(1).Margin(4, 8).Background(theme.Line).AccessHidden(true)
+		a.deleteItem(c, m, id)
+	})
+	if live {
+		a.layers.menu = keepOpen(a.layers.menu, slot, open)
+	}
+}
+
+// boardFoldLook keeps the layers and opacities of the last live frame for the page's exit.
+type boardFoldLook struct {
+	still        *ui.Bitmap
+	cut, opacity float32
+	web          float32
+}
+
 // boardStage is the board, Artideck's own page, on a card at in the room under the top band (boardRect), on the surface
 // ground with a fine edge; what stands on it stands in from its edges by in. The page is page wide (boardPageW), at the
 // card's right edge, the card's rounded corners cutting away what of it lies past its left edge. The stand-in holds
@@ -247,15 +297,44 @@ func (a *App) nameInBand(c *ui.Context, id string, d *directions.Direction, p *d
 // page; then the web view is under it until what shows of the board has drawn (watchDrawn), and the stand-in fades
 // over the board. The page left shows the stand-in as it goes. The board held still is the page as it showed, where
 // the page is.
-func (a *App) boardStage(c *ui.Context, d *directions.Direction, p *dirPage, live bool, in boardInset, at ui.Rect, page float32) {
+func (a *App) boardStage(c *ui.Context, d *directions.Direction, p *dirPage, live bool, in boardInset, at ui.Rect, pageWidth float32) {
 	v := a.dirs.web
 	board := live && v != nil && !v.IsDestroyed() && p.link != "" && a.dirs.webOf == p.link
 	web, stands, fades := a.standsIn(c, d.ID, p, board)
-	if !live && a.boardGoes(p) {
-		web, stands, fades = true, false, false
+	leaving := !live && a.boardGoes(p)
+	var look boardFoldLook
+	if !live && a.left != nil && a.left.page == (page{kind: "direction", id: d.ID}) {
+		look = a.left.board
 	}
-	stage := ui.Box(c.Key("stage")).Absolute().Left(at.X).Top(at.Y).Size(at.W, at.H).Radius(cardCorner).Background(theme.Surface).
-		ClipX().ClipY()
+	if live {
+		if a.dirs.held != nil && a.dirs.heldOf == p.link {
+			look.still, look.cut, look.opacity = a.dirs.held, a.dirs.heldCut, 1
+			if !a.dirs.letGo.IsZero() {
+				k := clamp32(float32(c.Now().Sub(a.dirs.letGo)) / float32(motion.Freeze.Show))
+				look.opacity = 1 - motion.Ease(k)
+				if k >= 1 {
+					a.dirs.held, a.dirs.letGo = nil, time.Time{}
+					look.still = nil
+				} else {
+					c.AnimationFrame()
+				}
+			}
+		}
+	} else if leaving {
+		web, stands, fades = true, false, false
+	} else if look.still != nil && look.opacity == 1 {
+		// A fully covered board can leave with its last still even when the live view is needed elsewhere.
+		stands, fades = false, false
+	} else {
+		look = boardFoldLook{}
+	}
+	held := look.still != nil
+	// While the board is held still as the card's edge moves, its still draws the card's corners itself and the card cuts
+	// square: cutting round, MyGo draws all the card holds apart, a whole card of pixels, in every frame of the move.
+	stage := ui.Box(c.Key("stage")).Absolute().Left(at.X).Top(at.Y).Size(at.W, at.H).ClipX().ClipY()
+	if !held || look.opacity < 1 {
+		stage.Radius(cardCorner)
+	}
 	// A still of the board taken ahead of the sheet moving (takeStill): once it has rested, the pointer away from it.
 	if live && board && a.dirs.drawn.link == p.link && a.dirs.hide.IsZero() {
 		if stage.Hovered() {
@@ -270,19 +349,22 @@ func (a *App) boardStage(c *ui.Context, d *directions.Direction, p *dirPage, liv
 			}
 		}
 	}
-	held := live && a.dirs.held != nil && a.dirs.heldOf == p.link
 	stage.Children(func() {
+		ui.Box(c.Key("ground")).Absolute().Fill().Radius(cardCorner).Background(theme.Surface).IgnoreInput(true).AccessHidden(true)
 		if web {
 			// Its page cut to the card's corners, out of sight while the sheet beside it moves (boardShows): under its still,
 			// which covers it as it shows, at once, and whole again as the still fades over it; else fading.
-			view := ui.WebView(c, v).Absolute().Top(0).Right(0).Size(page, at.H).Radius(cardCorner)
-			shows := !live || a.dirs.hide.IsZero()
+			view := ui.WebView(c, v).Absolute().Top(0).Right(0).Size(pageWidth, at.H).Radius(cardCorner)
+			shows := a.dirs.hide.IsZero()
 			switch {
+			case leaving:
+				view.Jump("shows", look.web)
 			case held:
-				view.Opacity(view.Jump("shows", map[bool]float32{true: 1}[!a.dirs.letGo.IsZero()]))
+				look.web = view.Jump("shows", map[bool]float32{true: 1}[!a.dirs.letGo.IsZero()])
 			default:
-				view.Opacity(view.AnimateTo("shows", map[bool]float32{true: 1}[shows], a.boardFade(shows)))
+				look.web = view.AnimateTo("shows", map[bool]float32{true: 1}[shows], a.boardFade(shows))
 			}
+			view.Opacity(look.web)
 		}
 		if stands || fades {
 			a.standIn(c, d, p, ui.Rect{W: at.W, H: at.H}, in, live, fades)
@@ -293,26 +375,31 @@ func (a *App) boardStage(c *ui.Context, d *directions.Direction, p *dirPage, liv
 				pageShot(c, s)
 			})
 		}
-		// The board's canvas held still as the sheet beside it moves (its still taken ahead, takeStill), going with the
-		// card's left edge as the page's canvas does once it is laid out at the new cut: at the card's left, past the cut
-		// it was taken at, the canvas's ground wherever it does not reach. Laid out, the page shows under it whole and it
-		// fades over it, the tools coming in.
-		if s := a.dirs.held; held {
-			o := float32(1)
-			if !a.dirs.letGo.IsZero() {
-				k := clamp32(float32(c.Now().Sub(a.dirs.letGo)) / float32(motion.Freeze.Show))
-				o = 1 - motion.Ease(k)
-				if k >= 1 {
-					a.dirs.held, a.dirs.letGo = nil, time.Time{}
-				}
-				c.AnimationFrame()
-			}
+		// The board's canvas held still as the sheet or the sidebar beside it moves (its still taken ahead, takeStill),
+		// going with the card's left edge as the page's canvas does once it is laid out at the new cut: at the card's left,
+		// past the cut it was taken at, the canvas's ground wherever it does not reach. Laid out, the page shows under it
+		// whole and it fades over it, the tools coming in. The still is one picture cut to the card by where it shows in
+		// its box, with the card's corners of its own, on the card's ground with them: nothing cuts it round.
+		if s, o := look.still, look.opacity; held {
 			if o > 0 {
-				ui.Box(c.Key("held")).Absolute().Fill().Radius(cardCorner).Background(theme.Surface).ClipX().ClipY().Opacity(o).
-					IgnoreInput(true).AccessHidden(true).Children(func() {
-					ui.Image(c, s).Fit(ui.Cover).ObjectPosition(0, 0).Absolute().Left(-a.dirs.heldCut).Top(0).Size(page, at.H)
-				})
+				ui.Box(c.Key("held")).Absolute().Fill().Radius(cardCorner).Background(theme.Surface).Opacity(o).IgnoreInput(true).
+					AccessHidden(true)
+				// As tall as the card, the still is as wide as the page; shown from the cut it was taken at on, as far as
+				// the card reaches.
+				iw, ih := s.Size()
+				wide := float32(iw) * at.H / float32(max(ih, 1))
+				if shown := min(at.W, wide-look.cut); shown > 0 {
+					x := float32(0)
+					if room := wide - shown; room > 0.01 {
+						x = look.cut / room
+					}
+					ui.Image(c, s).Fit(ui.Cover).ObjectPosition(x, 0).Absolute().Left(0).Top(0).Size(shown, at.H).Radius(cardCorner).
+						Opacity(o).IgnoreInput(true).AccessHidden(true)
+				}
 			}
+		}
+		if live {
+			a.dirs.foldLook = look
 		}
 		// The card's fine edge, over its page too, and a light along its top inside it, as the composer and the menus
 		// have.
@@ -642,11 +729,11 @@ func cutAt(t time.Time) string {
 
 // composer is where the reader writes the next round, at the sheet's foot, as agent products draw it: one row on the
 // field's ground, a step over the window's, its edge brighter while the words have the focus. The words on the left,
-// 12 in, a line 12 from the box's top and foot, growing upward to six lines; on the right the one button that sends
-// them or stops the round under way (sendOrStop), level with their last line, 8 from the box's right edge and its foot.
-// With an AI on this Mac the box has two rows, as Claude's and Cursor's do: the words over the full width, and under
-// them a foot with the switch of what the next round goes to on the left, its mark in line with the words over it, and
-// the button on the right. The words stay where they were in it, the focus with them, as the switch comes. The switch
+// 14 in, two lines high at least and 14 from the box's top and 12 from its foot, growing upward to eight lines; on the
+// right the one button that sends them or stops the round under way (sendOrStop), level with their last line, 10 from
+// the box's right edge and its foot. With an AI on this Mac the box has two rows, as Claude's and Cursor's do: the
+// words over the full width, and 12 under them a foot with the switch of what the next round goes to on the left, its
+// mark in line with the words over it, and the button on the right. The words stay where they were in it, the focus with them, as the switch comes. The switch
 // changes while a round is drawn, for the next. Its height follows what it holds (Follow), a line written or sent, the
 // switch's row coming; at once under less motion. The words sent show where they were written in the frame they are
 // sent in, from where they fly into the conversation (readerWords).
@@ -660,24 +747,24 @@ func (a *App) composer(c *ui.Context, id string, d *directions.Direction, p *dir
 	box.Children(func() {
 		top := ui.Row(c.Key("top")).FillWidth().AlignItems(ui.End).Gap(8)
 		if !both {
-			top.Padding(0, 8, 0, 0)
+			top.Padding(0, 10, 0, 0)
 		}
 		top.Children(func() {
 			// The field takes the box's left and its height, so that a click anywhere there writes.
 			in = a.wordsField(c, id, d, p, running, live).Grow(1).Shrink(1).MinWidth(0)
 			if both {
-				in.Padding(12, 12, 4, 12)
-				p.fieldIn = [4]float32{12, 12, 4, 12}
+				in.Padding(14, 14, 12, 14)
+				p.fieldIn = [4]float32{14, 14, 12, 14}
 				return
 			}
-			in.Padding(12, 0, 12, 12)
-			p.fieldIn = [4]float32{12, 0, 12, 12}
-			ui.Box(c.Key("round")).Shrink(0).Margin(0, 0, 8, 0).Children(func() { a.sendOrStop(c, id, p, running, live) })
+			in.Padding(14, 0, 12, 14)
+			p.fieldIn = [4]float32{14, 0, 12, 14}
+			ui.Box(c.Key("round")).Shrink(0).Margin(0, 0, 10, 0).Children(func() { a.sendOrStop(c, id, p, running, live) })
 		})
 		if both {
 			// The switch's mark in line with the words over it, its ground reaching past them; the switch gives way, the
 			// round button not.
-			ui.Row(c.Key("foot")).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 8, 8, 12-switchLead).Children(func() {
+			ui.Row(c.Key("foot")).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 10, 10, 14-switchLead).Children(func() {
 				a.agentSwitch(c, id, a.pickFor(id), func(pk agentPick) { a.choosePick(id, pk) })
 				ui.Box(c).Grow(1)
 				a.sendOrStop(c, id, p, running, live)
@@ -700,7 +787,7 @@ func (a *App) wordsField(c *ui.Context, id string, d *directions.Direction, p *d
 		hint = wordsHint(len(d.Refs))
 	}
 	in := ui.TextAreaBase(c.Key("words"), &p.draft).Label(locales.DirectionComposer()).Placeholder(hint).MaxLength(4000).
-		Lines(1, 6).FontSize(theme.Body).LineHeight(lineH / theme.Body).TextColor(theme.Text).PlaceholderColor(theme.Muted).CaretColor(theme.Accent).
+		Lines(2, 8).FontSize(theme.Body).LineHeight(lineH / theme.Body).TextColor(theme.Text).PlaceholderColor(theme.Muted).CaretColor(theme.Accent).
 		OnTextKey(enterSends(&p.draft, &p.enter))
 	if p.enter {
 		p.enter = false

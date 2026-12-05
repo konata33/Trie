@@ -512,6 +512,10 @@ func (l *Lay) View(c *ui.Context, origin ui.Point) bool {
 const (
 	TipWait = 550 * time.Millisecond // the first tooltip waits
 
+	// The sidebar folded away: the pointer resting on the window's left edge slides it out; gone right of it, it slides
+	// back.
+	SideRest, SideLeave = 150 * time.Millisecond, 300 * time.Millisecond
+
 	Turn           = 900 * time.Millisecond                         // a turn of the refresh icon
 	Flare          = 480 * time.Millisecond                         // a refreshed author's face flaring
 	Orbit          = 460 * time.Millisecond                         // the favourite's arc closing, its satellite coming round

@@ -20,9 +20,14 @@ func TestReadStorage(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, "explore-cache.json"), make([]byte, 30), 0o644))
 	must(t, os.WriteFile(filepath.Join(dir, ".explore-cache.json.123"), make([]byte, 700), 0o644))
 	must(t, os.WriteFile(filepath.Join(dir, "library.sqlite"), make([]byte, 50), 0o644))
+	// A direction's cover and the pictures of its boards are pictures; what it says, data.
+	must(t, os.MkdirAll(filepath.Join(dir, "directions", "15febad2", "thumbs"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "directions", "15febad2", "cover.png"), make([]byte, 3), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "directions", "15febad2", "thumbs", "a.png"), make([]byte, 5), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "directions", "15febad2", "direction.json"), make([]byte, 7), 0o644))
 	var got storageUse
 	a.readStorage(func(u storageUse) { got = u })
-	if got.Pictures != 120 || got.Library != 50 {
+	if got.Pictures != 128 || got.Library != 57 {
 		t.Errorf("use %+v", got)
 	}
 }

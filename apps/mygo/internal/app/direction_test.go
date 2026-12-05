@@ -416,7 +416,7 @@ func noteAt(t *testing.T, tt *ui.Tester, role ui.Role) (note, field ui.Rect) {
 }
 
 // onSheet checks that the note is on the sheet just above the composer, as wide as its box (from the field, which starts
-// it at its top, to 8 past its round button) and 8 above it, and so not over the board.
+// it at its top, to 10 past its round button) and 8 above it, and so not over the board.
 func onSheet(t *testing.T, tt *ui.Tester, note, field ui.Rect) {
 	t.Helper()
 	round, ok := tt.AccessByRole(ui.RoleButton, locales.DirectionSend())
@@ -427,7 +427,7 @@ func onSheet(t *testing.T, tt *ui.Tester, note, field ui.Rect) {
 		t.Fatal("the composer has no round button")
 	}
 	near := func(a, b float32) bool { return a-b < 1 && b-a < 1 }
-	right := round.Bounds.X + round.Bounds.W + 8
+	right := round.Bounds.X + round.Bounds.W + 10
 	if !near(note.X, field.X) || !near(note.X+note.W, right) || !near(note.Y+note.H, field.Y-8) {
 		t.Errorf("the note %+v is not just above the composer's box, from %+v to %v", note, field, right)
 	}
